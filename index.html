@@ -16,7 +16,7 @@
 <meta name="twitter:description" content="周りの石の数だけ跳ぶ、読み合いの対戦ボードゲーム。無料・登録なしで、リンクを送るだけで友だちと対戦できます。">
 <meta name="twitter:image" content="https://bocchgame.com/og.jpg?v=2">
 <meta name="description" content="ひとりぼっちの石は動けない。向こう岸に2つそろえば勝ちの対戦ボードゲーム。">
-<script>/* 言語：?lang= → 選んだ言語 → 端末の言語の順に決める。日本語以外は i18n.js で表示を訳す */(function(){var L='ja';try{var mp=function(x){x=String(x||'').toLowerCase();if(!x)return null;if(x.indexOf('ja')===0)return 'ja';if(x.indexOf('zh')===0)return /tw|hk|mo|hant/.test(x)?'zh-Hant':'zh-Hans';if(x.indexOf('ko')===0)return 'ko';if(x.indexOf('es')===0)return 'es';if(x.indexOf('de')===0)return 'de';if(x.indexOf('en')===0)return 'en';return null};var n=mp((navigator.languages&&navigator.languages[0])||navigator.language)||'en';if(n!=='ja'){/* アプリ内ブラウザ（noteなど）は日本語の端末でも英語を名乗ることがある：言語の一覧に日本語があるか、時間帯が日本なら日本語 */var ls=(navigator.languages||[]).concat(navigator.language||[]);var tz='';try{tz=Intl.DateTimeFormat().resolvedOptions().timeZone||''}catch(e){}if(ls.some(function(x){return mp(x)==='ja'})||tz==='Asia/Tokyo')n='ja'}L=n;var q=mp(new URLSearchParams(location.search).get('lang'));if(q)L=q;try{if(q)localStorage.setItem('bocch-lang',q);var s=mp(localStorage.getItem('bocch-lang'));L=q||s||n}catch(e){}}catch(e){}window.BOCCH_LANG=L;document.documentElement.lang=L;if(L!=='ja')document.write('<script src="i18n.js?v=78"><\/script>')})();</script>
+<script>/* 言語：?lang= → 選んだ言語 → 端末の言語の順に決める。日本語以外は i18n.js で表示を訳す */(function(){var L='ja';try{var mp=function(x){x=String(x||'').toLowerCase();if(!x)return null;if(x.indexOf('ja')===0)return 'ja';if(x.indexOf('zh')===0)return /tw|hk|mo|hant/.test(x)?'zh-Hant':'zh-Hans';if(x.indexOf('ko')===0)return 'ko';if(x.indexOf('es')===0)return 'es';if(x.indexOf('de')===0)return 'de';if(x.indexOf('en')===0)return 'en';return null};var n=mp((navigator.languages&&navigator.languages[0])||navigator.language)||'en';if(n!=='ja'){/* アプリ内ブラウザ（noteなど）は日本語の端末でも英語を名乗ることがある：言語の一覧に日本語があるか、時間帯が日本なら日本語 */var ls=(navigator.languages||[]).concat(navigator.language||[]);var tz='';try{tz=Intl.DateTimeFormat().resolvedOptions().timeZone||''}catch(e){}if(ls.some(function(x){return mp(x)==='ja'})||tz==='Asia/Tokyo')n='ja'}L=n;var q=mp(new URLSearchParams(location.search).get('lang'));if(q)L=q;try{if(q)localStorage.setItem('bocch-lang',q);var s=mp(localStorage.getItem('bocch-lang'));L=q||s||n}catch(e){}}catch(e){}window.BOCCH_LANG=L;document.documentElement.lang=L;if(L!=='ja')document.write('<script src="i18n.js?v=79"><\/script>')})();</script>
 <script>/* 以前ログインした端末は、ログイン用の部品を最初に並行して読み始める */try{if(localStorage.getItem('bocch-acct')==='1')['app','auth','firestore'].forEach(n=>{const l=document.createElement('link');l.rel='preload';l.as='script';l.href='https://www.gstatic.com/firebasejs/10.12.2/firebase-'+n+'-compat.js';document.head.appendChild(l)})}catch(e){}</script>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="okiba-verification" content="okiba-f3580ee76aa15be445fb8e159f99074d">
@@ -2251,7 +2251,7 @@ html.bth-lav{--sqL:#ece6fb;--sqD:#8b7bd8}html.bth-sal{--sqL:#f8e6d8;--sqD:#df958
 <div id="bdToast" aria-live="polite"></div>
 <!-- ホーム -->
 <section class="scr" data-scr="home">
-  <div class="ver" id="ver" aria-label="バージョン">v2.48</div>
+  <div class="ver" id="ver" aria-label="バージョン">v2.49</div>
   <button class="rules-link" id="rulesLink" aria-label="ルール" title="ルール"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5C4 4.7 4.7 4 5.5 4H11v15H5.5c-.8 0-1.5.5-1.5 1.2V5.5z"/><path d="M20 5.5c0-.8-.7-1.5-1.5-1.5H13v15h5.5c.8 0 1.5.5 1.5 1.2V5.5z"/></svg></button>
   <div class="hm">
     <header class="hm-head"><h1><span class="hm-logo-t">bocch</span></h1><p class="hm-tag">ひとりぼっちの石は、動けない。</p><button class="hm-mail" id="hmMail" type="button" data-go="mail" aria-label="メール"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5.5" width="18" height="13" rx="2.5"/><path d="M3.8 7l8.2 6 8.2-6"/></svg><span class="hm-mail-b" id="mailBadge" hidden></span></button><button class="hm-pill" id="hmPill" type="button" aria-label="アカウント"><span class="stone b" id="hmPillS"></span><b id="hmPillR"></b></button></header>
@@ -6921,6 +6921,11 @@ async function renderSups(){const M=$('supMe'),L=$('supList');M.replaceChildren(
   loadSups()}
 async function loadSups(){const L=$('supList');try{const r=await fetch(payUrl('sups'),{cache:'no-store'});const a=r.ok?await r.json():[];L.replaceChildren();for(const n of a){const s=el('span','');s.textContent=n;L.append(s)}$('supEmpty').hidden=!!a.length}catch(e){L.replaceChildren();$('supEmpty').hidden=false}}
 // ---- 記事の画面：研究記事を書く ----
+// ---- ホームの「記事」の列の先頭：研究記事を書く ----
+function hmWrite(){const R=$('hmArts');if(!R)return;let c=$('hmWrite');if(!mbShow()){if(c)c.remove();return}const lk=mbLocked()?'1':'0';if(c&&c.dataset.lk===lk)return;if(c)c.remove();
+  c=el('button','ha-c ha-w');c.type='button';c.id='hmWrite';c.dataset.lk=lk;c.append(el('small','','研究記事'),el('b','','自分の研究を記事にする'),el('span','ha-ws','運営が確認して、7言語で公開'));if(lk==='1')c.append(lockTag());
+  c.onclick=()=>{if(mbLocked()){mbTease('研究記事の投稿','自分の研究を記事にして投稿できます。運営が確認してから公開し、7言語に翻訳します。');return}window.bocchPostWrite&&bocchPostWrite()};R.prepend(c);R.scrollLeft=0;requestAnimationFrame(()=>{R.scrollLeft=0})}
+hmWrite();setInterval(hmWrite,2000);
 window.bocchArWrite=()=>{if(!mbShow())return null;const b=el('button','ar-write');b.type='button';b.append(el('span','','研究記事を書く'));if(mbLocked())b.append(lockTag());
   b.onclick=()=>{if(mbLocked()){mbTease('研究記事の投稿','自分の研究を記事にして投稿できます。運営が確認してから公開し、7言語に翻訳します。');return}window.bocchPostWrite&&bocchPostWrite()};return b};
 
@@ -7653,6 +7658,20 @@ $('cgcGo').addEventListener('click',()=>{if(!PEND)return;const m=[PEND[0],PEND[1
 .pw-mi em.q{background:#3a3420;color:#e6c46a}.pw-mi em.pub{background:#22392c;color:#8fd6a8}.pw-mi em.back{background:#4a2420;color:#ff8f80}
 .pw-mi button{border:0;border-radius:999px;background:var(--p2);color:var(--fg);font:inherit;font-size:12px;padding:5px 11px}
 .pw-mi .nt{display:block;font-size:12px;color:var(--sub);margin-top:3px;white-space:normal}
+/* 記事を書く画面：共通ボタン（高さ46px）の指定を打ち消す */
+.pw-hd button,.pw-blk .pw-x{min-height:0;width:30px;min-width:30px;height:30px;padding:0;display:grid;place-items:center}
+.pw-hd button:disabled{opacity:.35}
+.pw-tool button,.pw-mode button,.pw-src button{min-height:34px;padding:6px 13px}
+.pw-add{display:flex;flex-wrap:wrap;gap:8px}
+.pw-add button{flex:1 1 auto;min-height:40px;padding:8px 12px;white-space:nowrap;font-size:13.5px}
+.pw-two button{min-height:48px;padding:10px 12px}
+.pw-two button.primary{border:0;background:linear-gradient(180deg,var(--acc2),var(--acc));color:var(--ink)}
+.pw-sh{flex-wrap:wrap;gap:8px}.pw-sh span{flex:1 1 auto}
+.pw-sh button,.pw-mi button{min-height:32px;padding:4px 12px}
+.ha-w{border:0;text-align:left;padding:14px 16px!important;align-items:flex-start;font:inherit;cursor:pointer;background:linear-gradient(160deg,#4a3f22,#2c2718)!important}
+.ha-w small{background:rgba(230,196,106,.22)!important;color:#f1d68a!important}
+.ha-w .ha-ws{position:relative;z-index:1;font-size:12px;color:#d9c48e;font-weight:600}
+.ha-w .mb-lock{position:absolute;top:12px;right:12px;z-index:1}
 </style>
 <script>
 /* 記事をアプリの中で読む（一覧・検索・読む画面）と、会員の研究記事の投稿・運営の確認 */
