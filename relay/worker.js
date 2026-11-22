@@ -24,6 +24,9 @@
 //   POST /bocch-v1-pay/checkout {tok,plan,cur} … Stripe の支払い画面を作って URL を返す（plan: m/y、cur: jpy/usd。初回は7日間無料）
 //   POST /bocch-v1-pay/portal {tok}      … 支払い方法の変更・解約の画面（Stripe）の URL を返す
 //   POST /bocch-v1-pay/hook              … Stripe からの知らせ（署名を確かめて会員の状態を記録する）
+//   POST /bocch-v1-pay/ask {tok,name,show,note,g} … 会員が自分の対局の解説を頼む（月1局）。GET でなく POST の askme {tok} で今月の残り
+//   POST /bocch-v1-pay/sup {tok,on,name} … 支援者のページに名前を載せる／外す。GET /bocch-v1-pay/sups … 載せている会員の名前
+//   GET /bocch-v1-pay/aq（X-Pass）… 解説の依頼の一覧。POST /bocch-v1-pay/adone（X-Pass）{id,url} … 公開済みにして、頼んだ人にメール
 //   秘密の値は Cloudflare に置く：STRIPE_SECRET（sk_…）、STRIPE_WEBHOOK_SECRET（whsec_…）
 // フレンドの受信箱（bocch-v1-in-…）だけは30日保存する（12時間だと、開かない人に申請が届かない）
 // since は all / 90s / 15m / 3h / UNIX秒。
@@ -436,7 +439,7 @@ export class Topic extends DurableObject {
   async pay(req, h, action, now) {
     const st = this.ctx.storage, env = this.env;
     const J = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { ...h, "Content-Type": "application/json", "Cache-Control": "no-store" } });
-    if (req.method !== "POST") return J({ err: "method" }, 405);
+    if (req.method !== "POST" && !(req.method === "GET" && (action === "sups" || action === "aq"))) return J({ err: "method" }, 405);
     const ready = !!(env.STRIPE_SECRET && env.STRIPE_WEBHOOK_SECRET);
     if (action === "hook") {
       if (!ready) return J({ err: "not ready" }, 503);
@@ -452,11 +455,56 @@ export class Topic extends DurableObject {
       }
       return J({ ok: true });
     }
+    // 支援者の一覧（だれでも見られる。いま会員で、載せると選んだ人だけ）
+    if (action === "sups") {
+      const all = await st.list({ prefix: "s:" }), out = [];
+      for (const [k, v] of all) { const r = await st.get("p:" + k.slice(2)); if (v && v.on && r && ["active", "trialing", "past_due"].includes(r.st)) out.push({ name: v.name, t: v.t }); }
+      out.sort((a, b) => a.t - b.t); return J(out.map(x => x.name));
+    }
+    // 運営：解説の依頼
+    if (action === "aq" || action === "adone") {
+      if (!(await this.passOk(req))) { await new Promise(r => setTimeout(r, 800)); return J({ err: "forbidden" }, 401); }
+      if (action === "aq") { const m = await st.list({ prefix: "a:" }); return J([...m.values()].sort((a, b) => b.t - a.t).slice(0, 200)); }
+      let b; try { b = JSON.parse(await req.text()); } catch (e) { return J({ err: "bad" }, 400); }
+      const a = await st.get("a:" + String(b && b.id || "")); if (!a) return J({ err: "not found" }, 404);
+      const url = String(b.url || "").trim(); if (!/^https:\/\/(www\.)?(youtube\.com|youtu\.be)\/\S+$/.test(url)) return J({ err: "url" }, 400);
+      a.st = "done"; a.url = url; a.dt = now; await st.put("a:" + a.id, a);
+      // 頼んだ人に宛先つきのお知らせ（7言語に訳すのは news 側）
+      try {
+        const news = this.env.TOPIC.get(this.env.TOPIC.idFromName("bocch-v1-news"));
+        await news.fetch(new Request("https://relay/bocch-v1-news/post", { method: "POST", headers: { "X-Pass": req.headers.get("X-Pass") || "" }, body: JSON.stringify({ title: "対局の解説動画を公開しました", body: "頼んでくれた対局（" + (a.sum || "") + "）の解説動画を公開しました。\n" + url, to: a.name }) }));
+      } catch (e) {}
+      return J({ ok: 1 });
+    }
     let b; try { b = JSON.parse(await req.text()); } catch (e) { return J({ err: "bad" }, 400); }
     const me = await fbUser(String(b && b.tok || ""), now);
     if (!me) return J({ err: "login" }, 401);
     const key = "p:" + me.uid, rec = (await st.get(key)) || {};
     const active = !!rec.st && ["active", "trialing", "past_due"].includes(rec.st);
+    const ym = new Date(now * 1000 + 9 * 3600e3).toISOString().slice(0, 7); // 月は日本時間で数える
+    if (action === "askme") { const used = await st.get("am:" + me.uid + ":" + ym); return J({ member: active, left: active ? (used ? 0 : 1) : 0 }); }
+    if (action === "ask") {
+      if (!active) return J({ err: "member" }, 403);
+      const mk = "am:" + me.uid + ":" + ym; if (await st.get(mk)) return J({ err: "limit" }, 429);
+      const g = b.g || {}; const log = Array.isArray(g.log) ? g.log.filter(m => Array.isArray(m) && m.length === 2 && m.every(n => Number.isInteger(n) && n >= 0 && n < 36)).slice(0, 400) : [];
+      if (log.length < 4) return J({ err: "bad" }, 400);
+      const name = String(b.name || "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 30) || "名無しの石";
+      const id = now + "-" + rid();
+      const a = { id, t: now, uid: me.uid, name, show: !!b.show, note: String(b.note || "").replace(/\r/g, "").trim().slice(0, 400), st: "q",
+        g: { log, me: g.me === 2 ? 2 : 1, win: [0, 1, 2].includes(g.win) ? g.win : 0, opp: String(g.opp || "").slice(0, 30), mode: String(g.mode || "").slice(0, 10), t: Number(g.t) || now },
+        sum: String(b.sum || "").slice(0, 80) };
+      await st.put("a:" + id, a); await st.put(mk, id);
+      return J({ ok: 1, id });
+    }
+    if (action === "sup") {
+      if (!active) return J({ err: "member" }, 403);
+      const name = String(b.name || "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 30);
+      const old = (await st.get("s:" + me.uid)) || {};
+      if (b.on && !name) return J({ err: "name" }, 400);
+      await st.put("s:" + me.uid, { on: !!b.on, name: name || old.name || "", t: old.t || now });
+      return J({ ok: 1 });
+    }
+    if (action === "supme") { const v = (await st.get("s:" + me.uid)) || {}; return J({ on: !!v.on, name: v.name || "" }); }
     if (action === "status") return J({ ready, member: active, st: rec.st || "", plan: rec.plan || "", cur: rec.cur || "", end: rec.end || 0, cancel: !!rec.cancel, trial: rec.trial || 0, tried: !!rec.tried });
     if (!ready) return J({ err: "not ready", ready: false }, 503);
     const site = /^https?:\/\/(www\.)?bocchgame\.com$/.test(req.headers.get("Origin") || "") ? req.headers.get("Origin") : "https://bocchgame.com";

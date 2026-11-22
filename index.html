@@ -16,7 +16,7 @@
 <meta name="twitter:description" content="周りの石の数だけ跳ぶ、読み合いの対戦ボードゲーム。無料・登録なしで、リンクを送るだけで友だちと対戦できます。">
 <meta name="twitter:image" content="https://bocchgame.com/og.jpg?v=2">
 <meta name="description" content="ひとりぼっちの石は動けない。向こう岸に2つそろえば勝ちの対戦ボードゲーム。">
-<script>/* 言語：?lang= → 選んだ言語 → 端末の言語の順に決める。日本語以外は i18n.js で表示を訳す */(function(){var L='ja';try{var mp=function(x){x=String(x||'').toLowerCase();if(!x)return null;if(x.indexOf('ja')===0)return 'ja';if(x.indexOf('zh')===0)return /tw|hk|mo|hant/.test(x)?'zh-Hant':'zh-Hans';if(x.indexOf('ko')===0)return 'ko';if(x.indexOf('es')===0)return 'es';if(x.indexOf('de')===0)return 'de';if(x.indexOf('en')===0)return 'en';return null};var n=mp((navigator.languages&&navigator.languages[0])||navigator.language)||'en';if(n!=='ja'){/* アプリ内ブラウザ（noteなど）は日本語の端末でも英語を名乗ることがある：言語の一覧に日本語があるか、時間帯が日本なら日本語 */var ls=(navigator.languages||[]).concat(navigator.language||[]);var tz='';try{tz=Intl.DateTimeFormat().resolvedOptions().timeZone||''}catch(e){}if(ls.some(function(x){return mp(x)==='ja'})||tz==='Asia/Tokyo')n='ja'}L=n;var q=mp(new URLSearchParams(location.search).get('lang'));if(q)L=q;try{if(q)localStorage.setItem('bocch-lang',q);var s=mp(localStorage.getItem('bocch-lang'));L=q||s||n}catch(e){}}catch(e){}window.BOCCH_LANG=L;document.documentElement.lang=L;if(L!=='ja')document.write('<script src="i18n.js?v=77"><\/script>')})();</script>
+<script>/* 言語：?lang= → 選んだ言語 → 端末の言語の順に決める。日本語以外は i18n.js で表示を訳す */(function(){var L='ja';try{var mp=function(x){x=String(x||'').toLowerCase();if(!x)return null;if(x.indexOf('ja')===0)return 'ja';if(x.indexOf('zh')===0)return /tw|hk|mo|hant/.test(x)?'zh-Hant':'zh-Hans';if(x.indexOf('ko')===0)return 'ko';if(x.indexOf('es')===0)return 'es';if(x.indexOf('de')===0)return 'de';if(x.indexOf('en')===0)return 'en';return null};var n=mp((navigator.languages&&navigator.languages[0])||navigator.language)||'en';if(n!=='ja'){/* アプリ内ブラウザ（noteなど）は日本語の端末でも英語を名乗ることがある：言語の一覧に日本語があるか、時間帯が日本なら日本語 */var ls=(navigator.languages||[]).concat(navigator.language||[]);var tz='';try{tz=Intl.DateTimeFormat().resolvedOptions().timeZone||''}catch(e){}if(ls.some(function(x){return mp(x)==='ja'})||tz==='Asia/Tokyo')n='ja'}L=n;var q=mp(new URLSearchParams(location.search).get('lang'));if(q)L=q;try{if(q)localStorage.setItem('bocch-lang',q);var s=mp(localStorage.getItem('bocch-lang'));L=q||s||n}catch(e){}}catch(e){}window.BOCCH_LANG=L;document.documentElement.lang=L;if(L!=='ja')document.write('<script src="i18n.js?v=78"><\/script>')})();</script>
 <script>/* 以前ログインした端末は、ログイン用の部品を最初に並行して読み始める */try{if(localStorage.getItem('bocch-acct')==='1')['app','auth','firestore'].forEach(n=>{const l=document.createElement('link');l.rel='preload';l.as='script';l.href='https://www.gstatic.com/firebasejs/10.12.2/firebase-'+n+'-compat.js';document.head.appendChild(l)})}catch(e){}</script>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="okiba-verification" content="okiba-f3580ee76aa15be445fb8e159f99074d">
@@ -1968,6 +1968,15 @@ body.tabs-on .scr{padding-bottom:124px}
 .mb-note{font-size:11.5px;color:var(--mute);line-height:1.7;margin:10px 2px 0}.mb-note a{color:var(--acc,#a9cdf7)}
 .mb-st2{background:var(--p1);border-radius:14px;padding:14px;margin:0 0 10px}.mb-st2 b{color:#e6c46a}.mb-st2 p{margin:6px 0 0;font-size:13px;color:var(--mute)}
 .mb-sub{width:100%;border:1px solid rgba(255,255,255,.15);background:none;color:inherit;border-radius:999px;padding:12px;font-size:14px}
+.ar-write{display:flex;align-items:center;justify-content:center;gap:8px;width:calc(100% - 32px);margin:4px 16px 10px;padding:12px;border-radius:999px;border:1.5px solid rgba(226,196,127,.55);background:#332e22;color:#e6c46a;font-weight:800;font-size:15px}
+.ask-box{text-align:left}.ask-box textarea{width:100%;box-sizing:border-box;min-height:70px;margin:8px 0}.ask-left{color:#e6c46a;font-size:13px}.ask-chk{display:flex;gap:8px;align-items:center;font-size:14px;margin:8px 0}
+.ask-box .mb-sub{margin-top:8px}
+.sup-me{background:var(--p1);border-radius:14px;padding:14px;margin:4px 16px 14px}.sup-sw{display:flex;justify-content:space-between;align-items:center;gap:12px}.sup-sw small{display:block;color:var(--mute);font-size:12px;margin-top:2px}
+.sup-tg{width:44px;height:26px;accent-color:#e6c46a}.sup-nm{margin:10px 0 0;width:100%;box-sizing:border-box}
+.sup-h{margin:10px 16px;font-size:14px;color:var(--mute)}.sup-names{display:flex;flex-wrap:wrap;gap:8px;padding:0 16px}.sup-names span{background:var(--p1);border-radius:999px;padding:7px 14px;font-size:14px}
+[data-scr=sups] .mb-note{padding:0 16px}
+.aq-it{background:var(--p1);border-radius:14px;padding:12px;margin:0 16px 10px;display:grid;gap:6px}.aq-it small{color:var(--mute);font-size:12px}.aq-it small i{font-style:normal;font-size:11px;padding:2px 8px;border-radius:999px;background:#332e22;color:#e6c46a;margin-right:6px}.aq-it small i.done{background:#22332a;color:#7cc472}
+.aq-it span{color:var(--mute);font-size:13px}.aq-row{display:flex;gap:8px}.aq-row button{flex:1}.aq-row input{flex:2;margin:0}.aq-url{font-size:12px;color:#a9cdf7;word-break:break-all}
 .mb-foot{font-size:12px;color:var(--mute);text-align:center;margin:10px 0}
 .ms-kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px}
 .ms-kpi{background:var(--p1);border-radius:14px;padding:10px;text-align:center}.ms-kpi b{display:block;font-size:20px;color:var(--fg,#fff);font-variant-numeric:tabular-nums}.ms-kpi span{font-size:11px;color:var(--mute)}
@@ -2242,7 +2251,7 @@ html.bth-lav{--sqL:#ece6fb;--sqD:#8b7bd8}html.bth-sal{--sqL:#f8e6d8;--sqD:#df958
 <div id="bdToast" aria-live="polite"></div>
 <!-- ホーム -->
 <section class="scr" data-scr="home">
-  <div class="ver" id="ver" aria-label="バージョン">v2.47</div>
+  <div class="ver" id="ver" aria-label="バージョン">v2.48</div>
   <button class="rules-link" id="rulesLink" aria-label="ルール" title="ルール"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5C4 4.7 4.7 4 5.5 4H11v15H5.5c-.8 0-1.5.5-1.5 1.2V5.5z"/><path d="M20 5.5c0-.8-.7-1.5-1.5-1.5H13v15h5.5c.8 0 1.5.5 1.5 1.2V5.5z"/></svg></button>
   <div class="hm">
     <header class="hm-head"><h1><span class="hm-logo-t">bocch</span></h1><p class="hm-tag">ひとりぼっちの石は、動けない。</p><button class="hm-mail" id="hmMail" type="button" data-go="mail" aria-label="メール"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5.5" width="18" height="13" rx="2.5"/><path d="M3.8 7l8.2 6 8.2-6"/></svg><span class="hm-mail-b" id="mailBadge" hidden></span></button><button class="hm-pill" id="hmPill" type="button" aria-label="アカウント"><span class="stone b" id="hmPillS"></span><b id="hmPillR"></b></button></header>
@@ -2495,7 +2504,7 @@ html.bth-lav{--sqL:#ece6fb;--sqD:#8b7bd8}html.bth-sal{--sqL:#f8e6d8;--sqD:#df958
   <div class="rev-list" id="revList"></div>
   <button class="primary rv-start" id="rvStart" type="button">振り返りを始める</button>
   <button class="rev-mv" id="revMv" type="button" hidden><span class="rmv-ic" aria-hidden="true"></span><span class="rmv-tx"><b>動画を作る</b><small>この対局を、曲つきの縦型ショートに</small></span><span class="rmv-go" aria-hidden="true">›</span></button>
-  <nav class="rv-dock" id="rvDock" aria-label="感想戦の操作"><button type="button" id="rvBack" aria-label="1手戻る"><b>◀</b><span>戻る</span></button><button type="button" id="rvFwd" aria-label="1手進む"><b>▶</b><span>進む</span></button><button type="button" id="rvExp" hidden><b>⑂</b><span>検討</span></button><button type="button" id="rvSave" hidden><b>★</b><span>保存</span></button><button type="button" id="rvMore"><b>…</b><span>その他</span></button></nav>
+  <nav class="rv-dock" id="rvDock" aria-label="感想戦の操作"><button type="button" id="rvBack" aria-label="1手戻る"><b>◀</b><span>戻る</span></button><button type="button" id="rvFwd" aria-label="1手進む"><b>▶</b><span>進む</span></button><button type="button" id="rvExp" hidden><b>⑂</b><span>検討</span></button><button type="button" id="rvSave" hidden><b>★</b><span>保存</span></button><button type="button" id="rvAsk" hidden><b>▶</b><span>解説を頼む</span></button><button type="button" id="rvMore"><b>…</b><span>その他</span></button></nav>
   <div class="rv-menu" id="rvMenu" hidden><button type="button" data-m="mv">動画を作る</button><button type="button" data-m="share">棋譜を共有</button><button type="button" data-m="img">画像で共有</button><button type="button" data-m="cpu">この局面からCPUと対局</button><button type="button" data-m="best">最善手を盤に表示</button><button type="button" data-m="bad">悪手だけ追う</button><button type="button" data-m="deep">最強で深く再解析</button><button type="button" data-m="close" class="rv-mclose">閉じる</button></div>
   <div class="ad-slot" data-ad="rev" hidden aria-label="広告"></div>
 </section>
@@ -2549,7 +2558,7 @@ html.bth-lav{--sqL:#ece6fb;--sqD:#8b7bd8}html.bth-sal{--sqL:#f8e6d8;--sqD:#df958
     <div class="pw-two"><button type="button" id="pwPrev">見た目を確認</button><button type="button" class="primary" id="pwSend">確認に出す</button></div>
     <p class="pw-msg" id="pwMsg" hidden></p>
     <p class="pw-note">言語は自由です。運営が確認してから公開し、ほかの6言語に自動で翻訳します。結果はメールに届きます。</p>
-    <div class="pw-sh"><span>自分の研究記事</span><button type="button" id="pwRev" hidden>確認待ち</button></div>
+    <div class="pw-sh"><span>自分の研究記事</span><button type="button" id="pwRev" hidden>確認待ち</button><button type="button" id="aqRev" hidden>解説の依頼</button></div>
     <div id="pwMine"></div><p class="hist-empty" id="pwMineEmpty" hidden>まだありません</p>
   </div>
 </section>
@@ -2563,6 +2572,18 @@ html.bth-lav{--sqL:#ece6fb;--sqD:#8b7bd8}html.bth-sal{--sqL:#f8e6d8;--sqD:#df958
     <div class="pw-two"><button type="button" id="prBack">差し戻し</button><button type="button" class="primary" id="prPub">公開</button></div>
     <p class="pw-msg" id="prMsg" hidden></p>
   </div>
+</section>
+<section class="scr" data-scr="sups" hidden>
+  <div class="topbar"><button class="back i-l" data-back>戻る</button><h2>支援者</h2><span class="sp"></span></div>
+  <div id="supMe"></div>
+  <h4 class="sup-h">bocchを支えてくれている人たち</h4>
+  <div class="sup-names" id="supList"></div><p class="hist-empty" id="supEmpty" hidden>まだいません</p>
+  <p class="mb-note">名前は会員が自分で決めたものです。載せるかどうかも本人が選べます。</p>
+</section>
+<section class="scr" data-scr="aqv" hidden>
+  <div class="topbar"><button class="back i-l" data-back>戻る</button><h2>解説の依頼</h2><span class="sp"></span></div>
+  <input type="password" id="aqPass" class="pw-title" placeholder="パスワード" hidden>
+  <div id="aqList"></div><p class="hist-empty" id="aqEmpty" hidden>依頼はまだありません</p>
 </section>
 <section class="scr" data-scr="study" hidden>
   <div class="topbar"><button class="back i-l" data-back>戻る</button><h2 id="sdTitle">研究</h2><button type="button" class="sd-menu" id="sdMenuBtn" aria-label="研究のメニュー">…</button></div>
@@ -5847,7 +5868,8 @@ let ADS_READY=false;
   window.adsbygoogle=window.adsbygoogle||[];window.adBreak=window.adConfig=function(o){adsbygoogle.push(o)};
   adConfig({preloadAdBreaks:'on',sound:'on',onReady:()=>{ADS_READY=true}})})();
 // 見えている枠にだけ広告を入れる（隠れた枠に入れると幅0で失敗するため）
-function fillAds(){if(isOff()){document.querySelectorAll('.ad-slot').forEach(b=>{b.hidden=true});return}document.querySelectorAll('.ad-slot').forEach(box=>{
+const noAds=()=>isOff()||!!(window.bocchMember&&window.bocchMember());
+function fillAds(){if(noAds()){document.querySelectorAll('.ad-slot').forEach(b=>{b.hidden=true});return}document.querySelectorAll('.ad-slot').forEach(box=>{
   const k=box.dataset.ad,visible=k!=='over'||(S&&S.over&&CUR==='game');
   if(k==='over')box.hidden=!(visible&&(ADS.slot||AD_PH));else box.hidden=!(ADS.slot||AD_PH);
   if(box.hidden||box.dataset.filled||!box.offsetParent)return;
@@ -5860,7 +5882,7 @@ if(typeof paint==='function'){const _pt=paint;paint=function(n){_pt(n);setTimeou
 function deepStart(){if(!REV.g)return;REV.g.deep=true;REV.g.unlocked=true;REV.an=[];REV.job++;
   const g=loadGames(),ix=g.findIndex(x=>x.id===REV.g.id);if(ix>=0){g[ix].deep=true;g[ix].unlocked=true;g[ix].an=[];storeGames(g)}
   renderReview();nextAnalysis()}
-const revLocked=()=>!isOff()&&!!((ADS.client||ADS.preview)&&REV.g&&!REV.g.unlocked);
+const revLocked=()=>!noAds()&&!!((ADS.client||ADS.preview)&&REV.g&&!REV.g.unlocked);
 function deepRender(){const b=$('deepBtn'),n=$('deepNote');if(!b||!REV.g)return;const g=REV.g,len=g.log.length,done=REV.an.filter(Boolean).length,lock=revLocked();
   $('revGraphBox').classList.toggle('locked',lock);$('graphUnlock').hidden=!lock;document.querySelector('[data-scr=review]').classList.toggle('ev-locked',lock);
   $('deepBox').hidden=lock;
@@ -5868,7 +5890,7 @@ function deepRender(){const b=$('deepBtn'),n=$('deepNote');if(!b||!REV.g)return;
   if(g.deep){b.disabled=true;b.textContent='最強で深く解析済み';b.className='deep-btn i-check';n.textContent='悪手・疑問手と最善手は、深く読んだ結果で表示しています。';return}
   b.disabled=false;b.textContent='最強で深く再解析';b.className='deep-btn i-play';
   n.textContent='ふだんの解析より約3倍長く読み直して、悪手の判定と最善手をより正確にします（1局で1〜2分）。'}
-function showReward(btn,label){if(isOff()||!ADS.client||typeof adBreak!=='function'){deepStart();return}
+function showReward(btn,label){if(noAds()||!ADS.client||typeof adBreak!=='function'){deepStart();return}
   btn.disabled=true;const old=btn.innerHTML;btn.textContent='広告を読み込んでいます…';let shown=false,got=false;
   setTimeout(()=>{if(!shown&&!got&&REV.g&&!REV.g.unlocked)deepStart()},8000); // 広告が届かないとき（広告ブロックなど）は待たせない
   adBreak({type:'reward',name:'review_unlock',
@@ -6368,8 +6390,8 @@ const el=(tag,cls,txt)=>{const e=document.createElement(tag);if(cls)e.className=
 const BEN=[['成績の分析','戦型・先手後手・時間帯ごとの勝率、正確度、悪手の推移','mstats'],['検討','感想戦で別の手を試すと、相手の手をAIが指し返す','moshi'],
  ['局面の保存とメモ','感想戦で保存した、自分だけのノート','notes'],['週の成績レポート','毎週月曜の朝、メールに届く','report'],['自分の分身CPU','自分の指し方の癖を覚えたCPU','clone'],['あなたの天敵','苦手な形に持ち込んでくる','weak'],
  ['感想戦の深い解析','深く読み直して、評価が変わった手を一覧に','deep'],['動画づくりの上位版','形・文字入れ・区間・60コマ/秒','video'],
- ['自分の対局の解説動画','月1局、運営が添削してYouTubeで公開'],['研究記事の投稿','運営が確認してから公開','post'],
- ['盤の色','フォンク動画と同じ5色から選べる','theme'],['広告なし','広告が始まったら有効'],['支援者として名前を載せる','希望する人だけ']];
+ ['自分の対局の解説動画','月1局、運営が添削してYouTubeで公開','ask'],['研究記事の投稿','運営が確認してから公開','post'],
+ ['盤の色','フォンク動画と同じ5色から選べる','theme'],['広告なし','会員のあいだは広告が出ない','noad'],['支援者として名前を載せる','希望する人だけ','sup']];
 const PL={m:{jpy:480,usd:3.99},y:{jpy:4800,usd:39.99}};let PICK='y';
 const curOf=()=>PAY.member&&PAY.cur?PAY.cur:((window.BOCCH_LANG||'ja')==='ja'?'jpy':'usd');
 const money=(v,c)=>c==='jpy'?v.toLocaleString('ja-JP')+'円':'$'+v.toFixed(2);
@@ -6400,7 +6422,7 @@ function renderMember(){try{renderPay()}catch(e){}const L=$('mbList');L.replaceC
   if(b[2]==='mstats')r.onclick=()=>{show('mstats');renderStats()};
   if(b[2]==='moshi')r.onclick=()=>{alert('感想戦の「振り返り」で、下の「検討」を押して石を動かすと、相手の手をAIが指し返します。\nいちばん新しい対局の感想戦を開きます。');mbLatest('play')};
   if(b[2]==='deep')r.onclick=()=>{alert('感想戦の「まとめ」の「最強で深く再解析」を押すと、読み直したあとに、評価が変わった手と正確度の変化が出ます。\nいちばん新しい対局の感想戦を開きます。');mbLatest('sum')};
-  if(b[2]==='notes')r.onclick=()=>{show('notes');renderNotes()};if(b[2]==='post')r.onclick=()=>{window.bocchPostWrite&&bocchPostWrite()};if(b[2]==='theme')r.onclick=()=>{show('mtheme');renderTheme()};if(b[2]==='report')r.onclick=()=>{show('mail');try{document.getElementById('mlTabN').click();window.bocchMailRender&&bocchMailRender()}catch(e){}};if(b[2]==='video')r.onclick=()=>{alert('感想戦の「動画を作る」を開くと、★の付いた設定（形・文字入れ・区間・なめらかさ）が出ます。');show('history');try{renderHistory()}catch(e){}};if(b[2]==='clone')r.onclick=()=>{show('clone');renderClone()};if(b[2]==='weak')r.onclick=()=>{show('weak');renderWeak()};
+  if(b[2]==='notes')r.onclick=()=>{show('notes');renderNotes()};if(b[2]==='post')r.onclick=()=>{window.bocchPostWrite&&bocchPostWrite()};if(b[2]==='theme')r.onclick=()=>{show('mtheme');renderTheme()};if(b[2]==='report')r.onclick=()=>{show('mail');try{document.getElementById('mlTabN').click();window.bocchMailRender&&bocchMailRender()}catch(e){}};if(b[2]==='video')r.onclick=()=>{alert('感想戦の「動画を作る」を開くと、★の付いた設定（形・文字入れ・区間・なめらかさ）が出ます。');show('history');try{renderHistory()}catch(e){}};if(b[2]==='clone')r.onclick=()=>{show('clone');renderClone()};if(b[2]==='ask')r.onclick=()=>{alert('感想戦の下の「解説を頼む」から、その対局を送れます。\nいちばん新しい対局の感想戦を開きます。');mbLatest('play')};if(b[2]==='noad')r.onclick=()=>alert('会員のあいだは、バナー広告も、感想戦の「広告を見て再解析」も出ません。');if(b[2]==='sup')r.onclick=()=>openSups();if(b[2]==='weak')r.onclick=()=>{show('weak');renderWeak()};
   L.append(r)})}
 document.querySelectorAll('[data-go="member"]').forEach(b=>b.addEventListener('click',renderMember));
 // ---- 正確度：1手ごとに「勝率をどれだけ落としたか」から 0〜100% を出し、その手番の平均にする（落とさなかった手は100%）----
@@ -6865,6 +6887,43 @@ function mbPrevRow(){const L=$('mbList');if(!L)return;let r=$('mbPrev');if(!r){r
 function mbAll(){for(const f of [stMb,stMbSync,hsMb,pfMb]){try{f()}catch(e){}}try{if(CUR==='friends')frRender()}catch(e){}}
 for(const [sel,f] of [['[data-scr="setup"]',()=>{stMb();stMbSync()}],['[data-scr="history"]',hsMb],['[data-scr="profile"]',pfMb],['[data-scr="member"]',mbPrevRow]]){const sc=document.querySelector(sel);if(sc)new MutationObserver(()=>{if(!sc.hidden){try{f()}catch(e){}}}).observe(sc,{attributes:true,attributeFilter:['hidden']})}
 {let was=null;setInterval(()=>{if(was!==MB.own){was=MB.own;mbAll()}},1500)}
+// ---- 自分の対局の解説を頼む（月1局） ----
+function rvAskSync(){const b=$('rvAsk');if(!b)return;const g=typeof REV!=='undefined'&&REV.g;b.hidden=!(mbShow()&&g&&g.log&&g.log.length>=4&&!g.shared)}
+function sheet(){let m=$('mbSheet');if(!m){m=el('div','mb-tease');m.id='mbSheet';document.body.append(m);m.onclick=e=>{if(e.target===m)m.hidden=true}}m.replaceChildren();m.hidden=false;return m}
+async function askOpen(){if(mbLocked()){mbTease('自分の対局の解説動画','あなたの対局を、運営が添削して解説動画にします。月に1局頼めます。');return}
+  const g=REV.g;if(!g)return;const m=sheet(),b=el('div','mt-box ask-box');m.append(b);
+  b.append(el('b','','この対局の解説を頼む'));const p=el('p','','運営がこの対局を添削して、解説動画をYouTubeで公開します。頼めるのは月に1局です。');b.append(p);
+  const left=el('p','ask-left','');b.append(left);
+  const lb=el('label','ask-chk');const cb=document.createElement('input');cb.type='checkbox';cb.checked=true;lb.append(cb,el('span','','動画で自分の名前を出してよい'));b.append(lb);
+  const ta=document.createElement('textarea');ta.className='pw-p ask-note';ta.maxLength=400;ta.placeholder=T_('見てほしいところ（任意）　例：20手目から負けた理由が知りたい');b.append(ta);
+  const go=el('button','mb-cta','この対局を送る');go.type='button';b.append(go,el('p','mb-note','公開したら、アプリのメールでお知らせします。'));
+  const x=el('button','mb-sub','閉じる');x.type='button';x.onclick=()=>{m.hidden=true};b.append(x);
+  go.disabled=true;try{const j=await payCall('askme');if(j&&j.left>0){left.textContent=T_('今月はあと1局頼めます');go.disabled=false}else if(j&&j.member){left.textContent=T_('今月はもう頼みました。来月また頼めます')}else{left.textContent=T_('会員になると頼めます')}}catch(e){left.textContent=''}
+  go.onclick=async()=>{go.disabled=true;const res=g.win===0?T_('引き分け'):g.win===g.me?T_('勝ち'):T_('負け');const opp=g.opp||(typeof MODE_NAME==='function'?MODE_NAME(g.mode):'');
+    const sum='vs '+opp+'・'+g.log.length+T_('手')+'・'+res;
+    try{const j=await payCall('ask',{name:myNm(),show:cb.checked,note:ta.value,sum,g:{log:g.log,me:g.me,win:g.win,opp,mode:String(g.mode),t:g.t}});
+      if(j&&j.ok){b.replaceChildren(el('b','','送りました'),el('p','','運営が解説動画を作って公開したら、アプリのメールでお知らせします。'));const c=el('button','mb-sub','閉じる');c.type='button';c.onclick=()=>{m.hidden=true};b.append(c);return}
+      alert(j&&j.err==='limit'?'今月はもう頼みました。来月また頼めます。':j&&j.err==='member'?'会員になると頼めます。':'送れませんでした。時間をおいて、もう一度お試しください。');go.disabled=false}
+    catch(e){alert('送れませんでした。時間をおいて、もう一度お試しください。');go.disabled=false}}}
+window.bocchAskSync=rvAskSync;
+{const b=$('rvAsk');if(b)b.onclick=askOpen}
+// ---- 支援者のページ ----
+async function openSups(){show('sups');renderSups()}
+window.bocchSups=openSups;
+async function renderSups(){const M=$('supMe'),L=$('supList');M.replaceChildren();L.replaceChildren(el('p','av-load','読み込み中…'));
+  if(PAY.member){const w=el('div','sup-me');const row=el('label','sup-sw');const tx=el('div');tx.append(el('b','','名前を載せる'),el('small','','会員のあいだだけ載ります'));
+    const sw=document.createElement('input');sw.type='checkbox';sw.className='sup-tg';row.append(tx,sw);const nm=document.createElement('input');nm.className='pw-title sup-nm';nm.maxLength=30;nm.placeholder=T_('載せる名前');
+    const msgp=el('p','mb-note','');w.append(row,nm,msgp);M.append(w);
+    try{const j=await payCall('supme');sw.checked=!!(j&&j.on);nm.value=(j&&j.name)||myNm()}catch(e){nm.value=myNm()}
+    const save=async()=>{const n=nm.value.trim();if(sw.checked&&!n){msgp.textContent=T_('名前を入れてください');return}try{const j=await payCall('sup',{on:sw.checked,name:n});msgp.textContent=j&&j.ok?T_(sw.checked?'載せました':'外しました'):T_('保存できませんでした');loadSups()}catch(e){msgp.textContent=T_('保存できませんでした')}};
+    sw.onchange=save;nm.onchange=()=>{if(sw.checked)save()}}
+  else if(mbShow()){const w=el('div','sup-me');w.append(el('p','','会員になると、ここに名前を載せられます。'));const go=el('button','mb-cta','bocch会員を見る');go.type='button';go.onclick=()=>{show('member');renderMember()};w.append(go);M.append(w)}
+  loadSups()}
+async function loadSups(){const L=$('supList');try{const r=await fetch(payUrl('sups'),{cache:'no-store'});const a=r.ok?await r.json():[];L.replaceChildren();for(const n of a){const s=el('span','');s.textContent=n;L.append(s)}$('supEmpty').hidden=!!a.length}catch(e){L.replaceChildren();$('supEmpty').hidden=false}}
+// ---- 記事の画面：研究記事を書く ----
+window.bocchArWrite=()=>{if(!mbShow())return null;const b=el('button','ar-write');b.type='button';b.append(el('span','','研究記事を書く'));if(mbLocked())b.append(lockTag());
+  b.onclick=()=>{if(mbLocked()){mbTease('研究記事の投稿','自分の研究を記事にして投稿できます。運営が確認してから公開し、7言語に翻訳します。');return}window.bocchPostWrite&&bocchPostWrite()};return b};
+
 })();
 </script>
 <script>
@@ -6895,7 +6954,7 @@ function strip(){const S=$('rvStrip');if(!S||!REV.g)return;const n=REV.g.log.len
   if(S.childElementCount!==n){S.replaceChildren();for(let i=0;i<n;i++){const b=el('button','rv-chip');b.type='button';b.dataset.i=i;b.onclick=()=>setRev(i+1);S.append(b)}}
   for(let i=0;i<n;i++){const b=S.children[i],k=markOf(i),cls=k?MK[k.k][1]:'';b.className='rv-chip'+(i===REV.i-1&&!REV.pv?' cur':'');b.replaceChildren(el('i','rv-dot '+cls),document.createTextNode(mvNo(i)+' '+mvTxt(REV.g.log[i])))}
   const cur=REV.pv?-1:REV.i-1;if(cur!==lastCur&&cur>=0&&TAB==='play'){lastCur=cur;const b=S.children[cur];if(b)S.scrollTo({left:b.offsetLeft-S.clientWidth/2+b.offsetWidth/2,behavior:'smooth'})}}
-function dock(){const own=!!(window.bocchMember&&bocchMember());$('rvExp').hidden=!own;$('rvSave').hidden=!own;const sw=$('msSw');$('rvExp').classList.toggle('on',!!(sw&&sw.getAttribute('aria-checked')==='true'))}
+function dock(){const own=!!(window.bocchMember&&bocchMember());$('rvExp').hidden=!own;$('rvSave').hidden=!own;try{window.bocchAskSync&&bocchAskSync()}catch(e){}const sw=$('msSw');$('rvExp').classList.toggle('on',!!(sw&&sw.getAttribute('aria-checked')==='true'))}
 if(typeof renderReview==='function'){const _r=renderReview;renderReview=function(){_r.apply(this,arguments);try{table();strip();dock()}catch(e){}}}
 $('rvBack').onclick=()=>{if(TAB!=='play')setTab('play');$('rPrev').click()};$('rvFwd').onclick=()=>{if(TAB!=='play')setTab('play');$('rNext').click()};
 $('rvExp').onclick=()=>{if(TAB!=='play')setTab('play');$('msSw').click()};
@@ -7644,6 +7703,7 @@ function items(){const L=LANG(),out=[];
   return out.sort((a,b)=>b.ts-a.ts)}
 function hl(box,s,q){if(!q){box.textContent=s;return}const i=s.toLowerCase().indexOf(q.toLowerCase());if(i<0){box.textContent=s;return}box.append(document.createTextNode(s.slice(0,i)),el('mark','',s.slice(i,i+q.length)),document.createTextNode(s.slice(i+q.length)))}
 function renderList(){const all=items(),q=AR.q.trim();
+  {const C0=$('arChips');let w=$('arWrite');if(w)w.remove();const b=window.bocchArWrite&&bocchArWrite();if(b){b.id='arWrite';C0.before(b)}}
   const cats=[];for(const x of all)if(!cats.includes(x.catJa))cats.push(x.catJa);
   const C=$('arChips');C.replaceChildren();[''].concat(cats).forEach(c=>{const b=el('button','',c?T_(c):T_('すべて'));b.type='button';b.setAttribute('aria-pressed',String(AR.cat===c));b.onclick=()=>{AR.cat=c;renderList()};C.append(b)});
   const L=$('arList');L.replaceChildren();let n=0;
@@ -7748,7 +7808,7 @@ function renderFixedOld(){renderBlocks();const B=$('pwBlocks');PW.blocks.forEach
 async function isAdmin(){try{const u=FB&&FB.user;if(!u||!u.email||!u.emailVerified)return false;const dg=[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(u.email.toLowerCase())))].map(x=>x.toString(16).padStart(2,'0')).join('');return ['c456eecd7b8f88e455b24fa3ea6a79afc110e4fcdc4a13ea732a5816e0644567','2401f63807df65e610e3d264949e675963812516f7608b8ef954c750094e75a6'].includes(dg)}catch(e){return false}}
 async function openWrite(){let d=null;try{d=JSON.parse(localStorage.getItem(DK)||'null')}catch(e){}
   PW.blocks=d&&Array.isArray(d.blocks)&&d.blocks.length?d.blocks:[{k:'p',x:''}];PW.id=d&&d.id||'';$('pwTitle').value=d&&d.title||'';msg('pwMsg','');
-  show('pwrite');renderFixed();loadMine();$('pwRev').hidden=!(await isAdmin())}
+  show('pwrite');renderFixed();loadMine();{const ad=await isAdmin();$('pwRev').hidden=!ad;$('aqRev').hidden=!ad}}
 $('pwTitle').addEventListener('input',saveDraft);
 document.querySelectorAll('#pwAdd button').forEach(b=>b.onclick=()=>{PW.blocks.push({k:b.dataset.k});saveDraft();renderBlocks();const B=$('pwBlocks');B.lastChild&&B.lastChild.scrollIntoView({block:'center'})});
 $('pwSend').onclick=send;
@@ -7776,6 +7836,24 @@ async function act(a){if(!PR.cur)return;if(a==='back'&&!$('prNote').value.trim()
   if(!r){msg('prMsg','できませんでした。パスワードか通信を確かめてください',true);return}
   msg('prMsg',a==='pub'?'公開しました。書いた人にメールが届きます':'差し戻しました。書いた人にメールが届きます');AR.posts=null;PR.cur=null;await loadQ()}
 $('pwRev').onclick=()=>{show('prev');PR.cur=null;loadQ()};
+/* ---- 運営：解説の依頼（会員が頼んだ対局 → 動画を公開したらURLを送る） ---- */
+const AQ={a:[]};
+async function aqApi(path,opt){const pw=pass()||$('aqPass').value;if(!pw){$('aqPass').hidden=false;return null}
+  const r=await fetch(RELAY+'bocch-v1-pay/'+path,Object.assign({headers:{'X-Pass':pw},cache:'no-store'},opt||{}));
+  if(r.status===401){try{localStorage.removeItem('bocch-admin-pass')}catch(e){}$('aqPass').hidden=false;$('aqPass').value='';return null}
+  if(!r.ok){try{return await r.json()}catch(e){return null}}try{localStorage.setItem('bocch-admin-pass',pw)}catch(e){}$('aqPass').hidden=true;return r.json()}
+async function aqLoad(){const L=$('aqList');L.replaceChildren(el('p','av-load','読み込み中…'));const a=await aqApi('aq');AQ.a=Array.isArray(a)?a:[];aqRender()}
+function aqRender(){const L=$('aqList');L.replaceChildren();$('aqEmpty').hidden=!!AQ.a.length;
+  for(const a of AQ.a){const it=el('div','aq-it');const sm=el('small');sm.append(el('i',a.st==='done'?'done':'',a.st==='done'?'公開済み':'未対応'),document.createTextNode(a.name+'・'+fmtD(a.t)+(a.show?'・名前OK':'・名前は出さない')));
+    it.append(sm,el('b','',a.sum||('vs '+(a.g&&a.g.opp||''))));if(a.note)it.append(el('span','',a.note));
+    const r1=el('div','aq-row');const op=el('button','','感想戦で開く');op.type='button';op.onclick=()=>{const g=a.g;const id='ask-'+a.id;const gs=loadGames();if(!gs.find(x=>x.id===id)){gs.push({id,t:(g.t&&g.t>1e12)?g.t:a.t*1000,log:g.log,me:g.me,win:g.win,opp:g.opp,mode:'net',an:[]});storeGames(gs)}openReview(id)};
+    const cp=el('button','','棋譜をコピー');cp.type='button';cp.onclick=async()=>{const s=JSON.stringify({log:a.g.log,me:a.g.me,win:a.g.win});try{await navigator.clipboard.writeText(s);cp.textContent='コピーしました'}catch(e){prompt('棋譜',s)}};r1.append(op,cp);it.append(r1);
+    if(a.st==='done'){if(a.url){const l=el('a','aq-url',a.url);l.href=a.url;l.target='_blank';it.append(l)}}
+    else{const r2=el('div','aq-row');const u=document.createElement('input');u.className='pw-title';u.placeholder='YouTubeのURL';const d=el('button','primary','公開した');d.type='button';
+      d.onclick=async()=>{const url=u.value.trim();if(!/^https:\/\/(www\.)?(youtube\.com|youtu\.be)\//.test(url)){alert('YouTubeのURLを入れてください');return}d.disabled=true;const j=await aqApi('adone',{method:'POST',body:JSON.stringify({id:a.id,url})});if(j&&j.ok){await aqLoad()}else{d.disabled=false;alert('できませんでした')}};r2.append(u,d);it.append(r2)}
+    L.append(it)}}
+$('aqRev').onclick=()=>{show('aqv');aqLoad()};$('aqPass').addEventListener('change',aqLoad);
+
 $('prPass').addEventListener('change',loadQ);
 $('prPub').onclick=()=>act('pub');$('prBack').onclick=()=>act('back');
 })();
