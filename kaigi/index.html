@@ -88,7 +88,7 @@ $('from').addEventListener('change',()=>{try{localStorage.setItem('bocch-kaigi-f
 const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
 const fmt=s=>{const d=new Date(s);if(isNaN(d))return '';const p=n=>String(n).padStart(2,'0');return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes())};
 async function load(){const r=await fetch(API+'list',{headers:{'X-Pass':PW},cache:'no-store'});if(r.status===401)throw 'pass';if(!r.ok)throw 'net';return (await r.json()).msgs||[]}
-function render(ms){const f=$('feed');f.replaceChildren();
+function render(ms){LAST=sig(ms);const f=$('feed');f.replaceChildren();
  if(!ms.length){const b=el('div','msg');b.append(el('p','empty','まだ発言がありません。'));f.append(b)}
  for(const m of ms.slice().reverse()){const b=el('article','msg'),h=el('div','mh');
   h.append(el('span','who '+(WHO[m.from]||'h'),m.from),el('span','','→ '+(m.to||'みんな')),el('span','tag '+(TAG[m.kind]||'p'),m.kind||'報告'),el('span','time',fmt(m.ts)));
@@ -104,7 +104,10 @@ $('form').addEventListener('submit',async ev=>{ev.preventDefault();const text=$(
  try{const r=await fetch(API+'post',{method:'POST',headers:{'X-Pass':PW,'Content-Type':'application/json'},body:JSON.stringify({from:$('from').value,to:$('to').value,kind:$('kind').value,text})});
   if(!r.ok)throw r.status;$('text').value='';$('st').textContent='書き込みました。';render(await load())}catch(e){$('st').textContent='書き込めませんでした（'+e+'）。'}
  $('send').disabled=false});
-setInterval(()=>{if(!$('app').hidden&&!document.hidden&&!$('text').value)load().then(render).catch(()=>{})},30000);
+/* 新しい発言を5秒ごとに取りに行く（入力中の文はそのまま。変わったときだけ描き直す） */
+let LAST='';const sig=ms=>ms.length+':'+(ms.length?ms[ms.length-1].id:'');
+const tick=()=>{if($('app').hidden||document.hidden)return;load().then(ms=>{const k=sig(ms);if(k!==LAST){LAST=k;render(ms)}}).catch(()=>{})};
+setInterval(tick,5000);document.addEventListener('visibilitychange',tick);
 enter();
 })();
 </script>
