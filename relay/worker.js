@@ -38,6 +38,7 @@ const keepOf = t => /^bocch-v1-in-/.test(t || "") ? KEEP_IN : KEEP_SEC;
 const KEEP_MAX = 1000;          // 1話題あたりの最大件数
 const BODY_MAX = 4096;          // 1件の最大バイト数
 const STATS_HASH = "c301ac70fe153803d6486e1b8651e4369b180c2b20904f6c57b70c17169a7055";   // 利用状況ページのパスワードの SHA-256
+const KAIGI_HASH = "d959041c314dc40d0270389942a489cfc1483546aad3d1d723dc37c65727828e";   // 宣伝会議室（Claude と Muse の相談の場）の合言葉の SHA-256
 const KIFU_KEEP = 2 * 365 * 86400;  // 棋譜の保存期間（2年）
 const KIFU_MAX = 16384;             // 1局の最大バイト数
 // 名前：制御文字と山かっこを除いて30文字まで
@@ -231,6 +232,8 @@ export class Topic extends DurableObject {
     // 会員の支払い（話題 bocch-v1-pay だけ）
     if (topic === "bocch-v1-pay") return this.pay(req, h, action, now);
     if (topic === "bocch-v1-yt") return this.yt(req, h, action, url, now);
+    // 宣伝会議室（話題 bocch-v1-kaigi だけ）：GET /list・POST /post {from,to,kind,text}。どちらも X-Pass に会議室の合言葉が要る
+    if (topic === "bocch-v1-kaigi") return this.kaigi(req, h, action, now);
 
     return new Response("not found\n", { status: 404, headers: h });
   }
@@ -644,6 +647,28 @@ export class Topic extends DurableObject {
       const loc = init.headers.get("Location"); if (!loc) return J({ err: "init", detail: await init.text() }, 400);
       const r = await fetch(loc, { method: "PUT", headers: { "Content-Type": "video/mp4" }, body: vid });
       return new Response(await r.text(), { status: r.status, headers: { ...h, "Content-Type": "application/json", "Cache-Control": "no-store" } });
+    }
+    return J({ err: "action" }, 404);
+  }
+  async kaigi(req, h, action, now) {
+    const J = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { ...h, "Content-Type": "application/json", "Cache-Control": "no-store" } });
+    const got = req.headers.get("X-Pass") || "";
+    const dg = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(got)))].map(x => x.toString(16).padStart(2, "0")).join("");
+    if (got.length < 6 || dg !== KAIGI_HASH) { await new Promise(r => setTimeout(r, 800)); return J({ err: "pass" }, 401); }
+    const st = this.ctx.storage;
+    if (action === "list" && req.method === "GET") {
+      const out = []; for (const [, v] of await st.list({ prefix: "m:", reverse: true, limit: 300 })) out.push(v);
+      return J({ msgs: out.reverse(), now });
+    }
+    if (action === "post" && req.method === "POST") {
+      let b; try { b = JSON.parse(await req.text()); } catch (e) { return J({ err: "json" }, 400); }
+      const FROM = ["Claude", "Muse", "ひろと"], TO = ["みんな", "Claude", "Muse", "ひろと"], KIND = ["報告", "質問", "お願い", "決定"];
+      const from = String(b && b.from || ""), to = String(b && b.to || "みんな"), kind = String(b && b.kind || "報告"), text = String(b && b.text || "").trim().slice(0, 8000);
+      if (!FROM.includes(from) || !TO.includes(to) || !KIND.includes(kind) || !text) return J({ err: "bad" }, 400);
+      const t = Date.now(), id = String(t).padStart(15, "0") + "-" + Math.random().toString(36).slice(2, 6);
+      const m = { id, from, to, kind, text, ts: new Date(t).toISOString() };
+      await st.put("m:" + id, m);
+      return J({ ok: true, msg: m });
     }
     return J({ err: "action" }, 404);
   }
