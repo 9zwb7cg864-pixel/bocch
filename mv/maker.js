@@ -104,7 +104,7 @@ RR.renderAt=function(t){
   g.save();g.globalAlpha=0.16*a;g.fillStyle=col;g.fillRect(sx(f),sy(f),CS,CS);g.globalAlpha=0.28*a;g.fillRect(sx(to),sy(to),CS,CS);g.restore();
   if(mv===BL&&landed){const u=t-landT;g.save();g.globalAlpha=Math.min(0.75,u*4)*(0.75+0.25*Math.sin(t*12));g.fillStyle=RED;g.shadowColor=RED;g.shadowBlur=40;g.fillRect(sx(to),sy(to),CS,CS);g.restore()}}
  // ----- reach arrows + reticles (settled board) -----
- const R=landed||mv<0?reaches(bd):[];
+ const R=(mv===N-1&&landed)?[]:(landed||mv<0?reaches(bd):[]); // 決着したら矢印を出さない（続いているように見えるため）
  const seq=mv>=0&&SEQ.has(mv+1);
  R.forEach((r,q)=>{const col=r[2]===1?ORANGE:BLUE;const ST=CFG.seqT&&CFG.seqT[mv+1];const t0=ST?(ST[Math.min(q,ST.length-1)]):landT+0.05+q*0.06;const u=t-t0;if(u<0)return;const p=eout(u/0.16);
   reticle(r[1],r[2]===1?RED:BLUE,t,cl(u/0.1));
