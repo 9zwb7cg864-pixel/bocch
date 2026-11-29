@@ -210,7 +210,7 @@ const r1=n=>Math.round(n*10)/10;
 const hm=s=>{s=s||0;const h=Math.floor(s/3600),m=Math.round(s%3600/60);return h?h.toLocaleString('ja-JP')+'<small>時間</small>'+m+'<small>分</small>':m+'<small>分</small>'};
 const pc=(a,b)=>b?Math.round(100*a/b)+'%':'—';
 const MODE={net:'オンライン（人）',shadow:'オンライン（影の相手）',local:'1台で2人',cpu1:'CPU やさしい',cpu2:'CPU ふつう',cpu3:'CPU つよい',cpu4:'CPU 最強'};
-const SRC={yt:'YouTube',x:'X（Twitter）',nt:'note',gs:'Google検索',sr:'ほかの検索',rd:'Reddit',hn:'Hacker News',sn:'ほかのSNS',dr:'直接（リンク元なし）',o:'その他のサイト'};
+const SRC={yt:'YouTube',x:'X（Twitter）',nt:'note',gs:'Google検索',sr:'ほかの検索',rd:'Reddit',hn:'Hacker News',ig:'Instagram',dc:'Discord',sn:'ほかのSNS',dr:'直接（リンク元なし）',o:'その他のサイト'};
 const CC={JP:'日本',US:'アメリカ',KR:'韓国',TW:'台湾',DE:'ドイツ',CN:'中国',HK:'香港',GB:'イギリス',CA:'カナダ',AU:'オーストラリア',AT:'オーストリア',CH:'スイス',FR:'フランス',XX:'不明'};
 // 一覧にない国も日本語名で出す（ブラウザの国名辞書を使う。だめなら国コードのまま）
 const ccName=k=>{if(CC[k])return CC[k];try{return new Intl.DisplayNames(['ja'],{type:'region'}).of(k)||k}catch(e){return k}};
