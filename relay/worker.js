@@ -230,6 +230,7 @@ export class Topic extends DurableObject {
     if (topic === "bocch-v1-news") return this.news(req, h, action, now);
     // 会員の支払い（話題 bocch-v1-pay だけ）
     if (topic === "bocch-v1-pay") return this.pay(req, h, action, now);
+    if (topic === "bocch-v1-yt") return this.yt(req, h, action, url, now);
 
     return new Response("not found\n", { status: 404, headers: h });
   }
@@ -587,6 +588,64 @@ export class Topic extends DurableObject {
     const rows = this.sql.exec("SELECT time, body FROM g WHERE time >= ? ORDER BY time LIMIT ?", since, lim).toArray();
     const cnt = this.sql.exec("SELECT COUNT(*) AS n FROM g").one().n;
     return new Response(rows.map(r => r.body).join("\n") + (rows.length ? "\n" : ""), { headers: { ...h, "Content-Type": "application/x-ndjson", "Cache-Control": "no-store", "X-Total": String(cnt), "Access-Control-Expose-Headers": "X-Total" } });
+  }
+  // ---- YouTube（マーケティングの自動化用。運営だけ。許可の情報はこの DO に保存）----
+  // start：Google の許可画面の URL を返す（ch＝en/ja などの名前）
+  // cb：許可画面から戻ってきた code を受け取り、更新用トークンを保存
+  // api：YouTube Data API v3 / YouTube Analytics API v2 をそのまま呼ぶ（GET/POST/PUT）
+  // up：動画を1本アップロード（本文＝動画、X-Meta＝snippet/status の JSON）
+  // who：つないだチャンネルの一覧
+  async yt(req, h, action, url, now) {
+    const env = this.env, st = this.ctx.storage;
+    const J = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { ...h, "Content-Type": "application/json", "Cache-Control": "no-store" } });
+    if (req.method !== "POST") return J({ err: "method" }, 405);
+    if (!(await this.passOk(req))) { await new Promise(r => setTimeout(r, 800)); return J({ err: "forbidden" }, 401); }
+    const CID = env.YT_CLIENT_ID || "546032639682-l3ker4o3ste96b3nsk78gr6asutnl9ce.apps.googleusercontent.com";
+    const RED = "https://bocchgame.com/yt/";
+    if (!env.YT_CLIENT_SECRET) return J({ err: "not ready: YT_CLIENT_SECRET" }, 503);
+    let b = {}; if (action !== "up") { try { b = JSON.parse(await req.text() || "{}"); } catch (e) { return J({ err: "bad" }, 400); } }
+    if (action === "start") {
+      const ch = String(b.ch || "en").replace(/[^a-z0-9_-]/gi, "").slice(0, 16) || "en";
+      const state = rid(); await st.put("ys:" + state, { ch, t: now });
+      const q = new URLSearchParams({ client_id: CID, redirect_uri: RED, response_type: "code", access_type: "offline", prompt: "consent", include_granted_scopes: "true", state,
+        scope: ["https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.force-ssl", "https://www.googleapis.com/auth/yt-analytics.readonly"].join(" ") });
+      return J({ url: "https://accounts.google.com/o/oauth2/v2/auth?" + q });
+    }
+    if (action === "cb") {
+      const s0 = await st.get("ys:" + String(b.state || "")); if (!s0 || now - s0.t > 1800) return J({ err: "state" }, 400);
+      await st.delete("ys:" + b.state);
+      const r = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ code: String(b.code || ""), client_id: CID, client_secret: env.YT_CLIENT_SECRET, redirect_uri: RED, grant_type: "authorization_code" }) });
+      const t = await r.json(); if (!t.refresh_token) return J({ err: "token", detail: t.error || "no refresh_token" }, 400);
+      const me = await (await fetch("https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true", { headers: { Authorization: "Bearer " + t.access_token } })).json();
+      const c = me.items && me.items[0] || {};
+      await st.put("yr:" + s0.ch, { rt: t.refresh_token, cid: c.id || "", title: c.snippet && c.snippet.title || "", t: now });
+      return J({ ok: true, ch: s0.ch, channel: c.snippet && c.snippet.title || "" });
+    }
+    if (action === "who") { const m = await st.list({ prefix: "yr:" }); return J([...m].map(([k, v]) => ({ ch: k.slice(3), channel: v.title, id: v.cid, t: v.t }))); }
+    const ch = String((action === "up" ? url.searchParams.get("ch") : b.ch) || "en");
+    const rec = await st.get("yr:" + ch); if (!rec) return J({ err: "not linked: " + ch }, 404);
+    const tk = await (await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ refresh_token: rec.rt, client_id: CID, client_secret: env.YT_CLIENT_SECRET, grant_type: "refresh_token" }) })).json();
+    if (!tk.access_token) return J({ err: "refresh", detail: tk.error || "" }, 401);
+    const AU = { Authorization: "Bearer " + tk.access_token };
+    if (action === "api") {
+      const path = String(b.path || ""); if (!/^(youtube\/v3|v2)\/[A-Za-z0-9_\/]+$/.test(path)) return J({ err: "path" }, 400);
+      const host = path.startsWith("v2/") ? "https://youtubeanalytics.googleapis.com/" : "https://www.googleapis.com/";
+      const m = ["GET", "POST", "PUT"].includes(b.method) ? b.method : "GET";
+      const r = await fetch(host + path + "?" + new URLSearchParams(b.query || {}), { method: m, headers: { ...AU, ...(b.body ? { "Content-Type": "application/json" } : {}) }, body: b.body ? JSON.stringify(b.body) : undefined });
+      return new Response(await r.text(), { status: r.status, headers: { ...h, "Content-Type": "application/json", "Cache-Control": "no-store" } });
+    }
+    if (action === "up") {
+      let meta; try { meta = JSON.parse(decodeURIComponent(req.headers.get("X-Meta") || "{}")); } catch (e) { return J({ err: "meta" }, 400); }
+      const vid = await req.arrayBuffer(); if (!vid.byteLength || vid.byteLength > 95e6) return J({ err: "size" }, 400);
+      const init = await fetch("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status", { method: "POST",
+        headers: { ...AU, "Content-Type": "application/json; charset=UTF-8", "X-Upload-Content-Type": "video/mp4", "X-Upload-Content-Length": String(vid.byteLength) }, body: JSON.stringify(meta) });
+      const loc = init.headers.get("Location"); if (!loc) return J({ err: "init", detail: await init.text() }, 400);
+      const r = await fetch(loc, { method: "PUT", headers: { "Content-Type": "video/mp4" }, body: vid });
+      return new Response(await r.text(), { status: r.status, headers: { ...h, "Content-Type": "application/json", "Cache-Control": "no-store" } });
+    }
+    return J({ err: "action" }, 404);
   }
   async passOk(req) {
     const got = req.headers.get("X-Pass") || "";
