@@ -2252,7 +2252,7 @@ html.bth-lav{--sqL:#ece6fb;--sqD:#8b7bd8}html.bth-sal{--sqL:#f8e6d8;--sqD:#df958
 <div id="bdToast" aria-live="polite"></div>
 <!-- ホーム -->
 <section class="scr" data-scr="home">
-  <div class="ver" id="ver" aria-label="バージョン">v2.54</div>
+  <div class="ver" id="ver" aria-label="バージョン">v2.55</div>
   <button class="rules-link" id="rulesLink" aria-label="ルール" title="ルール"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5C4 4.7 4.7 4 5.5 4H11v15H5.5c-.8 0-1.5.5-1.5 1.2V5.5z"/><path d="M20 5.5c0-.8-.7-1.5-1.5-1.5H13v15h5.5c.8 0 1.5.5 1.5 1.2V5.5z"/></svg></button>
   <div class="hm">
     <header class="hm-head"><h1><span class="hm-logo-t">bocch</span></h1><p class="hm-tag">ひとりぼっちの石は、動けない。</p><button class="hm-mail" id="hmMail" type="button" data-go="mail" aria-label="メール"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5.5" width="18" height="13" rx="2.5"/><path d="M3.8 7l8.2 6 8.2-6"/></svg><span class="hm-mail-b" id="mailBadge" hidden></span></button><button class="hm-pill" id="hmPill" type="button" aria-label="アカウント"><span class="stone b" id="hmPillS"></span><b id="hmPillR"></b></button></header>
@@ -4839,7 +4839,7 @@ function statFirst(k,f){try{if(localStorage.getItem(k))return;localStorage.setIt
   once('n0',{n0:1});
   // 内訳：来た場所（リンク元・?ref=）・言語・端末（スマホかパソコンか）。国はサーバー側で付ける
   {const q=new URLSearchParams(location.search),rf=(q.get('ref')||q.get('utm_source')||'').toLowerCase();let h='';try{h=new URL(document.referrer).hostname.toLowerCase()}catch(e){}
-   const src=rf?(/yt|youtube/.test(rf)?'yt':/^x$|twitter/.test(rf)?'x':/note/.test(rf)?'nt':/^ig$|instagram/.test(rf)?'ig':/^dc$|discord/.test(rf)?'dc':/^rd$|reddit/.test(rf)?'rd':'o'):(!h||/bocchgame\.com$/.test(h))?'dr':/(youtube\.com|youtu\.be)$/.test(h)?'yt':/(^|\.)(t\.co|x\.com|twitter\.com)$/.test(h)?'x':/note\.com$/.test(h)?'nt':/(^|\.)google\./.test(h)?'gs':/(bing|yahoo|duckduckgo|naver)\./.test(h)?'sr':/reddit\.com$/.test(h)?'rd':/ycombinator\.com$/.test(h)?'hn':/(^|\.)instagram\.com$/.test(h)?'ig':/(^|\.)discord(app)?\.com$/.test(h)?'dc':/(tiktok|facebook|threads)\./.test(h)?'sn':'o';
+   const src=rf?(/yt|youtube/.test(rf)?'yt':/^x$|twitter/.test(rf)?'x':/note/.test(rf)?'nt':/^igs$/.test(rf)?'igs':/^ig$|instagram/.test(rf)?'ig':/^dc$|discord/.test(rf)?'dc':/^rd$|reddit/.test(rf)?'rd':'o'):(!h||/bocchgame\.com$/.test(h))?'dr':/(youtube\.com|youtu\.be)$/.test(h)?'yt':/(^|\.)(t\.co|x\.com|twitter\.com)$/.test(h)?'x':/note\.com$/.test(h)?'nt':/(^|\.)google\./.test(h)?'gs':/(bing|yahoo|duckduckgo|naver)\./.test(h)?'sr':/reddit\.com$/.test(h)?'rd':/ycombinator\.com$/.test(h)?'hn':/(^|\.)instagram\.com$/.test(h)?'ig':/(^|\.)discord(app)?\.com$/.test(h)?'dc':/(tiktok|facebook|threads)\./.test(h)?'sn':'o';
    const lg=(((navigator.language||'').slice(0,2).toLowerCase()).match(/^[a-z]{2}$/)||['xx'])[0];
    const dv=(/Mobi|Android|iPhone|iPad/i.test(navigator.userAgent)||(navigator.maxTouchPoints>1&&/Mac/.test(navigator.platform)))?'m':'d';
    once('x',{src,lg,dv})}
