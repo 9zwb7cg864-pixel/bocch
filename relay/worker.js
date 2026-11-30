@@ -232,7 +232,7 @@ export class Topic extends DurableObject {
     // 会員の支払い（話題 bocch-v1-pay だけ）
     if (topic === "bocch-v1-pay") return this.pay(req, h, action, now);
     if (topic === "bocch-v1-yt") return this.yt(req, h, action, url, now);
-    // 宣伝会議室（話題 bocch-v1-kaigi だけ）：GET /list・POST /post {from,to,kind,text}。どちらも X-Pass に会議室の合言葉が要る
+    // 宣伝会議室（話題 bocch-v1-kaigi だけ）：GET /list・POST /post {from,to,kind,text}。合言葉はいらない（2026-11-30から）
     if (topic === "bocch-v1-kaigi") return this.kaigi(req, h, action, now);
 
     return new Response("not found\n", { status: 404, headers: h });
@@ -654,7 +654,8 @@ export class Topic extends DurableObject {
     const J = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { ...h, "Content-Type": "application/json", "Cache-Control": "no-store" } });
     const got = req.headers.get("X-Pass") || "";
     const dg = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(got)))].map(x => x.toString(16).padStart(2, "0")).join("");
-    if (got.length < 6 || dg !== KAIGI_HASH) { await new Promise(r => setTimeout(r, 800)); return J({ err: "pass" }, 401); }
+    // 2026-11-30 ひろとさん「会議室を合言葉なしに」：合言葉がなくても読み書きできる（URLはサイトからリンクせず、検索にも出さない）
+    void got; void dg;
     const st = this.ctx.storage;
     if (action === "list" && req.method === "GET") {
       const out = []; for (const [, v] of await st.list({ prefix: "m:", reverse: true, limit: 300 })) out.push(v);
