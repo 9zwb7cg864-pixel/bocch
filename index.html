@@ -2252,7 +2252,7 @@ html.bth-lav{--sqL:#ece6fb;--sqD:#8b7bd8}html.bth-sal{--sqL:#f8e6d8;--sqD:#df958
 <div id="bdToast" aria-live="polite"></div>
 <!-- ホーム -->
 <section class="scr" data-scr="home">
-  <div class="ver" id="ver" aria-label="バージョン">v2.56</div>
+  <div class="ver" id="ver" aria-label="バージョン">v2.57</div>
   <button class="rules-link" id="rulesLink" aria-label="ルール" title="ルール"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5C4 4.7 4.7 4 5.5 4H11v15H5.5c-.8 0-1.5.5-1.5 1.2V5.5z"/><path d="M20 5.5c0-.8-.7-1.5-1.5-1.5H13v15h5.5c.8 0 1.5.5 1.5 1.2V5.5z"/></svg></button>
   <div class="hm">
     <header class="hm-head"><h1><span class="hm-logo-t">bocch</span></h1><p class="hm-tag">ひとりぼっちの石は、動けない。</p><button class="hm-mail" id="hmMail" type="button" data-go="mail" aria-label="メール"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5.5" width="18" height="13" rx="2.5"/><path d="M3.8 7l8.2 6 8.2-6"/></svg><span class="hm-mail-b" id="mailBadge" hidden></span></button><button class="hm-pill" id="hmPill" type="button" aria-label="アカウント"><span class="stone b" id="hmPillS"></span><b id="hmPillR"></b></button></header>
@@ -6836,7 +6836,7 @@ function moshi(){modeBar();try{accRow()}catch(e){}try{ntSaveBar()}catch(e){}try{
 
 // ---- 会員の機能の入口：その機能を使いたい人が最初に見る場所に置く ----
 // 今は持ち主だけに見せる。会員を始めたら MB_LAUNCH を true にすると、会員でない人にも「会員」の札付きで出る（押すと短い説明）
-const MB_LAUNCH=false;MB.prev=false;
+const MB_LAUNCH=true;MB.prev=false;
 const mbShow=()=>MB.own||MB_LAUNCH,mbLocked=()=>!MB.own||MB.prev;
 const myNm=()=>{try{return (typeof myName==='function'&&myName())||'あなた'}catch(e){return 'あなた'}};
 function mbLatest(tab){const g=loadGames().filter(x=>x&&x.log&&x.log.length>=4&&x.mode!=='study').sort((a,b)=>b.t-a.t)[0];if(!g){show('history');try{renderHistory()}catch(e){}return}openReview(g.id);setTimeout(()=>{try{window.rvTab&&window.rvTab(tab)}catch(e){}},0)}

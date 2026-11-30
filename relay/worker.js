@@ -444,7 +444,11 @@ export class Topic extends DurableObject {
     const st = this.ctx.storage, env = this.env;
     const J = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { ...h, "Content-Type": "application/json", "Cache-Control": "no-store" } });
     if (req.method !== "POST" && !(req.method === "GET" && (action === "sups" || action === "aq"))) return J({ err: "method" }, 405);
-    const ready = !!(env.STRIPE_SECRET && env.STRIPE_WEBHOOK_SECRET);
+    // 支払いは Stripe の「支払いリンク」で受ける（秘密の鍵は使わない）。知らせの署名の鍵だけあればよい
+    const LINKS = { m: "https://buy.stripe.com/dRm7sM2kI6to3Ca8pqbEA00", y: "https://buy.stripe.com/6oUbJ2e3q5pkegOgVWbEA01" };
+    const PLINK = { plink_1UhSvwJtlikVXrFtpB6pM8mN: "month", plink_1UhSy3JtlikVXrFt2hX5ncgJ: "year" };
+    const PORTAL = "https://billing.stripe.com/p/login/dRm7sM2kI6to3Ca8pqbEA00";
+    const ready = !!env.STRIPE_WEBHOOK_SECRET;
     if (action === "hook") {
       if (!ready) return J({ err: "not ready" }, 503);
       const raw = await req.text();
@@ -452,10 +456,20 @@ export class Topic extends DurableObject {
       let ev; try { ev = JSON.parse(raw); } catch (e) { return J({ err: "bad" }, 400); }
       const o = ev && ev.data && ev.data.object || {};
       if (ev.type === "checkout.session.completed" && o.mode === "subscription") {
-        const uid = o.client_reference_id || (o.metadata && o.metadata.uid);
-        if (uid && o.subscription) { const sub = await stripe(env, "GET", "subscriptions/" + o.subscription); if (sub && sub.id) await this.paySave(uid, sub); }
+        const uid = String(o.client_reference_id || (o.metadata && o.metadata.uid) || "");
+        if (uid && o.subscription) {
+          // 契約の番号 → 会員の番号を覚えておく（このあとの契約の知らせには会員の番号が付かないため）
+          await st.put("ps:" + o.subscription, uid);
+          const q = await st.get("pq:" + o.subscription);
+          if (q) { await this.paySave(uid, q); await st.delete("pq:" + o.subscription); }
+          else {
+            const key = "p:" + uid.slice(0, 128), old = (await st.get(key)) || {}, trial = o.payment_status === "no_payment_required";
+            await st.put(key, { ...old, cus: o.customer, sub: o.subscription, st: trial ? "trialing" : "active", plan: PLINK[o.payment_link] || old.plan || "", cur: o.currency || "", end: now + (trial ? 7 : 31) * 86400, cancel: false, trial: trial ? now + 7 * 86400 : 0, tried: true, t: now });
+          }
+        }
       } else if (/^customer\.subscription\.(created|updated|deleted|trial_will_end|paused|resumed)$/.test(ev.type)) {
-        const uid = o.metadata && o.metadata.uid; if (uid) await this.paySave(uid, o);
+        const uid = (o.metadata && o.metadata.uid) || (await st.get("ps:" + o.id));
+        if (uid) await this.paySave(uid, o); else await st.put("pq:" + o.id, o);
       }
       return J({ ok: true });
     }
@@ -514,31 +528,14 @@ export class Topic extends DurableObject {
     const site = /^https?:\/\/(www\.)?bocchgame\.com$/.test(req.headers.get("Origin") || "") ? req.headers.get("Origin") : "https://bocchgame.com";
     if (action === "checkout") {
       if (active) return J({ err: "already" }, 409);
-      const plan = b.plan === "y" ? "y" : "m", cur = b.cur === "usd" ? "usd" : "jpy";
-      const amount = { jpy: { m: 480, y: 4800 }, usd: { m: 399, y: 3999 } }[cur][plan];
-      const f = new URLSearchParams();
-      f.set("mode", "subscription"); f.set("client_reference_id", me.uid); f.set("metadata[uid]", me.uid);
-      if (rec.cus) f.set("customer", rec.cus); else if (me.email) f.set("customer_email", me.email);
-      f.set("line_items[0][quantity]", "1");
-      f.set("line_items[0][price_data][currency]", cur);
-      f.set("line_items[0][price_data][unit_amount]", String(amount));
-      f.set("line_items[0][price_data][recurring][interval]", plan === "y" ? "year" : "month");
-      if (env.STRIPE_PRODUCT) f.set("line_items[0][price_data][product]", env.STRIPE_PRODUCT);
-      else f.set("line_items[0][price_data][product_data][name]", "bocch会員 / bocch Membership");
-      f.set("subscription_data[metadata][uid]", me.uid);
-      if (!rec.tried) f.set("subscription_data[trial_period_days]", "7");
-      f.set("success_url", site + "/?pay=ok"); f.set("cancel_url", site + "/?pay=cancel");
-      f.set("locale", "auto");
-      const s = await stripe(env, "POST", "checkout/sessions", f);
-      if (!s || !s.url) return J({ err: "stripe", msg: s && s.error && s.error.message || "" }, 502);
-      return J({ url: s.url });
+      const plan = b.plan === "y" ? "y" : "m";
+      const q = new URLSearchParams({ client_reference_id: me.uid });
+      if (me.email) q.set("prefilled_email", me.email);
+      return J({ url: LINKS[plan] + "?" + q });
     }
     if (action === "portal") {
       if (!rec.cus) return J({ err: "no customer" }, 404);
-      const f = new URLSearchParams(); f.set("customer", rec.cus); f.set("return_url", site + "/?pay=back");
-      const s = await stripe(env, "POST", "billing_portal/sessions", f);
-      if (!s || !s.url) return J({ err: "stripe", msg: s && s.error && s.error.message || "" }, 502);
-      return J({ url: s.url });
+      return J({ url: PORTAL + (me.email ? "?prefilled_email=" + encodeURIComponent(me.email) : "") });
     }
     return J({ err: "not found" }, 404);
   }
