@@ -2252,7 +2252,7 @@ html.bth-lav{--sqL:#ece6fb;--sqD:#8b7bd8}html.bth-sal{--sqL:#f8e6d8;--sqD:#df958
 <div id="bdToast" aria-live="polite"></div>
 <!-- ホーム -->
 <section class="scr" data-scr="home">
-  <div class="ver" id="ver" aria-label="バージョン">v2.57</div>
+  <div class="ver" id="ver" aria-label="バージョン">v2.58</div>
   <button class="rules-link" id="rulesLink" aria-label="ルール" title="ルール"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5C4 4.7 4.7 4 5.5 4H11v15H5.5c-.8 0-1.5.5-1.5 1.2V5.5z"/><path d="M20 5.5c0-.8-.7-1.5-1.5-1.5H13v15h5.5c.8 0 1.5.5 1.5 1.2V5.5z"/></svg></button>
   <div class="hm">
     <header class="hm-head"><h1><span class="hm-logo-t">bocch</span></h1><p class="hm-tag">ひとりぼっちの石は、動けない。</p><button class="hm-mail" id="hmMail" type="button" data-go="mail" aria-label="メール"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5.5" width="18" height="13" rx="2.5"/><path d="M3.8 7l8.2 6 8.2-6"/></svg><span class="hm-mail-b" id="mailBadge" hidden></span></button><button class="hm-pill" id="hmPill" type="button" aria-label="アカウント"><span class="stone b" id="hmPillS"></span><b id="hmPillR"></b></button></header>
@@ -6404,8 +6404,8 @@ const BEN=[['成績の分析','戦型・先手後手・時間帯ごとの勝率�
  ['自分の対局の解説動画','月1局、運営が添削してYouTubeで公開','ask'],['研究記事の投稿','運営が確認してから公開','post'],
  ['盤の色','フォンク動画と同じ5色から選べる','theme'],['広告なし','会員のあいだは広告が出ない','noad'],['支援者として名前を載せる','希望する人だけ','sup']];
 const PL={m:{jpy:480,usd:3.99},y:{jpy:4800,usd:39.99}};let PICK='y';
-const curOf=()=>PAY.member&&PAY.cur?PAY.cur:((window.BOCCH_LANG||'ja')==='ja'?'jpy':'usd');
-const money=(v,c)=>c==='jpy'?v.toLocaleString('ja-JP')+'円':'$'+v.toFixed(2);
+const curOf=()=>PAY.member&&PAY.cur?PAY.cur:'jpy'; // 支払いは円の支払いリンク（海外の人にはStripeがその国のお金に換算して見せる）
+const money=(v,c)=>c==='jpy'?((window.BOCCH_LANG||'ja')==='ja'?v.toLocaleString('ja-JP')+'円':'¥'+v.toLocaleString('en-US')):'$'+v.toFixed(2);
 const dateOf=t=>{try{return new Date(t*1000).toLocaleDateString(window.BOCCH_LANG||'ja',{year:'numeric',month:'long',day:'numeric'})}catch(e){return ''}};
 function renderPay(){const P=$('mbPay');if(!P)return;P.replaceChildren();const c=curOf();
   $('mbSub').textContent=PAY.member?'ご支援ありがとうございます':(PAY.tried?'いつでも解約できます':'最初の7日間は無料。いつでも解約できます');
@@ -6416,7 +6416,7 @@ function renderPay(){const P=$('mbPay');if(!P)return;P.replaceChildren();const c
     box.append(p);const b=el('button','mb-sub','支払い方法の変更・解約');b.type='button';b.onclick=()=>payGo('portal',b);
     P.append(box,b,el('p','mb-note','解約しても、払った期間の終わりまでは会員のままです。'));return}
   const g=el('div','mb-plans');for(const k of ['m','y']){const b=el('button','mb-pl'+(PICK===k?' on':''));b.type='button';b.setAttribute('aria-pressed',String(PICK===k));
-    if(k==='y')b.append(el('i','','2か月分お得'));b.append(el('small','',k==='m'?'月額':'年額'),el('b','',money(PL[k][c],c)),el('small','',k==='m'?'毎月':(c==='jpy'?'月あたり400円':'$3.33 / month')));
+    if(k==='y')b.append(el('i','','2か月分お得'));b.append(el('small','',k==='m'?'月額':'年額'),el('b','',money(PL[k][c],c)),el('small','',k==='m'?'毎月':(c==='jpy'?((window.BOCCH_LANG||'ja')==='ja'?'月あたり400円':'¥400 / month'):'$3.33 / month')));
     b.onclick=()=>{PICK=k;renderPay()};g.append(b)}
   const go=el('button','mb-cta',PAY.tried?'会員になる':'7日間無料で始める');go.type='button';go.onclick=()=>payGo('checkout',go);
   const n=el('p','mb-note');n.append(el('span','','支払いはStripeの画面で行います（カード情報はbocchに届きません）。'));if(!PAY.tried)n.append(el('span','','7日以内に解約すれば、お金はかかりません。'));
