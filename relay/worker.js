@@ -464,7 +464,7 @@ export class Topic extends DurableObject {
           if (q) { await this.paySave(uid, q); await st.delete("pq:" + o.subscription); }
           else {
             const key = "p:" + uid.slice(0, 128), old = (await st.get(key)) || {}, trial = o.payment_status === "no_payment_required";
-            await st.put(key, { ...old, cus: o.customer, sub: o.subscription, st: trial ? "trialing" : "active", plan: PLINK[o.payment_link] || old.plan || "", cur: o.currency || "", end: now + (trial ? 7 : 31) * 86400, cancel: false, trial: trial ? now + 7 * 86400 : 0, tried: true, t: now });
+            await st.put(key, { ...old, cus: o.customer, sub: o.subscription, st: trial ? "trialing" : "active", plan: PLINK[o.payment_link] || old.plan || "", cur: o.currency || "", end: now + (trial ? 7 : 31) * 86400, cancel: false, trial: trial ? now + 7 * 86400 : 0, tried: true, live: !!ev.livemode, t: now });
           }
         }
       } else if (/^customer\.subscription\.(created|updated|deleted|trial_will_end|paused|resumed)$/.test(ev.type)) {
@@ -476,7 +476,7 @@ export class Topic extends DurableObject {
     // 支援者の一覧（だれでも見られる。いま会員で、載せると選んだ人だけ）
     if (action === "sups") {
       const all = await st.list({ prefix: "s:" }), out = [];
-      for (const [k, v] of all) { const r = await st.get("p:" + k.slice(2)); if (v && v.on && r && ["active", "trialing", "past_due"].includes(r.st)) out.push({ name: v.name, t: v.t }); }
+      for (const [k, v] of all) { const r = await st.get("p:" + k.slice(2)); if (v && v.on && r && r.live && ["active", "trialing", "past_due"].includes(r.st)) out.push({ name: v.name, t: v.t }); }
       out.sort((a, b) => a.t - b.t); return J(out.map(x => x.name));
     }
     // 運営：解説の依頼
@@ -498,7 +498,8 @@ export class Topic extends DurableObject {
     const me = await fbUser(String(b && b.tok || ""), now);
     if (!me) return J({ err: "login" }, 401);
     const key = "p:" + me.uid, rec = (await st.get(key)) || {};
-    const active = !!rec.st && ["active", "trialing", "past_due"].includes(rec.st);
+    // 本番（livemode）の契約だけを会員として数える。試験用の環境で作った記録は数えない
+    const active = !!rec.live && !!rec.st && ["active", "trialing", "past_due"].includes(rec.st);
     const ym = new Date(now * 1000 + 9 * 3600e3).toISOString().slice(0, 7); // 月は日本時間で数える
     if (action === "askme") { const used = await st.get("am:" + me.uid + ":" + ym); return J({ member: active, left: active ? (used ? 0 : 1) : 0 }); }
     if (action === "ask") {
@@ -523,7 +524,7 @@ export class Topic extends DurableObject {
       return J({ ok: 1 });
     }
     if (action === "supme") { const v = (await st.get("s:" + me.uid)) || {}; return J({ on: !!v.on, name: v.name || "" }); }
-    if (action === "status") return J({ ready, member: active, st: rec.st || "", plan: rec.plan || "", cur: rec.cur || "", end: rec.end || 0, cancel: !!rec.cancel, trial: rec.trial || 0, tried: !!rec.tried });
+    if (action === "status") return J({ ready, member: active, st: rec.st || "", plan: rec.plan || "", cur: rec.cur || "", end: rec.end || 0, cancel: !!rec.cancel, trial: rec.trial || 0, tried: !!(rec.tried && rec.live) });
     if (!ready) return J({ err: "not ready", ready: false }, 503);
     const site = /^https?:\/\/(www\.)?bocchgame\.com$/.test(req.headers.get("Origin") || "") ? req.headers.get("Origin") : "https://bocchgame.com";
     if (action === "checkout") {
@@ -543,7 +544,7 @@ export class Topic extends DurableObject {
     const key = "p:" + String(uid).slice(0, 128), old = (await this.ctx.storage.get(key)) || {};
     const it = sub.items && sub.items.data && sub.items.data[0] || {}, pr = it.price || sub.plan || {};
     const end = sub.current_period_end || it.current_period_end || 0;
-    await this.ctx.storage.put(key, { ...old, cus: sub.customer, sub: sub.id, st: sub.status, plan: (pr.recurring && pr.recurring.interval) || pr.interval || "", cur: pr.currency || "", end, cancel: !!sub.cancel_at_period_end, trial: sub.trial_end || 0, tried: true, t: Math.floor(Date.now() / 1000) });
+    await this.ctx.storage.put(key, { ...old, cus: sub.customer, sub: sub.id, st: sub.status, plan: (pr.recurring && pr.recurring.interval) || pr.interval || "", cur: pr.currency || "", end, cancel: !!sub.cancel_at_period_end, trial: sub.trial_end || 0, tried: true, live: !!sub.livemode, t: Math.floor(Date.now() / 1000) });
   }
 
   async kifuRec(req, h, now) {
