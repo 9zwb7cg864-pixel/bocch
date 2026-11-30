@@ -2252,7 +2252,7 @@ html.bth-lav{--sqL:#ece6fb;--sqD:#8b7bd8}html.bth-sal{--sqL:#f8e6d8;--sqD:#df958
 <div id="bdToast" aria-live="polite"></div>
 <!-- ホーム -->
 <section class="scr" data-scr="home">
-  <div class="ver" id="ver" aria-label="バージョン">v2.55</div>
+  <div class="ver" id="ver" aria-label="バージョン">v2.56</div>
   <button class="rules-link" id="rulesLink" aria-label="ルール" title="ルール"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5C4 4.7 4.7 4 5.5 4H11v15H5.5c-.8 0-1.5.5-1.5 1.2V5.5z"/><path d="M20 5.5c0-.8-.7-1.5-1.5-1.5H13v15h5.5c.8 0 1.5.5 1.5 1.2V5.5z"/></svg></button>
   <div class="hm">
     <header class="hm-head"><h1><span class="hm-logo-t">bocch</span></h1><p class="hm-tag">ひとりぼっちの石は、動けない。</p><button class="hm-mail" id="hmMail" type="button" data-go="mail" aria-label="メール"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5.5" width="18" height="13" rx="2.5"/><path d="M3.8 7l8.2 6 8.2-6"/></svg><span class="hm-mail-b" id="mailBadge" hidden></span></button><button class="hm-pill" id="hmPill" type="button" aria-label="アカウント"><span class="stone b" id="hmPillS"></span><b id="hmPillR"></b></button></header>
@@ -7189,7 +7189,7 @@ try{tabSync(CUR);if(CUR==='home')hmSync()}catch(e){}
 /* ---------- ホームに追加（2026-11）----------
    ホーム画面のアイコンから開いた人だけ、最強CPU・研究・動画づくりが使える（フレンド対局は誰でも使える）。
    招待リンク・部屋コードから入る側は今までどおり。追加できないブラウザ（Firefoxなど）は、追加しなくても全部使える。
-   案内：1局目が終わったとき・限定の機能を押したとき・ホームの小さな帯。
+   案内：1局目が終わったとき・限定の機能を押したとき・ホームの小さな帯（帯は1局目を終えた人だけ。v2.56）。
    計測：a2s 案内を見た・a2c 追加ボタンを押した・a2i 追加した・a2l ホームのアイコンから開いた・ar1 ホームから開いた端末が次の日にも来た */
 const A2=(()=>{const u=navigator.userAgent||'';const ios=/iPhone|iPad|iPod/.test(u)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
   const inapp=typeof IB!=='undefined'&&!!IB.app;const mac=!ios&&/Macintosh/.test(u)&&/Safari\//.test(u)&&!/Chrome|Chromium|Edg|Firefox|OPR/.test(u);
@@ -7237,7 +7237,7 @@ function a2Marks(){const on=a2Locked();const put=(el)=>{if(!el)return;let m=el.q
 // 1局目が終わったとき（1回だけ）
 try{const _ge=statGameEnd;statGameEnd=function(...a){const r=_ge.apply(this,a);try{if(a2Locked()&&!localStorage.getItem('bocch-a2f')){localStorage.setItem('bocch-a2f','1');setTimeout(()=>{if(a2Locked())a2Sheet('first')},2600)}}catch(e){}return r}}catch(e){}
 // ホームの小さな帯（×で閉じると7日出さない）
-function a2Band(){const home=document.querySelector('[data-scr="home"]');if(!home)return;let b=$('a2band');let off=false;try{off=Date.now()<+(localStorage.getItem('bocch-a2b')||0)}catch(e){}
+function a2Band(){const home=document.querySelector('[data-scr="home"]');if(!home)return;let b=$('a2band');let off=false;try{off=Date.now()<+(localStorage.getItem('bocch-a2b')||0)||!localStorage.getItem('bocch-fg')}catch(e){} /* はじめて来た人には出さない（1局目を終えた人だけ） */
   if(!a2Locked()||off){if(b)b.remove();return}if(b)return;b=document.createElement('div');b.id='a2band';b.className='a2-band';
   const tx=document.createElement('span');const bb=document.createElement('b');bb.textContent='ホームに追加';tx.append(bb,document.createTextNode('すると、最強CPU・研究・動画づくり・毎日のお知らせが使える'));
   const go=document.createElement('button');go.type='button';go.className='a2-go';go.textContent='追加';go.addEventListener('click',()=>a2Sheet('band'));
