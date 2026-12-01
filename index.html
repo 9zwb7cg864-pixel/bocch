@@ -1057,6 +1057,8 @@ details>summary{cursor:pointer;color:var(--sub)}
 .chat-note{font-size:11px;color:var(--mute);margin-top:6px}
 .chat-gate p{font-size:13px;color:var(--sub);margin-bottom:8px}
 /* 下に固定する操作バー */
+.scr[data-scr=game].coaching #mvStrip,.scr[data-scr=game].coaching #localCtl{display:none!important}
+.scr[data-scr=game].coaching .coach{margin-bottom:6px}
 .scr[data-scr=game]:not(.duo) #localCtl:not([hidden]),.scr[data-scr=game]:not(.duo) #netCtl:not([hidden]){position:fixed;left:0;right:0;bottom:0;z-index:30;margin:0 auto;max-width:520px;padding:12px 12px calc(14px + env(safe-area-inset-bottom));background:linear-gradient(180deg,rgba(18,24,38,0),var(--bg) 28%);display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:10px;box-sizing:border-box}
 .scr[data-scr=game] #localCtl>button,.scr[data-scr=game] #netCtl>button:not([hidden]){display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:58px;padding:6px 4px;border-radius:16px;background:var(--p2);font-size:12px;font-weight:800;line-height:1.2}
 .scr[data-scr=game] #localCtl>button::before,.scr[data-scr=game] #netCtl>button::before{margin:0!important;width:1.35em!important;height:1.35em!important}
@@ -2252,7 +2254,7 @@ html.bth-lav{--sqL:#ece6fb;--sqD:#8b7bd8}html.bth-sal{--sqL:#f8e6d8;--sqD:#df958
 <div id="bdToast" aria-live="polite"></div>
 <!-- ホーム -->
 <section class="scr" data-scr="home">
-  <div class="ver" id="ver" aria-label="バージョン">v2.59</div>
+  <div class="ver" id="ver" aria-label="バージョン">v2.60</div>
   <button class="rules-link" id="rulesLink" aria-label="ルール" title="ルール"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5C4 4.7 4.7 4 5.5 4H11v15H5.5c-.8 0-1.5.5-1.5 1.2V5.5z"/><path d="M20 5.5c0-.8-.7-1.5-1.5-1.5H13v15h5.5c.8 0 1.5.5 1.5 1.2V5.5z"/></svg></button>
   <div class="hm">
     <header class="hm-head"><h1><span class="hm-logo-t">bocch</span></h1><p class="hm-tag">ひとりぼっちの石は、動けない。</p><button class="hm-mail" id="hmMail" type="button" data-go="mail" aria-label="メール"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5.5" width="18" height="13" rx="2.5"/><path d="M3.8 7l8.2 6 8.2-6"/></svg><span class="hm-mail-b" id="mailBadge" hidden></span></button><button class="hm-pill" id="hmPill" type="button" aria-label="アカウント"><span class="stone b" id="hmPillS"></span><b id="hmPillR"></b></button></header>
@@ -6197,6 +6199,7 @@ function coachStart(){try{localStorage.setItem('bocch-coach','1')}catch(e){}
 function coachSet(t,sub){const c=$('coach');if(!c)return;if(!t){c.hidden=true;return}c.hidden=false;$('coachT').textContent=t;$('coachS').textContent=sub||'';$('coachS').hidden=!sub}
 function coachUpdate(){
   const live=COACH.on&&!COACH.off&&S&&S.coach&&CUR==='game';
+  {const g=document.querySelector('.scr[data-scr="game"]');if(g)g.classList.toggle('coaching',!!(live&&!S.over))} /* はじめての1局の間は、棋譜の帯と下のボタンを隠して、盤（自分の石）を全部見せる */
   document.querySelectorAll('.cell.coachCan').forEach(e=>e.classList.remove('coachCan'));
   if(!live){coachSet('');return}
   if(S.over){coachSet('おつかれさまでした！','「もう一局」で続けて指せます。ホームでは、CPUの強さを変えたり、人と対戦したりできます');return}
