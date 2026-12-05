@@ -7,6 +7,7 @@
 //   POST /bocch-v1-stats/hit             … 遊んだ時間・終局・訪問の集計（端末はランダムIDのみ。個人は特定しない）
 //   POST /bocch-v1-tally/note            … 上の別名（広告ブロッカー対策。ゲームはこちらを使う）
 //   GET  /bocch-v1-stats/view            … 集計を見る（ヘッダー X-Pass のパスワードが合うときだけ）
+//   POST /ss-v1-tally/note・GET /ss-v1-stats/view … Sausage Smash（バドミントンのゲーム）の利用状況。bocch と同じ数え方で、置き場だけ別
 //   POST /bocch-v1-kifu/rec              … 終わった対局の棋譜を残す（コーチづくり・改善用。端末のランダムIDだけで、名前・メールは受け取らない。2年で消す）
 //   GET  /bocch-v1-kifu/dump?since=…     … 残した棋譜を1行1局で取り出す（X-Pass が合うときだけ）
 //   POST /bocch-v1-kifu/feat {nm,on}     … 「記事で紹介されてもいい」のオン・オフ（オフの名前を記録する）
@@ -65,11 +66,12 @@ export default {
     const url = new URL(req.url);
     let parts = url.pathname.split("/").filter(Boolean);
     // 広告ブロッカーに止められにくい別名：/bocch-v1-tally/note → /bocch-v1-stats/hit（同じ集計に入る）
-    if (parts[0] === "bocch-v1-tally" && parts[1] === "note") {
-      url.pathname = "/bocch-v1-stats/hit"; req = new Request(url.toString(), req); parts = ["bocch-v1-stats", "hit"];
+    if ((parts[0] === "bocch-v1-tally" || parts[0] === "ss-v1-tally") && parts[1] === "note") {
+      const sp = parts[0].replace("-tally", "-stats");
+      url.pathname = "/" + sp + "/hit"; req = new Request(url.toString(), req); parts = [sp, "hit"];
     }
     // 集計には国（Cloudflare が判定）を付けて渡す
-    if (parts[0] === "bocch-v1-stats" && parts[1] === "hit") { const hd = new Headers(req.headers); hd.set("X-CC", String((req.cf && req.cf.country) || "")); req = new Request(req, { headers: hd }); }
+    if ((parts[0] === "bocch-v1-stats" || parts[0] === "ss-v1-stats") && parts[1] === "hit") { const hd = new Headers(req.headers); hd.set("X-CC", String((req.cf && req.cf.country) || "")); req = new Request(req, { headers: hd }); }
     const topic = parts[0] || "";
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(topic)) {
       return new Response("bocch relay ok\n", { headers: { ...cors(req), "Content-Type": "text/plain; charset=utf-8" } });
@@ -219,8 +221,8 @@ export class Topic extends DurableObject {
     }
 
     // 利用状況の集計（話題 bocch-v1-stats だけ）
-    if (topic === "bocch-v1-stats" && action === "hit" && req.method === "POST") return this.statHit(req, { ...h, "X-Stat": "co1" });
-    if (topic === "bocch-v1-stats" && action === "view" && req.method === "GET") return this.statView(req, h);
+    if ((topic === "bocch-v1-stats" || topic === "ss-v1-stats") && action === "hit" && req.method === "POST") return this.statHit(req, { ...h, "X-Stat": "co1" });
+    if ((topic === "bocch-v1-stats" || topic === "ss-v1-stats") && action === "view" && req.method === "GET") return this.statView(req, h);
     // 棋譜（話題 bocch-v1-kifu だけ）
     if (topic === "bocch-v1-kifu" && action === "rec" && req.method === "POST") return this.kifuRec(req, h, now);
     if (topic === "bocch-v1-kifu" && action === "dump" && req.method === "GET") return this.kifuDump(req, h, url);
@@ -426,6 +428,15 @@ export class Topic extends DurableObject {
         put["x:" + d] = 1;
         const cc = String(req.headers.get("X-CC") || "").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 2) || "XX";
         for (const k of [src && "s_" + src, lg && "g_" + lg, dv && "d_" + dv, "c_" + cc]) if (k) { T[k] = (T[k] || 0) + 1; D[k] = (D[k] || 0) + 1; }
+      }
+    }
+    // 機能を使った回数（ft）：f_ 使った回数・u_ 初めて使った端末（Sausage Smash の観戦・リプレイなど）
+    {
+      const ft = String(b.ft || "").replace(/[^a-z0-9]/g, "").slice(0, 8);
+      if (ft) {
+        T["f_" + ft] = (T["f_" + ft] || 0) + 1; D["f_" + ft] = (D["f_" + ft] || 0) + 1;
+        const uk = "ft:" + ft + ":" + d;
+        if (!(await st.get(uk))) { put[uk] = 1; T["u_" + ft] = (T["u_" + ft] || 0) + 1; D["u_" + ft] = (D["u_" + ft] || 0) + 1; }
       }
     }
     // 登録の流れ：ev メール確認が済んだ・nm 初めて名前を付けた（アカウントごとに1回だけ）
