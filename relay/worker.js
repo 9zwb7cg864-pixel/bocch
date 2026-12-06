@@ -167,6 +167,29 @@ export class Topic extends DurableObject {
     this.sql.exec("DELETE FROM m WHERE seq <= (SELECT seq FROM m ORDER BY seq DESC LIMIT 1 OFFSET ?)", KEEP_MAX);
   }
 
+  /* Sausage Smash の観戦の一覧：試合中の端末が15秒ごとに POST /ss-v1-live/beat、終わったら POST /ss-v1-live/end、観る人は GET /ss-v1-live/list
+     中身はメモリだけに持つ（40秒届かなければ消える）。番号はフレンド番号（8けた）で、観る人はその番号に直接つないで観戦する */
+  async ssLive(req, h, action) {
+    if (!this.lv) this.lv = new Map();
+    const now = Date.now(), J = { ...h, "Content-Type": "application/json" };
+    for (const [k, v] of this.lv) if (now - v.at > 40000) this.lv.delete(k);
+    if ((action === "beat" || action === "end") && req.method === "POST") {
+      let b; try { b = JSON.parse(await req.text()); } catch (e) { return new Response("bad\n", { status: 400, headers: h }); }
+      const id = String(b && b.id || "");
+      if (!/^\d{8}$/.test(id)) return new Response("bad\n", { status: 400, headers: h });
+      if (action === "end") { this.lv.delete(id); return new Response("{}", { headers: J }); }
+      if (!this.lv.has(id) && this.lv.size >= 300) return new Response("full\n", { status: 429, headers: h });
+      const s = Array.isArray(b.s) ? b.s : [0, 0];
+      this.lv.set(id, { id, n: (Array.isArray(b.n) ? b.n : []).slice(0, 4).map(x => String(x || "").slice(0, 16)), md: ["cpu", "rand", "friend"].includes(b.md) ? b.md : "cpu", dbl: !!b.dbl, s: [Math.max(0, s[0] | 0), Math.max(0, s[1] | 0)], w: Math.max(0, Math.min(4, b.w | 0)), at: now, t0: (this.lv.get(id) || {}).t0 || now });
+      return new Response("{}", { headers: J });
+    }
+    if (action === "list" && req.method === "GET") {
+      const a = [...this.lv.values()].sort((x, y) => (y.md !== "cpu") - (x.md !== "cpu") || y.t0 - x.t0).slice(0, 60);
+      return new Response(JSON.stringify(a), { headers: J });
+    }
+    return new Response("bad\n", { status: 400, headers: h });
+  }
+
   async fetch(req) {
     const url = new URL(req.url);
     const parts = url.pathname.split("/").filter(Boolean);
@@ -220,6 +243,8 @@ export class Topic extends DurableObject {
       }
     }
 
+    // Sausage Smash の「今やっている試合」の一覧（話題 ss-v1-live だけ）
+    if (topic === "ss-v1-live") return this.ssLive(req, h, action);
     // 利用状況の集計（話題 bocch-v1-stats だけ）
     if ((topic === "bocch-v1-stats" || topic === "ss-v1-stats") && action === "hit" && req.method === "POST") return this.statHit(req, { ...h, "X-Stat": "co1" });
     if ((topic === "bocch-v1-stats" || topic === "ss-v1-stats") && action === "view" && req.method === "GET") return this.statView(req, h);
