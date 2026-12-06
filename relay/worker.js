@@ -44,7 +44,7 @@ const KIFU_KEEP = 2 * 365 * 86400;  // 棋譜の保存期間（2年）
 const KIFU_MAX = 16384;             // 1局の最大バイト数
 // 名前：制御文字と山かっこを除いて30文字まで
 const nmClean = x => String(x == null ? "" : x).replace(/[\u0000-\u001f\u007f<>]/g, "").trim().slice(0, 30);
-const ORIGINS = [/^https?:\/\/(www\.)?bocchgame\.com$/, /^https:\/\/9zwb7cg864-pixel\.github\.io$/, /^http:\/\/localhost(:\d+)?$/, /^http:\/\/127\.0\.0\.1(:\d+)?$/];
+const ORIGINS = [/^https?:\/\/(www\.)?bocchgame\.com$/, /^https:\/\/(www\.)?sausagesmash\.com$/, /^https:\/\/([a-z0-9-]+\.)?sausage-smash\.pages\.dev$/, /^https:\/\/9zwb7cg864-pixel\.github\.io$/, /^http:\/\/localhost(:\d+)?$/, /^http:\/\/127\.0\.0\.1(:\d+)?$/];
 
 function cors(req) {
   const o = req.headers.get("Origin") || "";
