@@ -190,6 +190,30 @@ export class Topic extends DurableObject {
     return new Response("bad\n", { status: 400, headers: h });
   }
 
+  /* Sausage Smash の「この場面を送る」：リプレイの記録を預かって6けたの番号を返す。POST /ss-v1-clip/put で預け、GET /ss-v1-clip/get?c=番号 で受け取る。7日で消える */
+  async ssClip(req, h, action, url) {
+    const J = { ...h, "Content-Type": "application/json" }, now = Date.now();
+    this.sql.exec("CREATE TABLE IF NOT EXISTS clip (code TEXT PRIMARY KEY, at INTEGER, body TEXT)");
+    this.sql.exec("DELETE FROM clip WHERE at < ?", now - 7 * 86400000);
+    if (action === "put" && req.method === "POST") {
+      const body = await req.text();
+      if (body.length > 1500000) return new Response("too large\n", { status: 413, headers: h });
+      try { const o = JSON.parse(body); if (!o || !o.d || !Array.isArray(o.d.ev)) throw 0; } catch (e) { return new Response("bad\n", { status: 400, headers: h }); }
+      let code = "";
+      for (let i = 0; i < 20; i++) { const c = String(100000 + Math.floor(Math.random() * 900000)); if (!this.sql.exec("SELECT code FROM clip WHERE code = ?", c).toArray().length) { code = c; break; } }
+      if (!code) return new Response("busy\n", { status: 503, headers: h });
+      this.sql.exec("INSERT INTO clip (code, at, body) VALUES (?, ?, ?)", code, now, body);
+      return new Response(JSON.stringify({ code }), { headers: J });
+    }
+    if (action === "get" && req.method === "GET") {
+      const c = String(url.searchParams.get("c") || "");
+      const r = /^\d{6}$/.test(c) ? this.sql.exec("SELECT body FROM clip WHERE code = ?", c).toArray() : [];
+      if (!r.length) return new Response("none\n", { status: 404, headers: h });
+      return new Response(r[0].body, { headers: J });
+    }
+    return new Response("bad\n", { status: 400, headers: h });
+  }
+
   async fetch(req) {
     const url = new URL(req.url);
     const parts = url.pathname.split("/").filter(Boolean);
@@ -245,6 +269,7 @@ export class Topic extends DurableObject {
 
     // Sausage Smash の「今やっている試合」の一覧（話題 ss-v1-live だけ）
     if (topic === "ss-v1-live") return this.ssLive(req, h, action);
+    if (topic === "ss-v1-clip") return this.ssClip(req, h, action, url);
     // 利用状況の集計（話題 bocch-v1-stats だけ）
     if ((topic === "bocch-v1-stats" || topic === "ss-v1-stats") && action === "hit" && req.method === "POST") return this.statHit(req, { ...h, "X-Stat": "co1" });
     if ((topic === "bocch-v1-stats" || topic === "ss-v1-stats") && action === "view" && req.method === "GET") return this.statView(req, h);
