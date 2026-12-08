@@ -13,6 +13,7 @@
 //   POST mission {id,sec}                  … 毎日のミッション3つ達成の報酬 2（1日1回）
 //   POST rank {id,sec,lv}                  … ランクが上がった報酬 10（上がった分だけ、1回ずつ）
 //   POST gacha {id,sec,kind,n}             … ジェムでガチャ（1回20・10連200でレア以上1つ確定）。抽選はサーバー → got:[[id,レア度]]
+//   POST xclaim {id,sec,url}               … Xに感想を投稿した人にフランクフルト（投稿に自分のコードが入っているかを oEmbed で確かめる。1アカウント1回・1投稿1回）
 //   POST srack {id,sec}                    … スーパーレアのラケットを受け取った印
 //   POST credit（中継の中からだけ）         … Stripe の知らせを受けてジェム・月パスを付ける
 
@@ -44,6 +45,8 @@ async function sha(s) { const b = new Uint8Array(await crypto.subtle.digest("SHA
 function rnd(n, a) { const r = crypto.getRandomValues(new Uint8Array(n)); let s = ""; for (const x of r) s += a[x % a.length]; return s; }
 const ID_A = "abcdefghijkmnopqrstuvwxyz23456789", CODE_A = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const jstDay = now => new Date(now * 1000 + 9 * 3600e3).toISOString().slice(0, 10);
+// Xキャンペーンのコード（アカウントごとに決まる）
+const xCode = id => { let h = 2166136261; for (const c of "ssx:" + id) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; } let o = ""; for (let i = 0; i < 5; i++) { o += CODE_A[h % 32]; h = (Math.floor(h / 32) ^ Math.imul(h, 2654435761)) >>> 0; } return "SS" + o; };
 const jstMon = now => jstDay(now).slice(0, 7);
 
 function view(a, now) {
@@ -55,6 +58,7 @@ function view(a, now) {
     chars: a.chars || [], gear: a.gear || {}, sr: a.spent >= SR_LINE && !a.srGot ? 1 : 0,
     daily: a.dDay === day ? 1 : 0, streak: a.streak | 0, mission: a.mDay === day ? 1 : 0, rank: a.rank | 0,
     code: a.code ? 1 : 0, of: offers(day), p: a.p || null, pt: a.pt | 0, links: Object.keys(SS_LINKS).length ? 1 : 0,
+    xc: xCode(a.id), xg: a.xg ? 1 : 0,
   };
 }
 
@@ -194,6 +198,30 @@ export async function ssAcct(obj, req, h, action, now) {
     for (const [id] of got) have.add(id); a.gear[kind] = [...have];
     (a.glog = a.glog || []).push({ t: now, kind, n }); a.glog = a.glog.slice(-50);
     const v = await put(); const o = await v.json(); return J({ ...o, got });
+  }
+  if (action === "xclaim") {
+    if (a.xg) return J({ err: "done", ...view(a, now) }, 409);
+    if ((a.chars || []).includes("frank")) return J({ err: "have", ...view(a, now) }, 409);
+    const m = String(b.url || "").trim().match(/^https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/([A-Za-z0-9_]{1,15})\/status(?:es)?\/(\d{5,25})/);
+    if (!m) return J({ err: "url" }, 400);
+    const sid = m[2], sk = "xs:" + sid;
+    if (await st.get(sk)) return J({ err: "used" }, 409);
+    const tk = "xt:" + a.id, tr = (await st.get(tk)) || { n: 0, t: now };
+    if (now - tr.t > 3600) { tr.n = 0; tr.t = now; }
+    if (tr.n >= 12) return J({ err: "wait" }, 429);
+    tr.n++; await st.put(tk, tr);
+    let html = "";
+    try {
+      const r = await fetch("https://publish.twitter.com/oembed?omit_script=1&url=" + encodeURIComponent("https://twitter.com/" + m[1] + "/status/" + sid));
+      if (r.status === 404 || r.status === 403) return J({ err: "notfound" }, 404);
+      if (!r.ok) return J({ err: "xdown" }, 503);
+      html = (await r.json()).html || "";
+    } catch (e) { return J({ err: "xdown" }, 503); }
+    const text = html.replace(/<[^>]+>/g, " ").toUpperCase();
+    if (!text.includes(xCode(a.id))) return J({ err: "nocode" }, 400);
+    await st.put(sk, { id: a.id, t: now });
+    a.xg = 1; a.xurl = m[0]; (a.chars = a.chars || []).push("frank");
+    return put();
   }
   if (action === "srack") { if (a.spent >= SR_LINE) a.srGot = 1; return put(); }
   return J({ err: "not found" }, 404);
