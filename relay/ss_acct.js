@@ -9,9 +9,9 @@
 //   POST age {id,sec,band}                 … 年齢区分（u16 / u20 / adult）。一度決めたら変えられない
 //   POST link {id,sec,pack}                … 支払いリンクの URL（月の上限を超える場合は断る）
 //   POST buy {id,sec,kind,k}               … ジェムでキャラ・ギアを買う（値段はサーバーの表で決める）
-//   POST daily {id,sec}                    … ログインボーナス（日本時間で1日1回。7日目は30）＋月パスの毎日10
-//   POST mission {id,sec}                  … 毎日のミッション3つ達成の報酬 5（1日1回）
-//   POST rank {id,sec,lv}                  … ランクが上がった報酬 20（上がった分だけ、1回ずつ）
+//   POST daily {id,sec}                    … ログインボーナス（日本時間で1日1回。7日目は10。1〜6日目のコインはゲーム側）＋月パスの毎日10
+//   POST mission {id,sec}                  … 毎日のミッション3つ達成の報酬 2（1日1回）
+//   POST rank {id,sec,lv}                  … ランクが上がった報酬 10（上がった分だけ、1回ずつ）
 //   POST srack {id,sec}                    … スーパーレアのラケットを受け取った印
 //   POST credit（中継の中からだけ）         … Stripe の知らせを受けてジェム・月パスを付ける
 
@@ -148,7 +148,7 @@ export async function ssAcct(obj, req, h, action, now) {
     if (a.dDay === day) return J({ err: "done", ...view(a, now) }, 409);
     const yest = jstDay(now - 86400);
     a.streak = a.dLast === yest ? ((a.streak | 0) % 7) + 1 : 1;
-    let g = a.streak === 7 ? 30 : 0;
+    let g = a.streak === 7 ? 10 : 0;
     const pass = a.pass && a.pass.end > now && ["active", "trialing", "past_due"].includes(a.pass.st || "active");
     if (pass) g += 10;
     a.gem = (a.gem | 0) + g; a.dDay = day; a.dLast = day;
@@ -156,13 +156,13 @@ export async function ssAcct(obj, req, h, action, now) {
   }
   if (action === "mission") {
     if (a.mDay === day) return J({ err: "done" }, 409);
-    a.mDay = day; a.gem = (a.gem | 0) + 5; return put();
+    a.mDay = day; a.gem = (a.gem | 0) + 2; return put();
   }
   if (action === "rank") {
     const lv = Math.min(200, Math.max(0, b.lv | 0));
     if (!a.rank) { a.rank = lv; return put(); }          // 初めては今のランクを覚えるだけ（さかのぼって配らない）
     if (lv <= a.rank) return J(view(a, now));
-    const n = Math.min(lv - a.rank, 3); a.gem = (a.gem | 0) + 20 * n; a.rank = lv; return put();
+    const n = Math.min(lv - a.rank, 3); a.gem = (a.gem | 0) + 10 * n; a.rank = lv; return put();
   }
   if (action === "srack") { if (a.spent >= SR_LINE) a.srGot = 1; return put(); }
   return J({ err: "not found" }, 404);
