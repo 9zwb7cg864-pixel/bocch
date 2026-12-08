@@ -30,6 +30,15 @@ const LIMIT = { u16: 5000, u20: 10000, adult: Infinity };
 // ギアのレア度（ゲームの一覧から書き出したもの）。kind: rk ラケット・sh シューズ・gt ガット・hd 被り物 → id → N/R/SR
 export const SS_GEAR = {"rk":{"1":"N","2":"N","3":"N","4":"N","5":"N","6":"N","7":"N","8":"N","9":"N","10":"N","11":"N","12":"N","13":"N","14":"N","15":"N","16":"N","17":"N","18":"N","19":"N","20":"N","21":"N","22":"N","23":"N","24":"N","25":"N","26":"N","27":"N","28":"N","29":"N","30":"N","31":"N","32":"N","33":"N","34":"N","35":"N","36":"N","37":"N","38":"N","39":"N","40":"N","41":"N","42":"N","43":"N","44":"N","45":"N","46":"N","47":"N","48":"N","49":"N","50":"N","51":"N","52":"N","53":"N","54":"N","55":"N","56":"N","57":"N","58":"N","59":"N","60":"R","61":"R","62":"R","63":"R","64":"R","65":"R","66":"R","67":"R","68":"R","69":"R","70":"R","71":"R","72":"R","73":"R","74":"R","75":"R","76":"R","77":"R","78":"R","79":"R","80":"R","81":"R","82":"R","83":"R","84":"R","85":"R","86":"R","87":"R","88":"R","89":"R","90":"SR","91":"SR","92":"SR","93":"SR","94":"SR","95":"SR","96":"SR","97":"SR","98":"SR","99":"SR"},"sh":{"1":"N","2":"N","3":"N","4":"N","5":"N","6":"N","7":"N","8":"R","9":"R","10":"R","11":"R","12":"R","13":"R","14":"R","15":"R","16":"R","17":"R","18":"SR","19":"SR","20":"SR","21":"SR"},"gt":{"1":"N","2":"N","3":"N","4":"N","5":"R","6":"R","7":"R","8":"R","9":"R","10":"R","11":"SR","12":"SR","13":"SR","14":"SR"},"hd":{"1":"N","2":"N","3":"N","4":"N","5":"N","6":"R","7":"R","8":"R","9":"SR","10":"SR"}};
 
+// 今日のおすすめ（日本時間の日付で決まる。全員同じ。2割引）。ジェムの品はサーバーで買う、コインの品はゲーム側
+const OFF = 0.8, COIN = { N: 250, R: 750, SR: 2000 };
+function offers(day) {
+  let h = 2166136261; for (const c of day) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; }
+  const r = () => { h ^= h << 13; h >>>= 0; h ^= h >>> 17; h ^= h << 5; h >>>= 0; return h / 4294967296; };
+  const pick = (kinds, rar) => { const k = kinds[Math.floor(r() * kinds.length)], L = Object.keys(SS_GEAR[k]).filter(id => SS_GEAR[k][id] === rar); return { kind: k, id: L[Math.floor(r() * L.length)], r: rar }; };
+  const a = pick(["rk"], "SR"), b = pick(["rk"], "R"), c = pick(["sh", "gt", "hd"], "R"), d = pick(["rk", "sh", "gt", "hd"], "N");
+  return [{ ...a, cur: "gem", base: GEAR_GEM.SR }, { ...b, cur: "gem", base: GEAR_GEM.R }, { ...c, cur: "coin", base: COIN.R }, { ...d, cur: "coin", base: COIN.N }].map(o => ({ ...o, price: Math.round(o.base * OFF) }));
+}
 const enc = new TextEncoder();
 async function sha(s) { const b = new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(s))); return [...b].map(x => x.toString(16).padStart(2, "0")).join(""); }
 function rnd(n, a) { const r = crypto.getRandomValues(new Uint8Array(n)); let s = ""; for (const x of r) s += a[x % a.length]; return s; }
@@ -45,7 +54,7 @@ function view(a, now) {
     pass, passEnd: (a.pass && a.pass.end) | 0, passCancel: !!(a.pass && a.pass.cancel),
     chars: a.chars || [], gear: a.gear || {}, sr: a.spent >= SR_LINE && !a.srGot ? 1 : 0,
     daily: a.dDay === day ? 1 : 0, streak: a.streak | 0, mission: a.mDay === day ? 1 : 0, rank: a.rank | 0,
-    code: a.code ? 1 : 0, p: a.p || null, pt: a.pt | 0, links: Object.keys(SS_LINKS).length ? 1 : 0,
+    code: a.code ? 1 : 0, of: offers(day), p: a.p || null, pt: a.pt | 0, links: Object.keys(SS_LINKS).length ? 1 : 0,
   };
 }
 
@@ -138,6 +147,10 @@ export async function ssAcct(obj, req, h, action, now) {
   if (action === "buy") {
     const kind = String(b.kind || ""), k = String(b.k ?? "");
     let cost = 0;
+    if (kind === "of") { const o = offers(jstDay(now))[b.k | 0]; if (!o || o.cur !== "gem") return J({ err: "bad" }, 400);
+      if (a.gear && a.gear[o.kind] && a.gear[o.kind].includes(o.id)) return J({ err: "have" }, 409);
+      if ((a.gem | 0) < o.price) return J({ err: "gem", need: o.price - (a.gem | 0) }, 402);
+      a.gem -= o.price; a.gear = a.gear || {}; (a.gear[o.kind] = a.gear[o.kind] || []).push(o.id); return put(); }
     if (kind === "ch") { if (!CHARS.includes(k)) return J({ err: "bad" }, 400); if ((a.chars || []).includes(k)) return J({ err: "have" }, 409); cost = CHAR_GEM; }
     else if (SS_GEAR[kind]) { const r = SS_GEAR[kind][k]; if (!r) return J({ err: "bad" }, 400); if (a.gear && a.gear[kind] && a.gear[kind].includes(k)) return J({ err: "have" }, 409); cost = GEAR_GEM[r]; }
     else return J({ err: "bad" }, 400);
