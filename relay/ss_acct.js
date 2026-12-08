@@ -1,0 +1,169 @@
+// Sausage Smash のアカウント・ジェム・引き継ぎ（話題 ss-v1-acct の Durable Object の中で動く）
+// 端末は最初に POST /ss-v1-acct/new で {id, sec} を受け取り、以後は毎回 {id, sec} を付けて呼ぶ。
+// 名前・メールは受け取らない。ジェムの残高と買った記録はサーバーが持ち、コインや装備などのプロフィールは端末の写し（save）を預かる。
+//   POST new                               … アカウントを作る → {id, sec}
+//   POST me {id,sec}                       … 残高・月パス・特典・預けたプロフィール
+//   POST save {id,sec,p}                   … プロフィールを預ける（32KBまで）
+//   POST code {id,sec,pw}                  … 引き継ぎコードを出す（合言葉は4〜32文字）→ {code}
+//   POST take {code,pw}                    … 別の端末で引き継ぐ → {id, sec}（前の端末の sec は使えなくなる）
+//   POST age {id,sec,band}                 … 年齢区分（u16 / u20 / adult）。一度決めたら変えられない
+//   POST link {id,sec,pack}                … 支払いリンクの URL（月の上限を超える場合は断る）
+//   POST buy {id,sec,kind,k}               … ジェムでキャラ・ギアを買う（値段はサーバーの表で決める）
+//   POST daily {id,sec}                    … ログインボーナス（日本時間で1日1回。7日目は30）＋月パスの毎日10
+//   POST mission {id,sec}                  … 毎日のミッション3つ達成の報酬 5（1日1回）
+//   POST rank {id,sec,lv}                  … ランクが上がった報酬 20（上がった分だけ、1回ずつ）
+//   POST srack {id,sec}                    … スーパーレアのラケットを受け取った印
+//   POST credit（中継の中からだけ）         … Stripe の知らせを受けてジェム・月パスを付ける
+
+export const SS_PACKS = {          // 値段（円）→ ジェム
+  p120: { yen: 120, gem: 60 }, p610: { yen: 610, gem: 320 }, p1220: { yen: 1220, gem: 680 },
+  p3060: { yen: 3060, gem: 1800 }, p6100: { yen: 6100, gem: 3800 }, pass: { yen: 480, gem: 0, sub: 1 },
+};
+// Stripe の支払いリンク（作ったら番号と URL をここに書く）。plink_… → パックの名前
+export const SS_PLINK = {};
+export const SS_LINKS = {};
+const CHAR_GEM = 300, GEAR_GEM = { N: 60, R: 180, SR: 480 }, SR_LINE = 1220;
+const CHARS = ["chorizo", "frank", "wiener", "bologna"];
+const LIMIT = { u16: 5000, u20: 10000, adult: Infinity };
+// ギアのレア度（ゲームの一覧から書き出したもの）。kind: rk ラケット・sh シューズ・gt ガット・hd 被り物 → id → N/R/SR
+export const SS_GEAR = {"rk":{"1":"N","2":"N","3":"N","4":"N","5":"N","6":"N","7":"N","8":"N","9":"N","10":"N","11":"N","12":"N","13":"N","14":"N","15":"N","16":"N","17":"N","18":"N","19":"N","20":"N","21":"N","22":"N","23":"N","24":"N","25":"N","26":"N","27":"N","28":"N","29":"N","30":"N","31":"N","32":"N","33":"N","34":"N","35":"N","36":"N","37":"N","38":"N","39":"N","40":"N","41":"N","42":"N","43":"N","44":"N","45":"N","46":"N","47":"N","48":"N","49":"N","50":"N","51":"N","52":"N","53":"N","54":"N","55":"N","56":"N","57":"N","58":"N","59":"N","60":"R","61":"R","62":"R","63":"R","64":"R","65":"R","66":"R","67":"R","68":"R","69":"R","70":"R","71":"R","72":"R","73":"R","74":"R","75":"R","76":"R","77":"R","78":"R","79":"R","80":"R","81":"R","82":"R","83":"R","84":"R","85":"R","86":"R","87":"R","88":"R","89":"R","90":"SR","91":"SR","92":"SR","93":"SR","94":"SR","95":"SR","96":"SR","97":"SR","98":"SR","99":"SR"},"sh":{"1":"N","2":"N","3":"N","4":"N","5":"N","6":"N","7":"N","8":"R","9":"R","10":"R","11":"R","12":"R","13":"R","14":"R","15":"R","16":"R","17":"R","18":"SR","19":"SR","20":"SR","21":"SR"},"gt":{"1":"N","2":"N","3":"N","4":"N","5":"R","6":"R","7":"R","8":"R","9":"R","10":"R","11":"SR","12":"SR","13":"SR","14":"SR"},"hd":{"1":"N","2":"N","3":"N","4":"N","5":"N","6":"R","7":"R","8":"R","9":"SR","10":"SR"}};
+
+const enc = new TextEncoder();
+async function sha(s) { const b = new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(s))); return [...b].map(x => x.toString(16).padStart(2, "0")).join(""); }
+function rnd(n, a) { const r = crypto.getRandomValues(new Uint8Array(n)); let s = ""; for (const x of r) s += a[x % a.length]; return s; }
+const ID_A = "abcdefghijkmnopqrstuvwxyz23456789", CODE_A = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const jstDay = now => new Date(now * 1000 + 9 * 3600e3).toISOString().slice(0, 10);
+const jstMon = now => jstDay(now).slice(0, 7);
+
+function view(a, now) {
+  const pass = !!(a.pass && a.pass.end > now && ["active", "trialing", "past_due"].includes(a.pass.st || "active"));
+  const day = jstDay(now);
+  return {
+    id: a.id, gem: a.gem | 0, spent: a.spent | 0, mon: (a.mon && a.mon[jstMon(now)]) | 0, age: a.age || "",
+    pass, passEnd: (a.pass && a.pass.end) | 0, passCancel: !!(a.pass && a.pass.cancel),
+    chars: a.chars || [], gear: a.gear || {}, sr: a.spent >= SR_LINE && !a.srGot ? 1 : 0,
+    daily: a.dDay === day ? 1 : 0, streak: a.streak | 0, mission: a.mDay === day ? 1 : 0, rank: a.rank | 0,
+    code: a.code ? 1 : 0, p: a.p || null, pt: a.pt | 0, links: Object.keys(SS_LINKS).length ? 1 : 0,
+  };
+}
+
+export async function ssAcct(obj, req, h, action, now) {
+  const st = obj.ctx.storage, env = obj.env;
+  const J = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { ...h, "Content-Type": "application/json", "Cache-Control": "no-store" } });
+  if (req.method !== "POST") return J({ err: "method" }, 405);
+  const txt = await req.text();
+  if (txt.length > 40000) return J({ err: "too large" }, 413);
+  let b; try { b = JSON.parse(txt || "{}"); } catch (e) { return J({ err: "bad" }, 400); }
+
+  if (action === "new") {
+    let id; do { id = rnd(10, ID_A); } while (await st.get("a:" + id));
+    const sec = rnd(24, ID_A + "ABCDEFGHJKLMNPQRSTUVWXYZ");
+    const a = { id, sh: await sha(sec), t: now, gem: 0, spent: 0 };
+    await st.put("a:" + id, a);
+    return J({ id, sec, ...view(a, now) });
+  }
+  if (action === "take") {
+    const code = String(b.code || "").toUpperCase().replace(/[^A-Z0-9]/g, ""), pw = String(b.pw || "");
+    const ck = "c:" + code, c = await st.get(ck);
+    const tries = (await st.get("ct:" + code)) || { n: 0, t: now };
+    if (tries.n >= 10 && now - tries.t < 3600) return J({ err: "wait" }, 429);
+    if (!c || c.ph !== await sha(code + ":" + pw)) { await st.put("ct:" + code, { n: (now - tries.t < 3600 ? tries.n : 0) + 1, t: now }); await new Promise(r => setTimeout(r, 600)); return J({ err: "wrong" }, 401); }
+    const a = await st.get("a:" + c.id); if (!a) return J({ err: "gone" }, 404);
+    const sec = rnd(24, ID_A + "ABCDEFGHJKLMNPQRSTUVWXYZ");
+    a.sh = await sha(sec); a.code = ""; await st.put("a:" + a.id, a);
+    await st.delete(ck); await st.delete("ct:" + code);
+    return J({ id: a.id, sec, ...view(a, now) });
+  }
+  if (action === "credit") {
+    // 中継の中（Stripe の知らせを確かめた側）からだけ。合図は知らせの署名の鍵
+    if (!env.STRIPE_WEBHOOK_SECRET || req.headers.get("X-In") !== env.STRIPE_WEBHOOK_SECRET) return J({ err: "forbidden" }, 403);
+    const a = await st.get("a:" + String(b.id || "")); if (!a) return J({ err: "no account" }, 404);
+    if (b.ev) { if (await st.get("e:" + b.ev)) return J({ ok: 1, dup: 1 }); await st.put("e:" + b.ev, now); }
+    if (b.pack && SS_PACKS[b.pack] && !SS_PACKS[b.pack].sub) {
+      const P = SS_PACKS[b.pack]; a.gem = (a.gem | 0) + P.gem; a.spent = (a.spent | 0) + P.yen;
+      const m = jstMon(now); a.mon = { [m]: ((a.mon && a.mon[m]) | 0) + P.yen };
+      (a.log = a.log || []).push({ t: now, pack: b.pack, yen: P.yen, live: !!b.live }); a.log = a.log.slice(-100);
+    }
+    if (b.pass) {
+      const old = a.pass || {}, first = !old.sub;
+      a.pass = { sub: b.pass.sub || old.sub, st: b.pass.st || "active", end: b.pass.end || old.end || now + 31 * 86400, cancel: !!b.pass.cancel };
+      if (b.pay) { a.spent = (a.spent | 0) + 480; const m = jstMon(now); a.mon = { [m]: ((a.mon && a.mon[m]) | 0) + 480 }; }
+      if (first && a.pass.sub) await st.put("s:" + a.pass.sub, a.id);
+    }
+    await st.put("a:" + a.id, a);
+    return J({ ok: 1 });
+  }
+  if (action === "bysub") {
+    if (!env.STRIPE_WEBHOOK_SECRET || req.headers.get("X-In") !== env.STRIPE_WEBHOOK_SECRET) return J({ err: "forbidden" }, 403);
+    return J({ id: (await st.get("s:" + String(b.sub || ""))) || "" });
+  }
+
+  // ここから下は本人（id と sec が合う）だけ
+  const a = await st.get("a:" + String(b.id || "").slice(0, 20));
+  if (!a || a.sh !== await sha(String(b.sec || ""))) { await new Promise(r => setTimeout(r, 300)); return J({ err: "auth" }, 401); }
+  const put = async () => { await st.put("a:" + a.id, a); return J(view(a, now)); };
+  const day = jstDay(now);
+
+  if (action === "me") return J(view(a, now));
+  if (action === "save") {
+    const p = b.p; if (!p || typeof p !== "object") return J({ err: "bad" }, 400);
+    if (JSON.stringify(p).length > 32000) return J({ err: "too large" }, 413);
+    a.p = p; a.pt = now; await st.put("a:" + a.id, a); return J({ ok: 1, pt: now });
+  }
+  if (action === "code") {
+    const pw = String(b.pw || ""); if (pw.length < 4 || pw.length > 32) return J({ err: "pw" }, 400);
+    if (a.code) await st.delete("c:" + a.code);
+    let code; do { code = rnd(10, CODE_A); } while (await st.get("c:" + code));
+    await st.put("c:" + code, { id: a.id, ph: await sha(code + ":" + pw), t: now });
+    a.code = code; await st.put("a:" + a.id, a);
+    return J({ code });
+  }
+  if (action === "age") {
+    if (a.age) return J(view(a, now));
+    if (!LIMIT[b.band]) return J({ err: "bad" }, 400);
+    a.age = b.band; return put();
+  }
+  if (action === "link") {
+    const pk = String(b.pack || ""), P = SS_PACKS[pk];
+    if (!P || !SS_LINKS[pk]) return J({ err: "not ready" }, 503);
+    if (!a.age) return J({ err: "age" }, 400);
+    const used = (a.mon && a.mon[jstMon(now)]) | 0;
+    if (used + P.yen > LIMIT[a.age]) return J({ err: "limit", left: Math.max(0, LIMIT[a.age] - used) }, 403);
+    if (P.sub && a.pass && a.pass.end > now && a.pass.st !== "canceled") return J({ err: "already" }, 409);
+    return J({ url: SS_LINKS[pk] + "?client_reference_id=" + a.id });
+  }
+  if (action === "buy") {
+    const kind = String(b.kind || ""), k = String(b.k ?? "");
+    let cost = 0;
+    if (kind === "ch") { if (!CHARS.includes(k)) return J({ err: "bad" }, 400); if ((a.chars || []).includes(k)) return J({ err: "have" }, 409); cost = CHAR_GEM; }
+    else if (SS_GEAR[kind]) { const r = SS_GEAR[kind][k]; if (!r) return J({ err: "bad" }, 400); if (a.gear && a.gear[kind] && a.gear[kind].includes(k)) return J({ err: "have" }, 409); cost = GEAR_GEM[r]; }
+    else return J({ err: "bad" }, 400);
+    if ((a.gem | 0) < cost) return J({ err: "gem", need: cost - (a.gem | 0) }, 402);
+    a.gem -= cost;
+    if (kind === "ch") (a.chars = a.chars || []).push(k);
+    else { a.gear = a.gear || {}; (a.gear[kind] = a.gear[kind] || []).push(k); }
+    return put();
+  }
+  if (action === "daily") {
+    if (a.dDay === day) return J({ err: "done", ...view(a, now) }, 409);
+    const yest = jstDay(now - 86400);
+    a.streak = a.dLast === yest ? ((a.streak | 0) % 7) + 1 : 1;
+    let g = a.streak === 7 ? 30 : 0;
+    const pass = a.pass && a.pass.end > now && ["active", "trialing", "past_due"].includes(a.pass.st || "active");
+    if (pass) g += 10;
+    a.gem = (a.gem | 0) + g; a.dDay = day; a.dLast = day;
+    const v = await put(); const o = await v.json(); return J({ ...o, got: g });
+  }
+  if (action === "mission") {
+    if (a.mDay === day) return J({ err: "done" }, 409);
+    a.mDay = day; a.gem = (a.gem | 0) + 5; return put();
+  }
+  if (action === "rank") {
+    const lv = Math.min(200, Math.max(0, b.lv | 0));
+    if (!a.rank) { a.rank = lv; return put(); }          // 初めては今のランクを覚えるだけ（さかのぼって配らない）
+    if (lv <= a.rank) return J(view(a, now));
+    const n = Math.min(lv - a.rank, 3); a.gem = (a.gem | 0) + 20 * n; a.rank = lv; return put();
+  }
+  if (action === "srack") { if (a.spent >= SR_LINE) a.srGot = 1; return put(); }
+  return J({ err: "not found" }, 404);
+}

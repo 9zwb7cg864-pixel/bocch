@@ -32,6 +32,7 @@
 // フレンドの受信箱（bocch-v1-in-…）だけは30日保存する（12時間だと、開かない人に申請が届かない）
 // since は all / 90s / 15m / 3h / UNIX秒。
 import { DurableObject } from "cloudflare:workers";
+import { ssAcct, SS_PLINK } from "./ss_acct.js";
 
 const KEEP_SEC = 12 * 3600;     // 保存期間
 const KEEP_IN = 30 * 86400;     // フレンドの受信箱の保存期間
@@ -270,6 +271,8 @@ export class Topic extends DurableObject {
     // Sausage Smash の「今やっている試合」の一覧（話題 ss-v1-live だけ）
     if (topic === "ss-v1-live") return this.ssLive(req, h, action);
     if (topic === "ss-v1-clip") return this.ssClip(req, h, action, url);
+    // Sausage Smash のアカウント・ジェム（話題 ss-v1-acct だけ。中身は ss_acct.js）
+    if (topic === "ss-v1-acct") return ssAcct(this, req, h, action, now);
     // 利用状況の集計（話題 bocch-v1-stats だけ）
     if ((topic === "bocch-v1-stats" || topic === "ss-v1-stats") && action === "hit" && req.method === "POST") return this.statHit(req, { ...h, "X-Stat": "co1" });
     if ((topic === "bocch-v1-stats" || topic === "ss-v1-stats") && action === "view" && req.method === "GET") return this.statView(req, h);
@@ -516,6 +519,27 @@ export class Topic extends DurableObject {
       if (!(await stripeSigOk(raw, req.headers.get("Stripe-Signature") || "", env.STRIPE_WEBHOOK_SECRET, now))) return J({ err: "sig" }, 400);
       let ev; try { ev = JSON.parse(raw); } catch (e) { return J({ err: "bad" }, 400); }
       const o = ev && ev.data && ev.data.object || {};
+      // Sausage Smash の支払い（支払いリンクで見分ける）は、ss-v1-acct に回す
+      {
+        const ss = this.env.TOPIC.get(this.env.TOPIC.idFromName("ss-v1-acct"));
+        const call = (a, body) => ss.fetch(new Request("https://relay/ss-v1-acct/" + a, { method: "POST", headers: { "X-In": env.STRIPE_WEBHOOK_SECRET }, body: JSON.stringify(body) }));
+        if (ev.type === "checkout.session.completed" && SS_PLINK[o.payment_link]) {
+          const id = String(o.client_reference_id || ""), pack = SS_PLINK[o.payment_link];
+          if (id && o.payment_status === "paid" || id && o.mode === "subscription") {
+            if (o.mode === "subscription") await call("credit", { id, ev: ev.id, pass: { sub: o.subscription, st: "active", end: now + 31 * 86400 }, pay: 1, live: !!ev.livemode });
+            else await call("credit", { id, ev: ev.id, pack, live: !!ev.livemode });
+          }
+          return J({ ok: true, ss: 1 });
+        }
+        if (/^customer\.subscription\.(updated|deleted|paused|resumed)$/.test(ev.type)) {
+          const r = await (await call("bysub", { sub: o.id })).json().catch(() => ({}));
+          if (r && r.id) {
+            const it = o.items && o.items.data && o.items.data[0] || {};
+            await call("credit", { id: r.id, pass: { sub: o.id, st: o.status, end: o.current_period_end || it.current_period_end || 0, cancel: !!o.cancel_at_period_end } });
+            return J({ ok: true, ss: 1 });
+          }
+        }
+      }
       if (ev.type === "checkout.session.completed" && o.mode === "subscription") {
         const uid = String(o.client_reference_id || (o.metadata && o.metadata.uid) || "");
         if (uid && o.subscription) {
