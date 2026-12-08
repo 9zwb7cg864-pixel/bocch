@@ -202,7 +202,7 @@ export async function ssAcct(obj, req, h, action, now) {
   if (action === "xclaim") {
     if (a.xg) return J({ err: "done", ...view(a, now) }, 409);
     if ((a.chars || []).includes("frank")) return J({ err: "have", ...view(a, now) }, 409);
-    const m = String(b.url || "").trim().match(/^https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/([A-Za-z0-9_]{1,15})\/status(?:es)?\/(\d{5,25})/);
+    const m = String(b.url || "").trim().match(/^https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/([A-Za-z0-9_]{1,15})\/status(?:es)?\/(\d{1,25})/);
     if (!m) return J({ err: "url" }, 400);
     const sid = m[2], sk = "xs:" + sid;
     if (await st.get(sk)) return J({ err: "used" }, 409);
