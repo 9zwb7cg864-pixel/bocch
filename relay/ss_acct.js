@@ -5,7 +5,7 @@
 //   POST me {id,sec}                       … 残高・月パス・特典・預けたプロフィール
 //   POST save {id,sec,p}                   … プロフィールを預ける（32KBまで）
 //   POST code {id,sec,pw}                  … 引き継ぎコードを出す（合言葉は4〜32文字）→ {code}
-//   POST take {code,pw}                    … 別の端末で引き継ぐ → {id, sec}（前の端末の sec は使えなくなる）
+//   POST take {code,pw}                    … 別の端末をつなぐ → {id, sec}（前の端末もそのまま使える。最大8台。コードは何回でも使える）
 //   POST age {id,sec,band}                 … 年齢区分（u16 / u20 / adult）。一度決めたら変えられない
 //   POST link {id,sec,pack}                … 支払いリンクの URL（月の上限を超える場合は断る）
 //   POST buy {id,sec,kind,k}               … ジェムでキャラ・ギアを買う（値段はサーバーの表で決める）
@@ -81,8 +81,8 @@ export async function ssAcct(obj, req, h, action, now) {
     if (!c || c.ph !== await sha(code + ":" + pw)) { await st.put("ct:" + code, { n: (now - tries.t < 3600 ? tries.n : 0) + 1, t: now }); await new Promise(r => setTimeout(r, 600)); return J({ err: "wrong" }, 401); }
     const a = await st.get("a:" + c.id); if (!a) return J({ err: "gone" }, 404);
     const sec = rnd(24, ID_A + "ABCDEFGHJKLMNPQRSTUVWXYZ");
-    a.sh = await sha(sec); a.code = ""; await st.put("a:" + a.id, a);
-    await st.delete(ck); await st.delete("ct:" + code);
+    a.shs = [...(a.shs || []), await sha(sec)].slice(-8); await st.put("a:" + a.id, a);
+    await st.delete("ct:" + code);
     return J({ id: a.id, sec, ...view(a, now) });
   }
   if (action === "credit") {
@@ -111,7 +111,8 @@ export async function ssAcct(obj, req, h, action, now) {
 
   // ここから下は本人（id と sec が合う）だけ
   const a = await st.get("a:" + String(b.id || "").slice(0, 20));
-  if (!a || a.sh !== await sha(String(b.sec || ""))) { await new Promise(r => setTimeout(r, 300)); return J({ err: "auth" }, 401); }
+  const hh = await sha(String(b.sec || ""));
+  if (!a || (a.sh !== hh && !(a.shs || []).includes(hh))) { await new Promise(r => setTimeout(r, 300)); return J({ err: "auth" }, 401); }
   const put = async () => { await st.put("a:" + a.id, a); return J(view(a, now)); };
   const day = jstDay(now);
 
