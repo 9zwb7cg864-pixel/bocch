@@ -12,6 +12,7 @@
 //   POST daily {id,sec}                    … ログインボーナス（日本時間で1日1回。7日目は10。1〜6日目のコインはゲーム側）＋月パスの毎日10
 //   POST mission {id,sec}                  … 毎日のミッション3つ達成の報酬 2（1日1回）
 //   POST rank {id,sec,lv}                  … ランクが上がった報酬 10（上がった分だけ、1回ずつ）
+//   POST gacha {id,sec,kind,n}             … ジェムでガチャ（1回20・10連200でレア以上1つ確定）。抽選はサーバー → got:[[id,レア度]]
 //   POST srack {id,sec}                    … スーパーレアのラケットを受け取った印
 //   POST credit（中継の中からだけ）         … Stripe の知らせを受けてジェム・月パスを付ける
 
@@ -163,6 +164,20 @@ export async function ssAcct(obj, req, h, action, now) {
     if (!a.rank) { a.rank = lv; return put(); }          // 初めては今のランクを覚えるだけ（さかのぼって配らない）
     if (lv <= a.rank) return J(view(a, now));
     const n = Math.min(lv - a.rank, 3); a.gem = (a.gem | 0) + 10 * n; a.rank = lv; return put();
+  }
+  if (action === "gacha") {
+    const kind = String(b.kind || ""), n = b.n === 10 ? 10 : 1, cost = n === 10 ? 200 : 20, T = SS_GEAR[kind];
+    if (!T) return J({ err: "bad" }, 400);
+    if ((a.gem | 0) < cost) return J({ err: "gem", need: cost - (a.gem | 0) }, 402);
+    const by = { N: [], R: [], SR: [] }; for (const [id, r] of Object.entries(T)) if (by[r]) by[r].push(id);
+    const rnd01 = () => crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296;
+    const roll = () => { const x = rnd01() * 100; return x < 75 ? "N" : x < 96 ? "R" : "SR"; };
+    const got = [];
+    for (let i = 0; i < n; i++) { let r = roll(); if (n === 10 && i === 9 && !got.some(g => g[1] !== "N") && r === "N") r = "R"; const L = by[r]; got.push([L[Math.floor(rnd01() * L.length)], r]); }
+    a.gem -= cost; a.gear = a.gear || {}; const have = new Set(a.gear[kind] || []);
+    for (const [id] of got) have.add(id); a.gear[kind] = [...have];
+    (a.glog = a.glog || []).push({ t: now, kind, n }); a.glog = a.glog.slice(-50);
+    const v = await put(); const o = await v.json(); return J({ ...o, got });
   }
   if (action === "srack") { if (a.spent >= SR_LINE) a.srGot = 1; return put(); }
   return J({ err: "not found" }, 404);
