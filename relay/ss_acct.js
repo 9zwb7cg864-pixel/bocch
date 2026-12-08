@@ -15,6 +15,8 @@
 //   POST gacha {id,sec,kind,n}             … ジェムでガチャ（1回20・10連200でレア以上1つ確定）。抽選はサーバー → got:[[id,レア度]]
 //   POST xclaim {id,sec,url}               … Xに感想を投稿した人にフランクフルト（投稿に自分のコードが入っているかを oEmbed で確かめる。1アカウント1回・1投稿1回）
 //   POST xshare {id,sec}                  … 結果画面の「Xで結果をポスト」を押したお礼 5（日本時間で1日1回）
+//   POST rate {id,sec,m,op,win,nm,ch}     … ランダム対戦の結果。両方の端末から同じ試合番号 m で届き、勝ち負けが合ったらレートを動かす
+//   POST lb {id,sec}                      … 今シーズン（2か月ごと）のレート順位 上位100と自分の順位
 //   POST srack {id,sec}                    … スーパーレアのラケットを受け取った印
 //   POST credit（中継の中からだけ）         … Stripe の知らせを受けてジェム・月パスを付ける
 
@@ -57,6 +59,22 @@ const jstDay = now => new Date(now * 1000 + 9 * 3600e3).toISOString().slice(0, 1
 // Xキャンペーンのコード（アカウントごとに決まる）
 const xCode = id => { let h = 2166136261; for (const c of "ssx:" + id) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; } let o = ""; for (let i = 0; i < 5; i++) { o += CODE_A[h % 32]; h = (Math.floor(h / 32) ^ Math.imul(h, 2654435761)) >>> 0; } return "SS" + o; };
 const jstMon = now => jstDay(now).slice(0, 7);
+// ランキング（レート）。シーズン＝日本時間で2か月（2026年12月からシーズン1）。
+const seaN = now => { const m = jstMon(now); return Math.floor(((+m.slice(0, 4) - 2026) * 12 + (+m.slice(5, 7) - 12)) / 2) + 1; };
+const seaEnd = n => { const k = 12 + n * 2, y = 2026 + Math.floor((k - 1) / 12), mo = ((k - 1) % 12) + 1; return Date.UTC(y, mo - 1, 1) / 1000 - 9 * 3600; };
+//変わり目に 1000 との差を半分にし、レート帯でジェム
+const RT0 = 1000, RK = 32, PAIR_MAX = 5;
+const RBAND = [[1600, 100], [1400, 50], [1200, 20], [1100, 10]];
+function season(a, now) {
+  const s = seaN(now); if (a.rs === s) return false;
+  if (a.rs && (a.rw | 0) + (a.rl | 0) > 0) {
+    const rt = a.rt || RT0, g = (RBAND.find(x => rt >= x[0]) || [0, 0])[1];
+    if (g) a.gem = (a.gem | 0) + g;
+    a.rrew = { s: a.rs, rt, g, w: a.rw | 0, l: a.rl | 0 };
+    a.rt = Math.round(RT0 + (rt - RT0) / 2);
+  }
+  a.rs = s; a.rw = 0; a.rl = 0; return true;
+}
 
 function view(a, now) {
   const pass = !!(a.pass && a.pass.end > now && ["active", "trialing", "past_due"].includes(a.pass.st || "active"));
@@ -68,6 +86,7 @@ function view(a, now) {
     daily: a.dDay === day ? 1 : 0, streak: a.streak | 0, mission: a.mDay === day ? 1 : 0, rank: a.rank | 0,
     code: a.code ? 1 : 0, of: offers(day), p: a.p || null, pt: a.pt | 0, links: Object.keys(SS_LINKS).length ? 1 : 0,
     xc: xCode(a.id), xg: a.xg ? 1 : 0, xs: a.xsDay === day ? 1 : 0,
+    rt: a.rt || RT0, rw: a.rw | 0, rl: a.rl | 0, rs: seaN(now), rend: seaEnd(seaN(now)), rrew: a.rrew || null,
   };
 }
 
@@ -130,6 +149,7 @@ export async function ssAcct(obj, req, h, action, now) {
   const day = jstDay(now);
 
   if (!a.wel) { a.wel = 1; a.gem = (a.gem | 0) + WEL; await st.put("a:" + a.id, a); }
+  if (season(a, now)) await st.put("a:" + a.id, a);
   if (action === "me") return J(view(a, now));
   if (action === "save") {
     const p = b.p; if (!p || typeof p !== "object") return J({ err: "bad" }, 400);
@@ -235,6 +255,39 @@ export async function ssAcct(obj, req, h, action, now) {
   if (action === "xshare") {
     if (a.xsDay === day) return J({ err: "done", ...view(a, now) }, 409);
     a.xsDay = day; a.gem = (a.gem | 0) + 5; return put();
+  }
+  if (action === "rrok") { if (a.rrew) { delete a.rrew; return put(); } return J(view(a, now)); }
+  if (action === "rate") {
+    const m = String(b.m || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 24), op = String(b.op || "").slice(0, 20), win = !!b.win;
+    if (m.length < 8 || !op || op === a.id) return J({ err: "bad" }, 400);
+    a.nm = String(b.nm || "").replace(/[<>&"'\n\r]/g, "").slice(0, 12); if (/^[a-z]{2,10}$/.test(String(b.ch || ""))) a.ch = String(b.ch);
+    const mk = "rm:" + m, r = await st.get(mk);
+    if (!r || now - r.t > 900) { await st.put(mk, { id: a.id, op, win, t: now }); await st.put("a:" + a.id, a); return J({ ...view(a, now), wait: 1 }); }
+    await st.delete(mk);
+    if (r.id === a.id) return J({ ...view(a, now), wait: 1 });
+    if (r.id !== op || r.op !== a.id || r.win === win) return J({ err: "mismatch", ...view(a, now) }, 409);
+    const o = await st.get("a:" + op); if (!o) return J({ err: "no op" }, 404);
+    season(o, now);
+    const pk = "rp:" + day + ":" + [a.id, op].sort().join(":"), pn = (await st.get(pk)) | 0;
+    let d = 0;
+    if (pn < PAIR_MAX) {
+      const W_ = win ? a : o, L_ = win ? o : a, rw = W_.rt || RT0, rl = L_.rt || RT0;
+      d = Math.max(1, Math.round(RK * (1 - 1 / (1 + Math.pow(10, (rl - rw) / 400)))));
+      W_.rt = rw + d; L_.rt = Math.max(0, rl - d); W_.rw = (W_.rw | 0) + 1; L_.rl = (L_.rl | 0) + 1;
+      await st.put(pk, pn + 1);
+      const lk = "lb:" + seaN(now), lb = (await st.get(lk)) || {};
+      for (const x of [a, o]) lb[x.id] = [x.rt, x.nm || "", x.ch || "", x.rw | 0, x.rl | 0];
+      const ks = Object.keys(lb); if (ks.length > 600) { ks.sort((p, q) => lb[q][0] - lb[p][0]).slice(500).forEach(k => delete lb[k]); }
+      await st.put(lk, lb);
+    }
+    await st.put("a:" + o.id, o); await st.put("a:" + a.id, a);
+    return J({ ...view(a, now), d: win ? d : -d, cap: pn >= PAIR_MAX ? 1 : 0 });
+  }
+  if (action === "lb") {
+    const lb = (await st.get("lb:" + seaN(now))) || {};
+    const all = Object.entries(lb).sort((p, q) => q[1][0] - p[1][0]);
+    const i = all.findIndex(x => x[0] === a.id);
+    return J({ top: all.slice(0, 100).map(([id, v]) => ({ me: id === a.id ? 1 : 0, rt: v[0], nm: v[1], ch: v[2], w: v[3], l: v[4] })), my: i < 0 ? 0 : i + 1, n: all.length, band: RBAND, ...view(a, now) });
   }
   if (action === "srack") { if (a.spent >= SR_LINE) a.srGot = 1; return put(); }
   return J({ err: "not found" }, 404);
