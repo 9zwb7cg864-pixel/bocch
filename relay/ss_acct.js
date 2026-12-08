@@ -23,6 +23,7 @@ export const SS_PACKS = {          // 値段（円）→ ジェム
 // Stripe の支払いリンク（作ったら番号と URL をここに書く）。plink_… → パックの名前
 export const SS_PLINK = {};
 export const SS_LINKS = {};
+const WEL = 60;   // はじめましてのジェム（アカウントごとに1回）
 const CHAR_GEM = 300, GEAR_GEM = { N: 60, R: 180, SR: 480 }, SR_LINE = 1220;
 const CHARS = ["chorizo", "frank", "wiener", "bologna"];
 const LIMIT = { u16: 5000, u20: 10000, adult: Infinity };
@@ -59,7 +60,7 @@ export async function ssAcct(obj, req, h, action, now) {
   if (action === "new") {
     let id; do { id = rnd(10, ID_A); } while (await st.get("a:" + id));
     const sec = rnd(24, ID_A + "ABCDEFGHJKLMNPQRSTUVWXYZ");
-    const a = { id, sh: await sha(sec), t: now, gem: 0, spent: 0 };
+    const a = { id, sh: await sha(sec), t: now, gem: WEL, spent: 0, wel: 1 };
     await st.put("a:" + id, a);
     return J({ id, sec, ...view(a, now) });
   }
@@ -105,6 +106,7 @@ export async function ssAcct(obj, req, h, action, now) {
   const put = async () => { await st.put("a:" + a.id, a); return J(view(a, now)); };
   const day = jstDay(now);
 
+  if (!a.wel) { a.wel = 1; a.gem = (a.gem | 0) + WEL; await st.put("a:" + a.id, a); }
   if (action === "me") return J(view(a, now));
   if (action === "save") {
     const p = b.p; if (!p || typeof p !== "object") return J({ err: "bad" }, 400);
