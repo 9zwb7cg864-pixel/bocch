@@ -63,7 +63,7 @@ const jstMon = now => jstDay(now).slice(0, 7);
 const seaN = now => { const m = jstMon(now); return Math.floor(((+m.slice(0, 4) - 2026) * 12 + (+m.slice(5, 7) - 12)) / 2) + 1; };
 const seaEnd = n => { const k = 12 + n * 2, y = 2026 + Math.floor((k - 1) / 12), mo = ((k - 1) % 12) + 1; return Date.UTC(y, mo - 1, 1) / 1000 - 9 * 3600; };
 //変わり目に 1000 との差を半分にし、レート帯でジェム
-const RT0 = 1000, RK = 32, PAIR_MAX = 5;
+const RT0 = 1000, RK = 32, PAIR_MAX = Infinity;   // 同じ相手と1日に何回までレートが動くか（今は制限なし）
 const RBAND = [[1600, 100], [1400, 50], [1200, 20], [1100, 10]];
 function season(a, now) {
   const s = seaN(now); if (a.rs === s) return false;
