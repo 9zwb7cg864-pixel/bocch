@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Solved games: Tic-tac-toe, Connect Four, Gomoku, Othello, Checkers — and one that isn't | bocch</title>
+<meta name="description" content="Which classic board games are solved, and what perfect play leads to: Tic-tac-toe, Connect Four, Gomoku, Nine Men's Morris, Checkers and Othello. Plus bocch, a 6×6 game that nobody has solved yet.">
+<meta name="google-adsense-account" content="ca-pub-7697290378023391">
+<link rel="canonical" href="https://bocchgame.com/learn/en/solved-games.html">
+<link rel="alternate" hreflang="ja" href="https://bocchgame.com/learn/kaiketsu.html">
+<link rel="alternate" hreflang="en" href="https://bocchgame.com/learn/en/solved-games.html">
+<link rel="alternate" hreflang="x-default" href="https://bocchgame.com/learn/en/solved-games.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="bocch">
+<meta property="og:title" content="Solved games: Tic-tac-toe, Connect Four, Gomoku, Othello, Checkers — and one that isn't">
+<meta property="og:description" content="Which classic board games are solved, and what perfect play leads to: Tic-tac-toe, Connect Four, Gomoku, Nine Men's Morris, Checkers and Othello. Plus bocch, a 6×6 game that nobody has solved yet.">
+<meta property="og:url" content="https://bocchgame.com/learn/en/solved-games.html">
+<meta property="og:image" content="https://bocchgame.com/og-en.jpg?v=2">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" sizes="192x192" href="../../icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700;800;900&family=Outfit:wght@600;700;800&display=swap">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "Article", "headline": "Solved games: Tic-tac-toe, Connect Four, Gomoku, Othello, Checkers — and one that isn't", "description": "Which classic board games are solved, and what perfect play leads to: Tic-tac-toe, Connect Four, Gomoku, Nine Men's Morris, Checkers and Othello. Plus bocch, a 6×6 game that nobody has solved yet.", "inLanguage": "en", "author": {"@type": "Person", "name": "kairo", "url": "https://bocchgame.com/about-en.html"}, "publisher": {"@type": "Organization", "name": "bocch", "url": "https://bocchgame.com/"}, "url": "https://bocchgame.com/learn/en/solved-games.html", "datePublished": "2026-12-08", "dateModified": "2026-12-08"}</script>
+<style>:root{
+  --bg:#f3efe6;--fg:#24201a;--sub:#6b6457;--line:#d8cfbd;--card:#fbf8f1;
+  --wood:#e2c48f;--wood2:#cfa868;--grid:#8a6a3c;
+  --gold:#9a6f22;--good:#2f7d58;--bad:#b0483a;--blue:#2f6fa8;
+  --f-disp:"Shippori Mincho B1","Hiragino Mincho ProN","Yu Mincho",serif;
+  --f-body:"Zen Kaku Gothic New","Hiragino Sans","Yu Gothic",sans-serif;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#17150f;--fg:#ece6d8;--sub:#a39b8a;--line:#3a352a;--card:#201d16;
+  --wood:#c9a46a;--wood2:#b28a4e;--grid:#6e5330;
+  --gold:#d6b26e;--good:#6fc39a;--bad:#e08c7c;--blue:#7fb2e0;color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#17150f;--fg:#ece6d8;--sub:#a39b8a;--line:#3a352a;--card:#201d16;
+  --wood:#c9a46a;--wood2:#b28a4e;--grid:#6e5330;
+  --gold:#d6b26e;--good:#6fc39a;--bad:#e08c7c;--blue:#7fb2e0;color-scheme:dark}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--f-body);font-size:16px;line-height:1.9;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+a{color:var(--gold)}
+.top{max-width:720px;margin:0 auto;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 0;border-bottom:1px solid var(--line)}
+.top .logo{font-family:var(--f-disp);font-weight:700;font-size:22px;letter-spacing:.08em;color:var(--fg);text-decoration:none}
+.top nav{display:flex;gap:14px;align-items:center;font-size:14px}
+.top nav a{color:var(--fg);text-decoration:none}
+.top nav a.play{background:var(--fg);color:var(--bg);padding:5px 12px;border-radius:999px;font-weight:700}
+main{max-width:720px;margin:0 auto;padding:28px 0 40px}
+article>*+*{margin-top:18px}
+h1{font-family:var(--f-disp);font-weight:700;font-size:clamp(26px,6.4vw,36px);line-height:1.35;margin:6px 0 0;letter-spacing:.04em;text-wrap:balance}
+h2{font-family:var(--f-disp);font-weight:700;font-size:22px;line-height:1.45;margin:44px 0 0;padding-top:4px;letter-spacing:.04em;text-wrap:balance}
+h3{font-size:17px;margin:28px 0 0}
+p{margin:0}
+ul,ol{margin:0;padding-left:1.4em}
+li+li{margin-top:6px}
+.eyebrow{font-size:12px;letter-spacing:.18em;color:var(--gold);font-weight:700}
+.meta{color:var(--sub);font-size:13px;margin-top:8px}
+.lead{color:var(--sub);font-size:15.5px;padding:14px 16px;border-left:3px solid var(--gold);background:var(--card);border-radius:0 8px 8px 0}
+.pt{padding:14px 16px;border:1px solid color-mix(in srgb,var(--gold) 50%,transparent);border-radius:10px;background:var(--card)}
+.pt ol,.pt ul{margin-top:4px}
+.note{font-size:13.5px;color:var(--sub)}
+strong{font-weight:700;background:linear-gradient(transparent 62%,color-mix(in srgb,var(--gold) 28%,transparent) 0)}
+.tw{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px;line-height:1.6}
+th,td{border-bottom:1px solid var(--line);padding:8px 8px;text-align:left;vertical-align:top}
+th{font-size:12.5px;color:var(--sub);font-weight:700}
+td:not(:first-child),th:not(:first-child){white-space:nowrap}
+dl{margin:0}
+dt{font-weight:700;font-size:17px;margin-top:22px;font-family:var(--f-disp);letter-spacing:.04em}
+dd{margin:4px 0 0}
+/* 盤 */
+.bd{margin:24px auto 28px;display:flex;flex-direction:column;align-items:center;gap:8px}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:24px 0 28px}
+.pair .bd{margin:0}
+.bw{display:grid;grid-template-columns:16px minmax(0,1fr);grid-template-rows:16px auto;width:min(100%,300px)}
+.cl{grid-column:2;display:grid;grid-template-columns:repeat(6,1fr);font-size:11px;line-height:16px;color:var(--sub);text-align:center}
+.rl{grid-row:2;display:grid;grid-template-rows:repeat(6,1fr);font-size:11px;color:var(--sub);align-items:center}
+.grid{grid-column:2;grid-row:2;position:relative;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));grid-template-rows:repeat(6,minmax(0,1fr));aspect-ratio:1;background:linear-gradient(135deg,var(--wood),var(--wood2));border:1.5px solid var(--grid);border-radius:4px;overflow:hidden}
+.c{position:relative;min-width:0;min-height:0;display:flex;align-items:center;justify-content:center;border-right:1px solid color-mix(in srgb,var(--grid) 55%,transparent);border-bottom:1px solid color-mix(in srgb,var(--grid) 55%,transparent);font-style:normal}
+.c:nth-child(6n){border-right:0}.c:nth-child(n+31){border-bottom:0}
+.c.g{background:color-mix(in srgb,#fff 14%,transparent)}
+.c.to{background:color-mix(in srgb,#f6d36b 55%,transparent)}
+.c.fr::before{content:"";position:absolute;inset:22%;border-radius:50%;border:2px dashed color-mix(in srgb,var(--grid) 80%,transparent)}
+.c.mk{box-shadow:inset 0 0 0 3px var(--blue)}
+.c.dt::after{content:"";width:30%;aspect-ratio:1;border-radius:50%;background:var(--good);opacity:.85}
+.s{width:76%;height:76%;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:clamp(11px,3.6vw,15px);font-style:normal;position:relative;z-index:1}
+.pair .s{font-size:clamp(9px,2.6vw,13px)}
+.s.b{background:radial-gradient(circle at 34% 28%,#5b5d60 0%,#1c1d1f 45%,#050506 100%);color:#e4e5e6;box-shadow:0 2px 3px rgba(0,0,0,.35)}
+.s.w{background:radial-gradient(circle at 34% 28%,#fff 0%,#e4e5e6 38%,#c3c5c7 72%);color:#1a1b1c;box-shadow:0 2px 3px rgba(0,0,0,.25)}
+.s.z{opacity:.6}
+.ar{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:2}
+figcaption{font-size:13.5px;color:var(--sub);text-align:center;max-width:30em;line-height:1.7}
+/* 一覧 */
+.cards{list-style:none;padding:0;display:grid;gap:10px;margin-top:12px}
+.cards li+li{margin-top:0}
+.cards a{display:block;padding:14px 16px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--fg);text-decoration:none}
+.cards b{display:block;font-family:var(--f-disp);font-size:17.5px;letter-spacing:.03em;line-height:1.5}
+.cards span{display:block;font-size:13.5px;color:var(--sub);margin-top:4px;line-height:1.7}
+.rel{margin-top:48px;padding-top:8px;border-top:1px solid var(--line)}
+.rel h2{font-size:18px;margin-top:16px}
+.rel ul{margin-top:8px}
+footer{max-width:720px;margin:0 auto;padding:20px 0 40px;border-top:1px solid var(--line);font-size:13px;color:var(--sub)}
+footer p{display:flex;flex-wrap:wrap;gap:6px 16px;margin:0}
+footer a{color:var(--sub)}
+footer .cp{margin-top:10px}
+@media (max-width:420px){.top nav{gap:10px;font-size:13px}.top nav a.play{padding:4px 10px}}
+footer .langs{margin-top:10px;gap:4px 12px}
+footer .langs a[aria-current]{color:var(--fg);text-decoration:none;font-weight:700}
+/* 今のサイトと同じ見た目の盤（2026-11-14以降の記事） */
+.nb .grid{background:#c9d2e3;border:0;border-radius:10px;box-shadow:0 8px 20px rgba(0,0,0,.18)}
+.nb .c{border:0}
+.nb .c:nth-child(12n+2),.nb .c:nth-child(12n+4),.nb .c:nth-child(12n+6),.nb .c:nth-child(12n+7),.nb .c:nth-child(12n+9),.nb .c:nth-child(12n+11){background:#8f9bb6}
+.nb .c.to{background:#a9cdf7!important}
+.nb .c.fr::before{border-color:rgba(28,36,54,.45)}
+.nb .c.mk{box-shadow:inset 0 0 0 3px #2f6fa8}
+.nb .s{width:80%;height:80%;font-family:"Outfit","Zen Kaku Gothic New",sans-serif;font-weight:700}
+.nb .s.b{background:radial-gradient(circle at 32% 28%,#6a6c70 0%,#2a2b2e 26%,#111214 62%,#050506 100%);color:#f4f4f4;box-shadow:0 3px 4px rgba(0,0,0,.35)}
+.nb .s.w{background:radial-gradient(circle at 34% 28%,#fff 0%,#f7f5ef 30%,#e6e2d8 70%,#c9c4b8 100%);color:#2a2c33;box-shadow:0 3px 4px rgba(0,0,0,.3)}
+.nb .s.z{opacity:.55}
+.nb .ar line{stroke:#2f7fd6;stroke-dasharray:none;stroke-width:2.2}.nb .ar path{fill:#2f7fd6}
+</style>
+<link rel="stylesheet" href="../../learn/app.css?v=2">
+</head>
+<body>
+<header class="top"><a class="logo" href="../../en.html">bocch</a><nav><a href="../../learn/en/">Articles</a><a href="../../guide-en.html">Guide</a><a class="play" href="../../en.html">Play</a></nav></header>
+<style>.solved{width:100%;table-layout:fixed;border-collapse:collapse;margin:1em 0;font-size:.95em}.solved th,.solved td{white-space:normal;overflow-wrap:anywhere;border-bottom:1px solid var(--line);padding:.55em .4em;text-align:left;vertical-align:top}.solved tr.me td{font-weight:700;color:var(--gold)}.cta{display:inline-block;margin:1.2em 0;padding:.8em 1.4em;border-radius:999px;background:var(--fg);color:var(--bg);font-weight:700;text-decoration:none}</style>
+<main>
+<article>
+<div class="eyebrow">Basics</div>
+<h1>Solved games: Tic-tac-toe, Connect Four, Gomoku, Othello, Checkers — and one that isn't</h1>
+<p class="meta">kairo · December 8, 2026</p>
+<p class="lead">Many of the classic two-player games have been "solved": computers have worked out what happens when both sides play perfectly. I loved these games, so I wanted one that keeps its mystery. That became bocch, a 6×6 game where stones move as far as the number of stones around them.</p>
+<h2>Which classic games are solved?</h2>
+<table class="solved"><thead><tr><th>Game</th><th>With perfect play</th><th>Solved</th></tr></thead><tbody>
+<tr><td>Tic-tac-toe</td><td>Draw</td><td>Long known (small enough to check by hand)</td></tr>
+<tr><td>Connect Four (7×6)</td><td>First player wins</td><td>1988, James D. Allen and Victor Allis independently</td></tr>
+<tr><td>Gomoku (freestyle, 15×15)</td><td>First player wins</td><td>1994, Victor Allis</td></tr>
+<tr><td>Nine Men's Morris</td><td>Draw</td><td>1990s, Ralph Gasser</td></tr>
+<tr><td>Checkers (English draughts)</td><td>Draw</td><td>2007, Jonathan Schaeffer's team (Chinook)</td></tr>
+<tr><td>Othello (8×8)</td><td>Draw</td><td>2023, Hiroki Takizawa (preprint)</td></tr>
+<tr class="me"><td>bocch (6×6)</td><td>Unknown</td><td>Not solved</td></tr>
+</tbody></table>
+<p>Solving a game does not make it boring to play. But it does mean the "true answer" exists somewhere in a computer. bocch was built so that the answer is still open.</p>
+<h2>What bocch changes</h2>
+<ul>
+<li><strong>Nothing is placed, everything moves.</strong> In Gomoku or Othello a stone stays where you put it. In bocch every stone keeps moving all game.</li>
+<li><strong>Distance comes from the neighbors.</strong> A stone moves in a straight line exactly as many squares as there are stones on the 8 squares around it (any color, up to 4). It may jump over stones.</li>
+<li><strong>Nothing is ever captured.</strong> Unlike Checkers or Nine Men's Morris, no stone leaves the board.</li>
+<li><strong>No lines to make.</strong> Unlike Connect Four or Gomoku, you win by getting two of your stones to the far edge.</li>
+<li><strong>A lonely stone can't move.</strong> No neighbors means a distance of 0. Every move changes your opponent's numbers too.</li>
+</ul>
+<p>Each side has only six stones on a 6×6 board, so a game takes a few minutes. Yet the number of positions is large enough that our own engine still finds new ideas in its self-play games.</p>
+<p><a class="cta" href="../../en.html?ref=learn">Play bocch free in your browser — no sign-up</a></p>
+<p>Want the full rules with board diagrams? Read <a href="rules.html">bocch Rules and How to Play</a>.</p>
+</article>
+</main>
+<footer><p><a href="../../learn/en/">All articles</a><a href="../../learn/en/glossary.html">Glossary</a><a href="../../guide-en.html">Strategy guide</a><a href="../../about-en.html">About</a><a href="../../privacy-en.html">Privacy policy & contact</a></p><p class="langs"><a href="../../learn/kaiketsu.html" lang="ja">日本語</a><a href="../../learn/en/solved-games.html" aria-current="page" lang="en">English</a></p><p class="cp">© 2026 bocch</p></footer>
+</body>
+</html>
