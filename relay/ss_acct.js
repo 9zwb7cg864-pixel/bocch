@@ -14,6 +14,7 @@
 //   POST rank {id,sec,lv}                  … ランクが上がった報酬 10（上がった分だけ、1回ずつ）
 //   POST gacha {id,sec,kind,n}             … ジェムでガチャ（1回20・10連200でレア以上1つ確定）。抽選はサーバー → got:[[id,レア度]]
 //   POST xclaim {id,sec,url}               … Xに感想を投稿した人にフランクフルト（投稿に自分のコードが入っているかを oEmbed で確かめる。1アカウント1回・1投稿1回）
+//   POST xshare {id,sec}                  … 結果画面の「Xで結果をポスト」を押したお礼 5（日本時間で1日1回）
 //   POST srack {id,sec}                    … スーパーレアのラケットを受け取った印
 //   POST credit（中継の中からだけ）         … Stripe の知らせを受けてジェム・月パスを付ける
 
@@ -66,7 +67,7 @@ function view(a, now) {
     chars: a.chars || [], gear: a.gear || {}, sr: a.spent >= SR_LINE && !a.srGot ? 1 : 0,
     daily: a.dDay === day ? 1 : 0, streak: a.streak | 0, mission: a.mDay === day ? 1 : 0, rank: a.rank | 0,
     code: a.code ? 1 : 0, of: offers(day), p: a.p || null, pt: a.pt | 0, links: Object.keys(SS_LINKS).length ? 1 : 0,
-    xc: xCode(a.id), xg: a.xg ? 1 : 0,
+    xc: xCode(a.id), xg: a.xg ? 1 : 0, xs: a.xsDay === day ? 1 : 0,
   };
 }
 
@@ -230,6 +231,10 @@ export async function ssAcct(obj, req, h, action, now) {
     await st.put(sk, { id: a.id, t: now });
     a.xg = 1; a.xurl = m[0]; (a.chars = a.chars || []).push("frank");
     return put();
+  }
+  if (action === "xshare") {
+    if (a.xsDay === day) return J({ err: "done", ...view(a, now) }, 409);
+    a.xsDay = day; a.gem = (a.gem | 0) + 5; return put();
   }
   if (action === "srack") { if (a.spent >= SR_LINE) a.srGot = 1; return put(); }
   return J({ err: "not found" }, 404);
