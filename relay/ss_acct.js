@@ -93,7 +93,8 @@ function ngSafe(s,d){return ngBad(s)?(d||"ソーセージ"):s;}
 // ゲームの版。開いたままの人に「新しい版があります」を出したいとき、ゲーム（fr.js の SSV）を同じ数に上げて公開したあとで、ここを上げる
 const SS_VER = 2;
 const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
-const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();   // オンライン表示・預かりの有無（メモリだけ）
+const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
+const DQ = new Map(), DQM = new Map();   // ダブルスのランダムマッチ：待っている人と、決まった組み合わせ（メモリだけ）   // オンライン表示・預かりの有無（メモリだけ）
 const jstDay = now => new Date(now * 1000 + 9 * 3600e3).toISOString().slice(0, 10);
 // Xキャンペーンのコード（アカウントごとに決まる）
 const xCode = id => { let h = 2166136261; for (const c of "ssx:" + id) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; } let o = ""; for (let i = 0; i < 5; i++) { o += CODE_A[h % 32]; h = (Math.floor(h / 32) ^ Math.imul(h, 2654435761)) >>> 0; } return "SS" + o; };
@@ -502,6 +503,57 @@ export async function ssAcct(obj, req, h, action, now) {
       return J({ chat: L.filter(x => x.i > since).map(x => ({ i: x.i, t: x.t, nm: x.nm, m: x.m, me: x.k === me.k ? 1 : 0 })) });
     }
     return J({ err: "bad" }, 400);
+  }
+  // ---- ダブルスのランダムマッチ：1人でも2人組でも並べる。4人そろったら、レートの近い2チームで組む ----
+  if (action === "dq") {
+    const g = String(b.g || a.id).replace(/[^A-Za-z0-9]/g, "").slice(0, 20) || a.id, gn = b.gn === 2 ? 2 : 1;
+    const nmq = ngSafe(String(b.nm || "").replace(/[<>&"'\n\r]/g, "").slice(0, 12)) || "NONAME";
+    if (b.x) { DQ.delete(a.id); return J({ ok: 1 }); }
+    for (const [k, v] of DQM) if (now - v.t > 90) DQM.delete(k);
+    const got = DQM.get(a.id); if (got) { DQM.delete(a.id); return J({ m: got }); }
+    for (const [k, v] of DQ) if (now - v.t > 8) DQ.delete(k);
+    const prev = DQ.get(a.id);
+    DQ.set(a.id, { id: a.id, g, gn, rt: a.rt || RT0, nm: nmq, t: now, t0: prev && prev.g === g ? prev.t0 : now });
+    const G = new Map(); for (const v of DQ.values()) { if (!G.has(v.g)) G.set(v.g, []); G.get(v.g).push(v); }
+    const teams = [], solo = [];
+    for (const L of G.values()) { const n = L[0].gn; if (L.length === n && L.every(x => x.gn === n)) { if (n === 2) teams.push(L); else solo.push(L[0]); } }
+    solo.sort((x, y) => x.t0 - y.t0);
+    for (let i = 0; i + 1 < solo.length; i += 2) teams.push([solo[i], solo[i + 1]]);
+    const avg = T => (T[0].rt + T[1].rt) / 2;
+    let best = null;
+    for (let i = 0; i < teams.length; i++) for (let j = i + 1; j < teams.length; j++) { const d = Math.abs(avg(teams[i]) - avg(teams[j])); if (!best || d < best[0]) best = [d, teams[i], teams[j]]; }
+    if (best) {
+      const [, A, B] = best, code = "q" + rnd(9, ID_A).toLowerCase(), seat = [[A[0], 0], [B[0], 1], [A[1], 2], [B[1], 3]], r = [null, null, null, null];
+      for (const [x, q] of seat) r[q] = x.nm;
+      await st.put("dqx:" + code, { A: A.map(x => x.id), B: B.map(x => x.id), t: now, rp: {} });
+      for (const [x, q] of seat) { DQ.delete(x.id); DQM.set(x.id, { code, seat: q, r, t: now }); }
+      const me = DQM.get(a.id); if (me) { DQM.delete(a.id); return J({ m: me }); }
+    }
+    return J({ w: DQ.size });
+  }
+  // ダブルスのランダムマッチの結果：両チームから1人ずつ、食い違わない結果が届いたら4人のレートを動かす
+  if (action === "rate2") {
+    const code = String(b.code || "").replace(/[^a-z0-9]/g, "").slice(0, 12), x = code && await st.get("dqx:" + code);
+    if (!x || now - x.t > 3 * 3600) return J({ err: "bad" }, 400);
+    const side = x.A.includes(a.id) ? "A" : x.B.includes(a.id) ? "B" : ""; if (!side) return J({ err: "bad" }, 400);
+    a.nm = ngSafe(String(b.nm || "").replace(/[<>&"'\n\r]/g, "").slice(0, 12)); if (/^[a-z]{2,10}$/.test(String(b.ch || ""))) a.ch = String(b.ch);
+    if (x.done) { await st.put("a:" + a.id, a); return J({ ...view(a, now, CC), d: (x.d || {})[a.id] | 0 }); }
+    if (x.rp[a.id] == null) x.rp[a.id] = b.win ? 1 : 0;
+    const ra = x.A.map(i => x.rp[i]).filter(v => v != null), rb = x.B.map(i => x.rp[i]).filter(v => v != null);
+    const aw = ra.length ? ra[0] : null, bw = rb.length ? rb[0] : null;
+    if (aw == null || bw == null) { await st.put("dqx:" + code, x); await st.put("a:" + a.id, a); return J({ ...view(a, now, CC), wait: 1 }); }
+    if (aw === bw || ra.some(v => v !== aw) || rb.some(v => v !== bw)) { x.done = 1; x.bad = 1; await st.put("dqx:" + code, x); await st.put("a:" + a.id, a); return J({ err: "mismatch", ...view(a, now, CC) }, 409); }
+    const ids = [...x.A, ...x.B], acc = {};
+    for (const i of ids) { const o = i === a.id ? a : await st.get("a:" + i); if (o) { if (o !== a) season(o, now); acc[i] = o; } }
+    const W = aw ? x.A : x.B, L = aw ? x.B : x.A, tr = T => T.reduce((t, i) => t + ((acc[i] && acc[i].rt) || RT0), 0) / T.length;
+    const d = Math.max(1, Math.round(RK * (1 - 1 / (1 + Math.pow(10, (tr(L) - tr(W)) / 400)))));
+    x.d = {}; const lk = "lb:" + seaN(now), lb = (await st.get(lk)) || {};
+    for (const i of W) { const o = acc[i]; if (!o) continue; o.rt = (o.rt || RT0) + d; o.rw = (o.rw | 0) + 1; x.d[i] = d; await cwWin(st, o, now); }
+    for (const i of L) { const o = acc[i]; if (!o) continue; o.rt = Math.max(0, (o.rt || RT0) - d); o.rl = (o.rl | 0) + 1; x.d[i] = -d; }
+    for (const o of Object.values(acc)) { lb[o.id] = [o.rt, o.nm || "", o.ch || "", o.rw | 0, o.rl | 0]; await st.put("a:" + o.id, o); }
+    const ks = Object.keys(lb); if (ks.length > 1600) { ks.sort((p, q) => lb[q][0] - lb[p][0]).slice(1500).forEach(k => delete lb[k]); }
+    await st.put(lk, lb); x.done = 1; await st.put("dqx:" + code, x);
+    return J({ ...view(a, now, CC), d: x.d[a.id] | 0 });
   }
   if (action === "link") {
     const pk = String(b.pack || ""), P = SS_PACKS[pk];
