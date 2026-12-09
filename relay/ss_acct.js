@@ -353,7 +353,7 @@ export async function ssAcct(obj, req, h, action, now) {
   if (action.startsWith("cl_")) {
     const cs = (v, n) => String(v || "").replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, n);
     const nm = ngSafe(cs(b.nm, 12)) || "NONAME", myFid = String(b.fid || "").replace(/\D/g, "").slice(0, 8), ch = cs(b.ch, 12) || "sausage";
-    const emOk = e => { e = e || {}; const f = (v, n) => Math.abs(v | 0) % n; return { sh: f(e.sh, 6), pt: f(e.pt, 6), c1: f(e.c1, 12), c2: f(e.c2, 12), e: f(e.e, 40) }; };
+    const emOk = e => { e = e || {}; const f = (v, n) => Math.abs(v | 0) % n; return { sh: f(e.sh, 6), pt: f(e.pt, 6), c1: f(e.c1, 12), c2: f(e.c2, 12), c3: e.c3 == null ? 9 : f(e.c3, 12), e: f(e.e, 24) }; };
     const CMAX = 30, COST = 30;
     const score = c => c.mem.map(m => m.rt | 0).sort((x, y) => y - x).slice(0, 10).reduce((t, x) => t + x, 0);
     const saveC = async c => {
