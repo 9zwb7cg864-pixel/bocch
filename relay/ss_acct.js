@@ -116,9 +116,9 @@ export async function ssAcct(obj, req, h, action, now) {
     if (!env.TURN_KEY_ID || !env.TURN_KEY_TOKEN) return J({ ice: [], why: "nokey:" + (env.TURN_KEY_ID ? 1 : 0) + (env.TURN_KEY_TOKEN ? 1 : 0) });
     if (TURNC.v && now < TURNC.t + 1800) return J({ ice: TURNC.v });
     try {
-      const r = await fetch("https://rtc.live.cloudflare.com/v1/turn/keys/" + env.TURN_KEY_ID + "/credentials/generate-ice-servers", { method: "POST", headers: { Authorization: "Bearer " + env.TURN_KEY_TOKEN, "Content-Type": "application/json" }, body: JSON.stringify({ ttl: 86400 }) });
+      const r = await fetch("https://rtc.live.cloudflare.com/v1/turn/keys/" + String(env.TURN_KEY_ID).trim() + "/credentials/generate-ice-servers", { method: "POST", headers: { Authorization: "Bearer " + String(env.TURN_KEY_TOKEN).trim(), "Content-Type": "application/json" }, body: JSON.stringify({ ttl: 86400 }) });
       const j = await r.json().catch(() => ({})); let ice = j.iceServers || [];
-      if (!r.ok) return J({ ice: [], why: "api:" + r.status });
+      if (!r.ok) return J({ ice: [], why: "api:" + r.status + ":" + String(env.TURN_KEY_ID).trim().length + "/" + String(env.TURN_KEY_TOKEN).trim().length + "/" + String(env.TURN_KEY_ID).trim().slice(0, 4) });
       if (!Array.isArray(ice)) ice = [ice];
       ice = ice.map(x => ({ ...x, urls: (Array.isArray(x.urls) ? x.urls : [x.urls]).filter(u => !/:53\b/.test(u)) }));
       if (ice.length) { TURNC.v = ice; TURNC.t = now; }
