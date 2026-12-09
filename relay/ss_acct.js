@@ -66,6 +66,8 @@ function ngNorm(s){s=String(s||"").normalize("NFKC").toLowerCase();
 function ngBad(s){const n=ngNorm(s),m=n.replace(/つ/g,""),W=ngBad.W||(ngBad.W=NG_W.map(ngNorm).filter(Boolean)),O=ngBad.O||(ngBad.O=NG_OK.map(ngNorm));
  for(const t of [n,m]){let u=t;for(const o of O)u=u.split(t===m?o.replace(/つ/g,""):o).join("_");for(const w of W)if(u.includes(t===m?w.replace(/つ/g,""):w))return true;}return false;}
 function ngSafe(s,d){return ngBad(s)?(d||"ソーセージ"):s;}
+// ゲームの版。開いたままの人に「新しい版があります」を出したいとき、ゲーム（fr.js の SSV）を同じ数に上げて公開したあとで、ここを上げる
+const SS_VER = 2;
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();   // オンライン表示・預かりの有無（メモリだけ）
 const jstDay = now => new Date(now * 1000 + 9 * 3600e3).toISOString().slice(0, 10);
 // Xキャンペーンのコード（アカウントごとに決まる）
@@ -162,7 +164,7 @@ export async function ssAcct(obj, req, h, action, now) {
     PRES.set(me, [now, sv]); if (PRES.size > 30000) { for (const [k, v] of PRES) if (now - v[0] > 120) PRES.delete(k); }
     const stt = {};
     for (const x of (Array.isArray(b.ids) ? b.ids : []).slice(0, 40)) { const id = fid(x); if (!id) continue; const v = PRES.get(id); stt[id] = v && now - v[0] < 75 ? v[1] : "off"; }
-    return J({ q, st: stt });
+    return J({ q, st: stt, v: SS_VER });
   }
   // ---- 新キャラ案の募集（sausagesmash.com/chara/ から）。送るのは誰でも、一覧・選ぶ・消すは持ち主の合言葉だけ ----
   if (action === "idea" || action === "ileft" || action === "ideas" || action === "ipick" || action === "idel") {
