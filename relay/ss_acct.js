@@ -122,6 +122,8 @@ export async function ssAcct(obj, req, h, action, now) {
       ac.idn = (ac.idn | 0) + 1; await st.put("a:" + ac.id, ac);
       return J({ ok: 1, left: 2 - ac.idn });
     }
+    // 読むだけの鍵（運営の見回り用）：一覧は見られるが、選ぶ・消すはできない
+    if (action === "ideas" && b.rd) { const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ss-read:" + String(b.rd))); if ([...new Uint8Array(d)].map(x => x.toString(16).padStart(2, "0")).join("") === "6c3fb861b4f67a29c1abb8f81a070a2fa53689089a36dede169618391af38935") { const m = await st.list({ prefix: "idea:" }); return J({ list: [...m.values()].sort((x, y) => y.t - x.t).map(x => ({ id: x.id, t: x.t, nm: x.nm, look: x.look, ab: x.ab })), picks: (await st.get("ipicks")) || [] }); } return J({ err: "forbidden" }, 403); }
     if (!(await own(b.own))) return J({ err: "forbidden" }, 403);
     if (action === "ipick") { const ids = (Array.isArray(b.ids) ? b.ids : []).map(x => String(x).slice(0, 20)).slice(0, 10); await st.put("ipicks", ids); }
     if (action === "idel") { const id = String(b.id || "").slice(0, 20); if (await st.get("idea:" + id)) { await st.delete("idea:" + id); await st.put("ideaN", Math.max(0, ((await st.get("ideaN")) | 0) - 1)); } }
