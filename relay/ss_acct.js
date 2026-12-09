@@ -410,9 +410,9 @@ export async function ssAcct(obj, req, h, action, now) {
     if (a.cl && (!c || !c.mem.some(m => m.id === a.id))) { delete a.cl; c = null; await st.put("a:" + a.id, a); }
     const me = c ? c.mem.find(m => m.id === a.id) : null, role = me ? me.r : -1;
     const out = (x, extra) => J({ ...(extra || {}), gem: a.gem | 0, clan: x ? {
-      id: x.id, n: x.n, em: x.em, jm: x.jm, rs: x.rs | 0, ic: role >= 1 ? x.ic : "", r: role,
+      id: x.id, n: x.n, em: x.em, jm: x.jm, rs: x.rs | 0, ds: x.ds || "", ic: role >= 0.5 ? x.ic : "", r: role,
       mem: x.mem.map(m => { const v = m.fid && PRES.get(m.fid); return { k: m.k, nm: m.nm, r: m.r, rt: m.rt | 0, ch: m.ch, fid: m.fid || "", me: m.id === a.id ? 1 : 0, on: v && now - v[0] < 75 ? v[1] : "off" }; }),
-      req: role >= 1 ? (x.req || []).map(q => ({ k: q.k, nm: q.nm, rt: q.rt | 0 })) : [],
+      req: role >= 0.5 ? (x.req || []).map(q => ({ k: q.k, nm: q.nm, rt: q.rt | 0 })) : [],
     } : null });
     const mk = () => ({ id: a.id, k: rnd(6, ID_A), nm, r: 0, rt: a.rt || RT0, ch, fid: myFid, t: now });
     if (action === "cl_me") {
@@ -440,6 +440,12 @@ export async function ssAcct(obj, req, h, action, now) {
       if (q) L = L.filter(x => x.n.toLowerCase().includes(q));
       return J({ list: L.slice(0, 50), n: L.length, my });
     }
+    if (action === "cl_info") {   // クランの中身（入る前でも見られる）：紹介文・人数・スコア・順位・メンバー
+      const t = await st.get("cl:" + String(b.cid || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 12)); if (!t) return J({ err: "none" }, 404);
+      const I = (await st.get("clidx")) || {}, rk = Object.entries(I).sort((x, y) => (y[1][4] | 0) - (x[1][4] | 0) || (y[1][1] | 0) - (x[1][1] | 0)).findIndex(x => x[0] === t.id) + 1;
+      return J({ info: { id: t.id, n: t.n, em: t.em, jm: t.jm, rs: t.rs | 0, ds: t.ds || "", c: t.mem.length, rk, mine: c && c.id === t.id ? 1 : 0, t: t.t | 0,
+        mem: t.mem.map(m => ({ nm: m.nm, r: m.r, rt: m.rt | 0, ch: m.ch })).sort((x, y) => y.rt - x.rt) } });
+    }
     if (action === "cl_new") {
       if (c) return J({ err: "in" }, 409);
       const n = cs(b.name, 12); if (n.length < 2 || ngBad(n)) return J({ err: "name" }, 400);
@@ -447,9 +453,10 @@ export async function ssAcct(obj, req, h, action, now) {
       if ((a.gem | 0) < COST) return J({ err: "gem", need: COST - (a.gem | 0) }, 402);
       let id; do { id = rnd(8, ID_A); } while (await st.get("cl:" + id));
       const m = mk(); m.r = 2;
-      c = { id, n, em: emOk(b.em), jm: Math.abs(b.jm | 0) % 3, ic: rnd(6, CODE_A), mem: [m], req: [], t: now };
+      const ds = cs(b.ds, 100); if (ngBad(ds)) return J({ err: "ds" }, 400);
+      c = { id, n, em: emOk(b.em), jm: Math.abs(b.jm | 0) % 3, ds, ic: rnd(6, CODE_A), mem: [m], req: [], t: now };
       a.gem -= COST; a.cl = id; delete a.clq; await st.put("a:" + a.id, a); await saveC(c);
-      return J({ gem: a.gem | 0, clan: { id: c.id, n: c.n, em: c.em, jm: c.jm, rs: c.rs, ic: c.ic, r: 2, mem: [{ k: m.k, nm, r: 2, rt: m.rt, ch, fid: myFid, me: 1, on: "on" }], req: [] } });
+      return J({ gem: a.gem | 0, clan: { id: c.id, n: c.n, em: c.em, jm: c.jm, rs: c.rs, ds: c.ds, ic: c.ic, r: 2, mem: [{ k: m.k, nm, r: 2, rt: m.rt, ch, fid: myFid, me: 1, on: "on" }], req: [] } });
     }
     if (action === "cl_join") {
       if (c) return J({ err: "in" }, 409);
@@ -475,7 +482,7 @@ export async function ssAcct(obj, req, h, action, now) {
       await saveC(c); return J({ ok: 1 });
     }
     if (action === "cl_ok") {
-      if (role < 1) return J({ err: "role" }, 403);
+      if (role < 0.5) return J({ err: "role" }, 403);
       const q = (c.req || []).find(x => x.k === String(b.k || "")); if (!q) return out(c);
       c.req = c.req.filter(x => x !== q);
       const t = await st.get("a:" + q.id);
@@ -486,13 +493,19 @@ export async function ssAcct(obj, req, h, action, now) {
     if (action === "cl_kick" || action === "cl_role") {
       const m = c.mem.find(x => x.k === String(b.k || "")); if (!m || m.id === a.id) return out(c);
       if (action === "cl_kick") {
-        if (role < 1 || m.r >= role) return J({ err: "role" }, 403);
+        if (role < 0.5 || m.r >= role) return J({ err: "role" }, 403);
         c.mem = c.mem.filter(x => x !== m); const t = await st.get("a:" + m.id); if (t && t.cl === c.id) { delete t.cl; await st.put("a:" + t.id, t); }
-      } else { if (role !== 2) return J({ err: "role" }, 403); m.r = b.r ? 1 : 0; }
+      } else {   // 役職：0 メンバー／0.5 幹部（5人まで）／1 副リーダー。副リーダーの任命と解任はリーダーだけ、幹部は副リーダー以上が決める
+        const nr = +b.r === 1 ? 1 : +b.r === 0.5 ? 0.5 : 0;
+        if (role < 1 || m.r >= role || nr >= role || ((nr === 1 || m.r === 1) && role !== 2)) return J({ err: "role" }, 403);
+        if (nr === 0.5 && c.mem.filter(x => x !== m && x.r === 0.5).length >= 5) return J({ err: "kmax" }, 409);
+        m.r = nr;
+      }
       await saveC(c); return out(c);
     }
     if (action === "cl_set") {
       if (role !== 2) return J({ err: "role" }, 403);
+      if (b.ds != null) { const ds = cs(b.ds, 100); if (ngBad(ds)) return J({ err: "ds" }, 400); c.ds = ds; }
       if (b.jm != null) c.jm = Math.abs(b.jm | 0) % 3; if (b.em) c.em = emOk(b.em);
       await saveC(c); return out(c);
     }
