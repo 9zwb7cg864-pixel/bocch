@@ -37,7 +37,7 @@ export const SS_LINKS = {
 // 東南アジア（インドネシア・ベトナム・タイ）だけ半額。出すかどうかは、つないでいる国（Cloudflare の判定）で決める。
 // 払った後に、カードの発行国も確かめる（worker.js の hook。違えば自動で返金）
 export const SEA_CC = ["ID", "TH"];
-const NO_SELL = ["VN"];   // 現地の消費税の登録が済むまで、売らない国（遊ぶのは今まで通り）
+const NO_SELL = ["VN", "KR"];   // 現地の消費税の登録が済むまで、売らない国（遊ぶのは今まで通り）
 export const SS_SEA = {   // パック → 半額の支払いリンク
   p120: "https://buy.stripe.com/3cI14o8J6050egOfRSbEA08", p610: "https://buy.stripe.com/4gM00k8J6eZU0pY9tubEA09",
   p1220: "https://buy.stripe.com/00wdRa7F2bNIb4C6hibEA0a", p3060: "https://buy.stripe.com/5kQdRa3oM2d8dcKbBCbEA0b",
