@@ -308,7 +308,7 @@ export async function ssAcct(obj, req, h, action, now) {
       await st.put(pk, pn + 1);
       const lk = "lb:" + seaN(now), lb = (await st.get(lk)) || {};
       for (const x of [a, o]) lb[x.id] = [x.rt, x.nm || "", x.ch || "", x.rw | 0, x.rl | 0];
-      const ks = Object.keys(lb); if (ks.length > 600) { ks.sort((p, q) => lb[q][0] - lb[p][0]).slice(500).forEach(k => delete lb[k]); }
+      const ks = Object.keys(lb); if (ks.length > 1600) { ks.sort((p, q) => lb[q][0] - lb[p][0]).slice(1500).forEach(k => delete lb[k]); }
       await st.put(lk, lb);
     }
     await st.put("a:" + o.id, o); await st.put("a:" + a.id, a);
@@ -318,7 +318,8 @@ export async function ssAcct(obj, req, h, action, now) {
     const lb = (await st.get("lb:" + seaN(now))) || {};
     const all = Object.entries(lb).sort((p, q) => q[1][0] - p[1][0]);
     const i = all.findIndex(x => x[0] === a.id);
-    return J({ top: all.slice(0, 100).map(([id, v]) => ({ me: id === a.id ? 1 : 0, rt: v[0], nm: v[1], ch: v[2], w: v[3], l: v[4] })), my: i < 0 ? 0 : i + 1, n: all.length, band: RBAND, ...view(a, now) });
+    const off = Math.max(0, Math.min(all.length, b.off | 0));
+    return J({ off, top: all.slice(off, off + 100).map(([id, v]) => ({ me: id === a.id ? 1 : 0, rt: v[0], nm: v[1], ch: v[2], w: v[3], l: v[4] })), my: i < 0 ? 0 : i + 1, n: all.length, band: RBAND, ...view(a, now) });
   }
   if (action === "srack") { if (a.spent >= SR_LINE) a.srGot = 1; return put(); }
   return J({ err: "not found" }, 404);
