@@ -122,7 +122,7 @@ export async function ssAcct(obj, req, h, action, now) {
       if (!Array.isArray(ice)) ice = [ice];
       ice = ice.map(x => ({ ...x, urls: (Array.isArray(x.urls) ? x.urls : [x.urls]).filter(u => !/:53\b/.test(u)) }));
       if (ice.length) { TURNC.v = ice; TURNC.t = now; }
-      return J({ ice });
+      return J(ice.length ? { ice } : { ice, why: "shape:" + Object.keys(j).join(",") + ":" + typeof j.iceServers });
     } catch (e) { return J({ ice: [], why: "ex" }); }
   }
   // ---- フレンド：申請・承認・さそいの預かり、オンライン表示（端末どうしの直接接続に頼らない）----
