@@ -56,8 +56,8 @@ async function sha(s) { const b = new Uint8Array(await crypto.subtle.digest("SHA
 function rnd(n, a) { const r = crypto.getRandomValues(new Uint8Array(n)); let s = ""; for (const x of r) s += a[x % a.length]; return s; }
 const ID_A = "abcdefghijkmnopqrstuvwxyz23456789", CODE_A = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 /* 名前の禁止ワード（暴言・下ネタ・差別など）。正規化してから部分一致で見る */
-const NG_W="しね,ころす,ころしてやる,きえろ,うざ,うぜ,きもい,きしょい,ばか,あほ,まぬけ,ぶす,でぶ,くそ,ごみくず,くずやろう,きちがい,がいじ,つんぼ,めくら,かたわ,しなじん,ちゃんころ,にが,ちんこ,ちんぽ,ちんちん,まんこ,ちくび,おっぱい,せっくす,おなに,せんずり,ふぇら,くんに,ぱいずり,なかだし,やりまん,やりちん,びっち,ぺにす,れいぷ,ごうかん,ちかん,うんこ,うんち,ちんかす,まんかす,ぼっき,しゃせい,せいし,ばいしゅん,へんたい,fuck,fuk,shit,bitch,dick,cock,pussy,cunt,nigger,nigga,faggot,whore,slut,asshole,bastard,retard,porn,penis,vagina,rape,sex,kuso,unko,unchi,chinko,chinpo,manko,oppai,kimoi,uzai,baka,ahou,shine,死ね,氏ね,殺す,殺し,糞,屑,池沼,基地外,気違い,支那,強姦,痴漢,射精,勃起,陰茎,膣,精子,売春,淫,犯す,乳首,変態,障害者,知恵遅れ".split(",");
-const NG_OK="しねま,すしね,ましね,しねん,ばかんす,あほうどり,きくそ,ぶすけ,にがて,にがい,にがお,にがう,ちかんせ,せいしゅん,せいしき,せいしん,せいしつ,shinee,sunshine,moonshine,essex,sussex,sexy".split(",");
+const NG_W="しね,ころす,ぶっころ,だまれ,くたばれ,ざこ,きも,きめえ,ころしてやる,きえろ,うざ,うぜ,きもい,きしょい,ばか,あほ,まぬけ,ぶす,でぶ,くそ,ごみくず,くずやろう,きちがい,がいじ,つんぼ,めくら,かたわ,しなじん,ちゃんころ,にが,ちんこ,ちんぽ,ちんちん,まんこ,ちくび,おっぱい,せっくす,おなに,せんずり,ふぇら,くんに,ぱいずり,なかだし,やりまん,やりちん,びっち,ぺにす,れいぷ,ごうかん,ちかん,うんこ,うんち,ちんかす,まんかす,ぼっき,しゃせい,せいし,ばいしゅん,へんたい,fuck,fuk,shit,bitch,dick,cock,pussy,cunt,nigger,nigga,faggot,whore,slut,asshole,bastard,retard,porn,penis,vagina,rape,sex,kuso,unko,unchi,chinko,chinpo,manko,oppai,kimoi,uzai,baka,ahou,shine,死ね,消えろ,雑魚,氏ね,殺す,殺し,糞,屑,池沼,基地外,気違い,支那,強姦,痴漢,射精,勃起,陰茎,膣,精子,売春,淫,犯す,乳首,変態,障害者,知恵遅れ".split(",");
+const NG_OK="きもの,きもも,ざこば,きもち,きもだめし,きもいり,きもつたま,しねま,すしね,ましね,しねん,ばかんす,あほうどり,きくそ,ぶすけ,にがて,にがい,にがお,にがう,ちかんせ,せいしゅん,せいしき,せいしん,せいしつ,shinee,sunshine,moonshine,essex,sussex,sexy".split(",");
 function ngNorm(s){s=String(s||"").normalize("NFKC").toLowerCase();
  s=s.replace(/[ァ-ヶ]/g,c=>String.fromCharCode(c.charCodeAt(0)-0x60));
  s=s.replace(/[ぁぃぅぇぉっゃゅょゎ]/g,c=>({"ぁ":"あ","ぃ":"い","ぅ":"う","ぇ":"え","ぉ":"お","っ":"つ","ゃ":"や","ゅ":"ゆ","ょ":"よ","ゎ":"わ"})[c]);
