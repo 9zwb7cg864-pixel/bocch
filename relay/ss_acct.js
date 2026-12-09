@@ -68,6 +68,7 @@ function ngBad(s){const n=ngNorm(s),m=n.replace(/つ/g,""),W=ngBad.W||(ngBad.W=N
 function ngSafe(s,d){return ngBad(s)?(d||"ソーセージ"):s;}
 // ゲームの版。開いたままの人に「新しい版があります」を出したいとき、ゲーム（fr.js の SSV）を同じ数に上げて公開したあとで、ここを上げる
 const SS_VER = 2;
+const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();   // オンライン表示・預かりの有無（メモリだけ）
 const jstDay = now => new Date(now * 1000 + 9 * 3600e3).toISOString().slice(0, 10);
 // Xキャンペーンのコード（アカウントごとに決まる）
@@ -167,6 +168,24 @@ export async function ssAcct(obj, req, h, action, now) {
     return J({ q, st: stt, v: SS_VER });
   }
   // ---- 新キャラ案の募集（sausagesmash.com/chara/ から）。送るのは誰でも、一覧・選ぶ・消すは持ち主の合言葉だけ ----
+  // ---- メール（運営からのお知らせ）：持ち主が送る・一覧・消す ----
+  if (action === "msend" || action === "mlist" || action === "mdel") {
+    const c = String(b.code || "").trim().toLowerCase(), d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ss-owner:" + c));
+    if (!c || [...new Uint8Array(d)].map(x => x.toString(16).padStart(2, "0")).join("") !== MAIL_OWNH) { await new Promise(r => setTimeout(r, 300)); return J({ err: "auth" }, 401); }
+    let ms = (await st.get("mails")) || [];
+    if (action === "msend") {
+      const cl = (v, n) => String(v || "").replace(/[\u0000-\u0008\u000b-\u001f<>]/g, "").trim().slice(0, n);
+      const ti = cl(b.title, 40), bo = cl(b.body, 600); if (!ti || !bo) return J({ err: "bad" }, 400);
+      const to = (Array.isArray(b.to) ? b.to : []).map(x => String(x).replace(/[^A-Za-z0-9]/g, "").slice(0, 20)).filter(Boolean).slice(0, 200);
+      const m = { id: "m" + now.toString(36) + rnd(4, ID_A), t: now, ti, bo, g: Math.max(0, Math.min(1000, b.gem | 0)), bf: b.before ? 1 : 0 };
+      if (to.length) m.to = to;
+      ms.push(m); if (ms.length > 60) ms = ms.slice(-60); await st.put("mails", ms); MAILC.v = null;
+      return J({ ok: 1, mail: m });
+    }
+    if (action === "mdel") { ms = ms.filter(m => m.id !== String(b.mid || "")); await st.put("mails", ms); MAILC.v = null; }
+    return J({ mails: ms });
+  }
+
   if (action === "idea" || action === "ileft" || action === "ideas" || action === "ipick" || action === "idel") {
     const OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
     const own = async c => { c = String(c || "").trim().toLowerCase(); if (!c) return false; const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ss-owner:" + c)); return [...new Uint8Array(d)].map(x => x.toString(16).padStart(2, "0")).join("") === OWNH; };
@@ -250,6 +269,19 @@ export async function ssAcct(obj, req, h, action, now) {
   if (!a.wel) { a.wel = 1; a.gem = (a.gem | 0) + WEL; await st.put("a:" + a.id, a); }
   if (season(a, now)) await st.put("a:" + a.id, a);
   if (action === "me") return J(view(a, now));
+  // ---- メール：自分あての一覧と、プレゼントの受け取り（1通につき1回）----
+  if (action === "mail" || action === "mclaim") {
+    if (!MAILC.v || now - MAILC.t > 60) { MAILC.v = (await st.get("mails")) || []; MAILC.t = now; }
+    const fid = String(b.fid || "").replace(/\D/g, "").slice(0, 8);
+    const mine = MAILC.v.filter(m => now - m.t < 30 * 86400 && (!m.bf || (a.t || 0) <= m.t) && (!m.to || m.to.includes(a.id) || (fid && m.to.includes(fid))));
+    if (action === "mclaim") {
+      const m = mine.find(x => x.id === String(b.mid || "")); if (!m || !m.g) return J({ err: "none" }, 404);
+      a.mc = a.mc || {}; if (a.mc[m.id]) return J({ err: "done", ...view(a, now) }, 409);
+      a.mc[m.id] = 1; a.gem = (a.gem | 0) + m.g; await st.put("a:" + a.id, a);
+      return J({ ok: 1, got: m.g, ...view(a, now) });
+    }
+    return J({ mails: mine.slice(-30).reverse().map(m => ({ id: m.id, t: m.t, ti: m.ti, bo: m.bo, g: m.g | 0, got: (a.mc && a.mc[m.id]) ? 1 : 0 })) });
+  }
   if (action === "save") {
     const p = b.p; if (!p || typeof p !== "object") return J({ err: "bad" }, 400);
     if (JSON.stringify(p).length > 32000) return J({ err: "too large" }, 413);
