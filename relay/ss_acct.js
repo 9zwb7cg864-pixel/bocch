@@ -66,6 +66,7 @@ function ngNorm(s){s=String(s||"").normalize("NFKC").toLowerCase();
 function ngBad(s){const n=ngNorm(s),m=n.replace(/つ/g,""),W=ngBad.W||(ngBad.W=NG_W.map(ngNorm).filter(Boolean)),O=ngBad.O||(ngBad.O=NG_OK.map(ngNorm));
  for(const t of [n,m]){let u=t;for(const o of O)u=u.split(t===m?o.replace(/つ/g,""):o).join("_");for(const w of W)if(u.includes(t===m?w.replace(/つ/g,""):w))return true;}return false;}
 function ngSafe(s,d){return ngBad(s)?(d||"ソーセージ"):s;}
+const PRES = new Map(), FQH = new Set(), FQC = new Set();   // オンライン表示・預かりの有無（メモリだけ）
 const jstDay = now => new Date(now * 1000 + 9 * 3600e3).toISOString().slice(0, 10);
 // Xキャンペーンのコード（アカウントごとに決まる）
 const xCode = id => { let h = 2166136261; for (const c of "ssx:" + id) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; } let o = ""; for (let i = 0; i < 5; i++) { o += CODE_A[h % 32]; h = (Math.floor(h / 32) ^ Math.imul(h, 2654435761)) >>> 0; } return "SS" + o; };
@@ -109,24 +110,42 @@ export async function ssAcct(obj, req, h, action, now) {
   if (txt.length > 40000) return J({ err: "too large" }, 413);
   let b; try { b = JSON.parse(txt || "{}"); } catch (e) { return J({ err: "bad" }, 400); }
 
-  // ---- フレンド申請の預かり（相手がゲームを開いていないとき）----
-  if (action === "freq" || action === "fpull") {
+  // ---- フレンド：申請・承認・さそいの預かり、オンライン表示（端末どうしの直接接続に頼らない）----
+  if (action === "freq" || action === "fpull" || action === "fsync" || action === "flog") {
     const fid = v => /^\d{8}$/.test(String(v || "")) ? String(v) : "";
+    const ip = req.headers.get("CF-Connecting-IP") || "x";
+    if (action === "flog") {   // 直接接続が失敗した理由を数える（原因調べ用）
+      const k = "flog:" + jstDay(now), o = (await st.get(k)) || {}, e = String(b.e || "?").replace(/[^a-z0-9_:\-]/gi, "").slice(0, 40);
+      if (Object.keys(o).length < 200 || o[e]) { o[e] = (o[e] | 0) + 1; await st.put(k, o); }
+      return J({ ok: 1 });
+    }
     if (action === "freq") {
       const to = fid(b.to), fr = fid(b.from), nm = ngSafe(String(b.n || "").replace(/[\u0000-\u001f<>]/g, "").slice(0, 12));
+      const k = b.k === "acc" ? "acc" : b.k === "inv" ? "inv" : "req";
       if (!to || !fr || to === fr) return J({ err: "bad" }, 400);
-      const ip = req.headers.get("CF-Connecting-IP") || "x", hk = "fr:" + ip + ":" + Math.floor(now / 3600), hn = (await st.get(hk)) | 0;
-      if (hn >= 30) return J({ err: "limit" }, 429);
+      const hk = "fr:" + ip + ":" + Math.floor(now / 3600), hn = (await st.get(hk)) | 0;
+      if (hn >= 60) return J({ err: "limit" }, 429);
       await st.put(hk, hn + 1);
       let q = (await st.get("fq:" + to)) || [];
-      q = q.filter(x => x.f !== fr); q.push({ f: fr, n: nm, t: now }); if (q.length > 20) q = q.slice(-20);
-      await st.put("fq:" + to, q);
+      q = q.filter(x => !(x.f === fr && (x.k || "req") === k)); q.push({ f: fr, n: nm, t: now, k }); if (q.length > 30) q = q.slice(-30);
+      await st.put("fq:" + to, q); FQH.add(to);
       return J({ ok: 1 });
     }
     const me = fid(b.me); if (!me) return J({ err: "bad" }, 400);
-    const q = (await st.get("fq:" + me)) || [];
-    if (q.length) await st.delete("fq:" + me);
-    return J({ q: q.filter(x => now - x.t < 30 * 86400) });
+    let q = [];
+    if (FQH.has(me) || !FQC.has(me)) {
+      FQC.add(me); if (FQC.size > 50000) FQC.clear();
+      q = (await st.get("fq:" + me)) || [];
+      if (q.length) await st.delete("fq:" + me);
+      FQH.delete(me);
+      q = q.filter(x => now - x.t < 30 * 86400 && (x.k !== "inv" || now - x.t < 90));
+    }
+    if (action === "fpull") return J({ q });
+    const sv = String(b.s || "on").replace(/[^a-z]/g, "").slice(0, 8) || "on";
+    PRES.set(me, [now, sv]); if (PRES.size > 30000) { for (const [k, v] of PRES) if (now - v[0] > 120) PRES.delete(k); }
+    const stt = {};
+    for (const x of (Array.isArray(b.ids) ? b.ids : []).slice(0, 40)) { const id = fid(x); if (!id) continue; const v = PRES.get(id); stt[id] = v && now - v[0] < 75 ? v[1] : "off"; }
+    return J({ q, st: stt });
   }
   // ---- 新キャラ案の募集（sausagesmash.com/chara/ から）。送るのは誰でも、一覧・選ぶ・消すは持ち主の合言葉だけ ----
   if (action === "idea" || action === "ileft" || action === "ideas" || action === "ipick" || action === "idel") {
