@@ -290,8 +290,22 @@ export async function ssAcct(obj, req, h, action, now) {
   if (action === "rrok") { if (a.rrew) { delete a.rrew; return put(); } return J(view(a, now)); }
   if (action === "rate") {
     const m = String(b.m || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 24), op = String(b.op || "").slice(0, 20), win = !!b.win;
-    if (m.length < 8 || !op || op === a.id) return J({ err: "bad" }, 400);
     a.nm = String(b.nm || "").replace(/[<>&"'\n\r]/g, "").slice(0, 12); if (/^[a-z]{2,10}$/.test(String(b.ch || ""))) a.ch = String(b.ch);
+    // 相手が古い版で結果を送ってこない試合：自分の結果だけで記録（相手は1000とみなし、幅は半分、1日15試合まで）
+    if (b.solo) {
+      if (m.length < 8) return J({ err: "bad" }, 400);
+      const sk = "rs:" + day + ":" + a.id, sn = (await st.get(sk)) | 0;
+      if (sn >= 15) { await st.put("a:" + a.id, a); return J({ ...view(a, now), d: 0, cap: 1 }); }
+      const my = a.rt || RT0, e = 1 / (1 + Math.pow(10, (RT0 - my) / 400));
+      let d = Math.round((RK / 2) * ((win ? 1 : 0) - e)); if (win && d < 1) d = 1; if (!win && d > -1) d = -1;
+      a.rt = Math.max(0, my + d); if (win) a.rw = (a.rw | 0) + 1; else a.rl = (a.rl | 0) + 1;
+      await st.put(sk, sn + 1);
+      const lk = "lb:" + seaN(now), lb = (await st.get(lk)) || {}; lb[a.id] = [a.rt, a.nm || "", a.ch || "", a.rw | 0, a.rl | 0];
+      const ks = Object.keys(lb); if (ks.length > 1600) { ks.sort((p, q) => lb[q][0] - lb[p][0]).slice(1500).forEach(k => delete lb[k]); }
+      await st.put(lk, lb); await st.put("a:" + a.id, a);
+      return J({ ...view(a, now), d });
+    }
+    if (m.length < 8 || !op || op === a.id) return J({ err: "bad" }, 400);
     const mk = "rm:" + m, r = await st.get(mk);
     if (!r || now - r.t > 900) { await st.put(mk, { id: a.id, op, win, t: now }); await st.put("a:" + a.id, a); return J({ ...view(a, now), wait: 1 }); }
     await st.delete(mk);
