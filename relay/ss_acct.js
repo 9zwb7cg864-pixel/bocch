@@ -98,6 +98,28 @@ export async function ssAcct(obj, req, h, action, now) {
   if (txt.length > 40000) return J({ err: "too large" }, 413);
   let b; try { b = JSON.parse(txt || "{}"); } catch (e) { return J({ err: "bad" }, 400); }
 
+  // ---- 新キャラ案の募集（sausagesmash.com/chara/ から）。送るのは誰でも、一覧・選ぶ・消すは持ち主の合言葉だけ ----
+  if (action === "idea" || action === "ideas" || action === "ipick" || action === "idel") {
+    const OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
+    const own = async c => { c = String(c || "").trim().toLowerCase(); if (!c) return false; const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ss-owner:" + c)); return [...new Uint8Array(d)].map(x => x.toString(16).padStart(2, "0")).join("") === OWNH; };
+    const clean = (v, n) => String(v || "").replace(/[\u0000-\u0008\u000b-\u001f<>]/g, "").trim().slice(0, n);
+    if (action === "idea") {
+      const nm = clean(b.nm, 20), look = clean(b.look, 200), ab = clean(b.ab, 300);
+      if (!nm || !look || !ab) return J({ err: "empty" }, 400);
+      const ip = req.headers.get("CF-Connecting-IP") || "x", hk = "ir:" + ip + ":" + Math.floor(now / 3600), hn = (await st.get(hk)) | 0;
+      if (hn >= 5) return J({ err: "limit" }, 429);
+      const n = (await st.get("ideaN")) | 0; if (n >= 5000) return J({ err: "full" }, 503);
+      const id = (now.toString(36) + Math.random().toString(36).slice(2, 6));
+      await st.put("idea:" + id, { id, t: now, nm, look, ab }); await st.put("ideaN", n + 1); await st.put(hk, hn + 1);
+      return J({ ok: 1 });
+    }
+    if (!(await own(b.own))) return J({ err: "forbidden" }, 403);
+    if (action === "ipick") { const ids = (Array.isArray(b.ids) ? b.ids : []).map(x => String(x).slice(0, 20)).slice(0, 10); await st.put("ipicks", ids); }
+    if (action === "idel") { const id = String(b.id || "").slice(0, 20); if (await st.get("idea:" + id)) { await st.delete("idea:" + id); await st.put("ideaN", Math.max(0, ((await st.get("ideaN")) | 0) - 1)); } }
+    const m = await st.list({ prefix: "idea:" }), list = [...m.values()].sort((x, y) => y.t - x.t);
+    return J({ list, picks: (await st.get("ipicks")) || [] });
+  }
+
   if (action === "new") {
     let id; do { id = rnd(10, ID_A); } while (await st.get("a:" + id));
     const sec = rnd(24, ID_A + "ABCDEFGHJKLMNPQRSTUVWXYZ");
