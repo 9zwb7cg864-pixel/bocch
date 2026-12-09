@@ -37,9 +37,14 @@ export const SS_LINKS = {
 // 東南アジア（インドネシア・ベトナム・タイ）だけ半額。出すかどうかは、つないでいる国（Cloudflare の判定）で決める。
 // 払った後に、カードの発行国も確かめる（worker.js の hook。違えば自動で返金）
 export const SEA_CC = ["ID", "VN", "TH"];
-export const SS_SEA = {   // パック → 半額の支払いリンク（mksea で作って、ここに書く）
+export const SS_SEA = {   // パック → 半額の支払いリンク
+  p120: "https://buy.stripe.com/3cI14o8J6050egOfRSbEA08", p610: "https://buy.stripe.com/4gM00k8J6eZU0pY9tubEA09",
+  p1220: "https://buy.stripe.com/00wdRa7F2bNIb4C6hibEA0a", p3060: "https://buy.stripe.com/5kQdRa3oM2d8dcKbBCbEA0b",
+  p6100: "https://buy.stripe.com/dRm9AUaRe3hc6OmfRSbEA0c", pass: "https://buy.stripe.com/cNi00ke3q5pkfkSfRSbEA0d",
 };
 export const SS_SEA_PL = {   // 半額の plink_… → パック
+  plink_1UknW3JtlikVXrFtSSI3Sho1: "p120", plink_1UknX3JtlikVXrFtBgeqAGd6: "p610", plink_1UknXTJtlikVXrFtDGkU9OwC: "p1220",
+  plink_1UknYJJtlikVXrFtU7U2NROu: "p3060", plink_1UknYiJtlikVXrFt2Xtj813X: "p6100", plink_1UknZgJtlikVXrFtc5vo7nMK: "pass",
 };
 const seaOn = cc => SEA_CC.includes(cc) && Object.keys(SS_SEA).length > 0;
 // 国 → 通貨（ゲームの中で「約 $0.80」の目安を出す）
@@ -275,33 +280,18 @@ export async function ssAcct(obj, req, h, action, now) {
     await st.put("a:" + a.id, a);
     return J({ ok: 1 });
   }
-  if (action === "rfn") {   // 半額の値段を対象外の国のカードで払った → 返金した。本人に知らせる
+  if (action === "rfn") {   // 半額の値段を対象外の国のカードで払った → ジェムは渡さず保留。持ち主が確かめて返金する
     if (!env.STRIPE_WEBHOOK_SECRET || req.headers.get("X-In") !== env.STRIPE_WEBHOOK_SECRET) return J({ err: "forbidden" }, 403);
     const a = await st.get("a:" + String(b.id || "")); if (!a) return J({ err: "no account" }, 404);
     a.rfn = now; (a.log = a.log || []).push({ t: now, rf: String(b.cc || "?"), pack: String(b.pack || "") }); a.log = a.log.slice(-100);
-    await st.put("a:" + a.id, a); return J({ ok: 1 });
+    await st.put("a:" + a.id, a);
+    const L = (await st.get("seahold")) || []; L.push({ t: now, id: a.id, cc: String(b.cc || "?"), pack: String(b.pack || ""), ch: String(b.ch || ""), sub: String(b.sub || ""), live: !!b.live });
+    await st.put("seahold", L.slice(-200)); return J({ ok: 1 });
   }
-  if (action === "mksea") {   // 持ち主：今の支払いリンクを写して、半額のリンクを作る（1回だけ使う）
+  if (action === "seaheld") {   // 持ち主：保留になった支払いの一覧
     const c = String(b.code || "").trim().toLowerCase(), d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ss-owner:" + c));
     if (!c || [...new Uint8Array(d)].map(x => x.toString(16).padStart(2, "0")).join("") !== MAIL_OWNH) { await new Promise(r => setTimeout(r, 300)); return J({ err: "auth" }, 401); }
-    const S = async (m, path, f) => { const r = await fetch("https://api.stripe.com/v1/" + path, { method: m, headers: { Authorization: "Bearer " + env.STRIPE_SECRET, ...(f ? { "Content-Type": "application/x-www-form-urlencoded" } : {}) }, body: f ? new URLSearchParams(f).toString() : undefined }); return r.json(); };
-    const done = (await st.get("seamk")) || {}, out = {};
-    for (const [pl, pk] of Object.entries(SS_PLINK)) {
-      if (done[pk]) { out[pk] = done[pk]; continue; }
-      const L = await S("GET", "payment_links/" + pl); if (!L || !L.id) return J({ err: "get link", pk, r: L, out }, 500);
-      const li = await S("GET", "payment_links/" + pl + "/line_items"); const it = li && li.data && li.data[0]; if (!it) return J({ err: "items", pk, r: li, out }, 500);
-      const pr = it.price, f = { product: typeof pr.product === "string" ? pr.product : pr.product.id, unit_amount: String(Math.round(pr.unit_amount / 2)), currency: pr.currency, nickname: "SEA " + pk, "metadata[region]": "sea" };
-      if (pr.recurring) { f["recurring[interval]"] = pr.recurring.interval; f["recurring[interval_count]"] = String(pr.recurring.interval_count || 1); }
-      const np = await S("POST", "prices", f); if (!np || !np.id) return J({ err: "price", pk, r: np, out }, 500);
-      const g = { "line_items[0][price]": np.id, "line_items[0][quantity]": "1", "metadata[region]": "sea", "metadata[pack]": pk };
-      const ac = L.after_completion || {};
-      if (ac.type === "redirect" && ac.redirect && ac.redirect.url) { g["after_completion[type]"] = "redirect"; g["after_completion[redirect][url]"] = ac.redirect.url; }
-      else if (ac.type === "hosted_confirmation" && ac.hosted_confirmation && ac.hosted_confirmation.custom_message) { g["after_completion[type]"] = "hosted_confirmation"; g["after_completion[hosted_confirmation][custom_message]"] = ac.hosted_confirmation.custom_message; }
-      if (L.customer_creation && !pr.recurring) g.customer_creation = L.customer_creation;
-      const nl = await S("POST", "payment_links", g); if (!nl || !nl.id) return J({ err: "link", pk, r: nl, out }, 500);
-      out[pk] = done[pk] = { pl: nl.id, url: nl.url, yen: np.unit_amount }; await st.put("seamk", done);
-    }
-    return J({ ok: 1, out });
+    return J({ held: (await st.get("seahold")) || [] });
   }
   if (action === "bysub") {
     if (!env.STRIPE_WEBHOOK_SECRET || req.headers.get("X-In") !== env.STRIPE_WEBHOOK_SECRET) return J({ err: "forbidden" }, 403);

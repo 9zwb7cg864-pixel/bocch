@@ -576,24 +576,31 @@ export class Topic extends DurableObject {
       {
         const ss = this.env.TOPIC.get(this.env.TOPIC.idFromName("ss-v1-acct"));
         const call = (a, body) => ss.fetch(new Request("https://relay/ss-v1-acct/" + a, { method: "POST", headers: { "X-In": env.STRIPE_WEBHOOK_SECRET }, body: JSON.stringify(body) }));
-        // 半額（東南アジア）のリンク：カードの発行国を確かめる。対象外の国なら、自動で全額返金して（月パスは解約も）ジェムは渡さない
+        // 半額（東南アジア）のリンク：カードの発行国を確かめる（国は charge.succeeded の知らせに入っている。2つの知らせはどちらが先に来てもよい）。
+        // 対象外の国なら、ジェム・月パスは渡さずに保留にする（持ち主が確かめて返金する）
+        const seaDone = async (inf, cc, ch) => {
+          if (cc && !SEA_CC.includes(cc)) { await call("rfn", { id: inf.id, cc, pack: inf.pack, ch, sub: inf.sub || "", live: inf.live }); return; }
+          if (inf.sub) await call("credit", { id: inf.id, ev: inf.ev, pass: { sub: inf.sub, st: "active", end: now + 31 * 86400 }, pay: 1, sea: 1, live: inf.live });
+          else await call("credit", { id: inf.id, ev: "cs:" + inf.cs, pack: inf.pack, sea: 1, live: inf.live });
+        };
+        if (ev.type === "charge.succeeded") {
+          const md = o.payment_method_details || {}, cc = String((md.card && md.card.country) || (md[md.type] && md[md.type].country) || "").toUpperCase();
+          for (const k of [o.payment_intent && "pi:" + o.payment_intent, o.customer && "cus:" + o.customer].filter(Boolean)) {
+            const w = await st.get("sp:" + k);
+            if (w) { await st.delete("sp:" + k); await seaDone(w, cc, o.id); return J({ ok: true, ss: 1 }); }
+          }
+          for (const k of [o.payment_intent && "pi:" + o.payment_intent, o.customer && "cus:" + o.customer].filter(Boolean)) await st.put("sc:" + k, { cc, ch: o.id, t: now });
+          return J({ ok: true });
+        }
         if (ev.type === "checkout.session.completed" && SS_SEA_PL[o.payment_link]) {
           const id = String(o.client_reference_id || ""), pack = SS_SEA_PL[o.payment_link];
-          if (!id) return J({ ok: true, ss: 1 });
-          let ch = null;
-          if (o.mode === "subscription") { const l = await stripe(env, "GET", "charges?limit=1&customer=" + encodeURIComponent(o.customer || "")); ch = l && l.data && l.data[0]; }
-          else if (o.payment_intent) { const pi = await stripe(env, "GET", "payment_intents/" + o.payment_intent + "?expand[]=latest_charge"); ch = pi && pi.latest_charge; }
-          const md = ch && ch.payment_method_details || {}, cc = String((md.card && md.card.country) || (md[md.type] && md[md.type].country) || "").toUpperCase();
-          if (ch && ch.id && cc && !SEA_CC.includes(cc)) {
-            await stripe(env, "POST", "refunds", new URLSearchParams({ charge: ch.id, "metadata[why]": "sea-country-" + cc }));
-            if (o.mode === "subscription" && o.subscription) await stripe(env, "DELETE", "subscriptions/" + o.subscription);
-            await call("rfn", { id, cc, pack });
-            return J({ ok: true, ss: 1, rf: 1 });
-          }
-          // 確かめられなかった時は、払った人を困らせないようにそのまま付ける
-          if (o.mode === "subscription") await call("credit", { id, ev: ev.id, pass: { sub: o.subscription, st: "active", end: now + 31 * 86400 }, pay: 1, sea: 1, live: !!ev.livemode });
-          else if (o.payment_status === "paid") await call("credit", { id, ev: "cs:" + o.id, pack, sea: 1, live: !!ev.livemode });
-          return J({ ok: true, ss: 1, cc: cc || "?" });
+          if (!id || (o.mode !== "subscription" && o.payment_status !== "paid")) return J({ ok: true, ss: 1 });
+          const inf = { id, pack, sub: o.mode === "subscription" ? o.subscription : "", cs: o.id, ev: ev.id, live: !!ev.livemode };
+          const ks = [o.payment_intent && "pi:" + o.payment_intent, o.customer && "cus:" + o.customer].filter(Boolean);
+          for (const k of ks) { const c = await st.get("sc:" + k); if (c && now - c.t < 3600) { await st.delete("sc:" + k); await seaDone(inf, c.cc, c.ch); return J({ ok: true, ss: 1 }); } }
+          if (!ks.length) { await seaDone(inf, "", ""); return J({ ok: true, ss: 1 }); }
+          for (const k of ks) await st.put("sp:" + k, inf);   // カードの知らせを待つ
+          return J({ ok: true, ss: 1, wait: 1 });
         }
         if ((ev.type === "checkout.session.completed" || ev.type === "checkout.session.async_payment_succeeded") && SS_PLINK[o.payment_link]) {   // コンビニ払い・PayPayは、あとで「払った」知らせ（async_payment_succeeded）が来る
           const id = String(o.client_reference_id || ""), pack = SS_PLINK[o.payment_link];
