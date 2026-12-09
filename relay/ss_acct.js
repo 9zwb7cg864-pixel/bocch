@@ -126,6 +126,7 @@ export async function ssAcct(obj, req, h, action, now) {
     } catch (e) { return J({ ice: [], why: "ex" }); }
   }
   // ---- フレンド：申請・承認・さそいの預かり、オンライン表示（端末どうしの直接接続に頼らない）----
+  if (action === "online") { const c = { all: 0 }; for (const [, v] of PRES) if (now - v[0] < 75) { c.all++; c[v[1]] = (c[v[1]] | 0) + 1; } return J(c); }   // いまゲームを開いている人数（フレンドの見張りの知らせから数える）
   if (action === "flogr") { const o = {}; for (let i = 0; i < 2; i++) { const d = jstDay(now - i * 86400); o[d] = (await st.get("flog:" + d)) || {}; } return J(o); }   // 接続失敗の数（中身は数だけ）
   if (action === "freq" || action === "fpull" || action === "fsync" || action === "flog") {
     const fid = v => /^\d{8}$/.test(String(v || "")) ? String(v) : "";
