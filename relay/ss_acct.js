@@ -104,7 +104,7 @@ export async function ssAcct(obj, req, h, action, now) {
     const own = async c => { c = String(c || "").trim().toLowerCase(); if (!c) return false; const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ss-owner:" + c)); return [...new Uint8Array(d)].map(x => x.toString(16).padStart(2, "0")).join("") === OWNH; };
     const clean = (v, n) => String(v || "").replace(/[\u0000-\u0008\u000b-\u001f<>]/g, "").trim().slice(0, n);
     if (action === "idea") {
-      const nm = clean(b.nm, 20), look = clean(b.look, 200), ab = clean(b.ab, 300);
+      const nm = clean(b.nm, 20), look = clean(b.look, 200), ab = clean(b.ab, 900);
       if (!nm || !look || !ab) return J({ err: "empty" }, 400);
       const ip = req.headers.get("CF-Connecting-IP") || "x", hk = "ir:" + ip + ":" + Math.floor(now / 3600), hn = (await st.get(hk)) | 0;
       if (hn >= 5) return J({ err: "limit" }, 429);
