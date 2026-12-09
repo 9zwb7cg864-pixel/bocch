@@ -113,12 +113,15 @@ async function cwPair(st, wk, now, on) {
   if (P && (!on || now - (P._t | 0) < 600)) return P;
   P = P || {};
   const I = (await st.get("clidx")) || {};
-  const L = Object.entries(I).filter(([id, v]) => !P[id] && (v[1] | 0) >= CW_MIN).sort((x, y) => (y[1][4] | 0) - (x[1][4] | 0) || (x[0] < y[0] ? -1 : 1));
+  // 人数の多い順（同じ人数ならスコア順）に並べて、となり同士を組む → 人数もスコアも近い相手になる
+  const L = Object.entries(I).filter(([id, v]) => !P[id] && (v[1] | 0) >= CW_MIN).sort((x, y) => (y[1][1] | 0) - (x[1][1] | 0) || (y[1][4] | 0) - (x[1][4] | 0) || (x[0] < y[0] ? -1 : 1));
   for (let i = 0; i + 1 < L.length; i += 2) { const p = L[i], q = L[i + 1]; P[p[0]] = [q[0], q[1][0], q[1][3], q[1][4] | 0]; P[q[0]] = [p[0], p[1][0], p[1][3], p[1][4] | 0]; }
   P._t = now; await st.put("cwp:" + wk, P); return P;
 }
 const cwTally = async (st, wk, cid) => (await st.get("cws:" + wk + ":" + cid)) || {};
 const cwSum = T => Object.values(T).reduce((t, x) => t + (x | 0), 0);
+const cwCnt = T => Object.values(T).filter(x => (x | 0) > 0).length;   // 1勝以上した人数（同点のときの決め手）
+const cwRes = (T, O) => Math.sign(cwSum(T) - cwSum(O)) || Math.sign(cwCnt(T) - cwCnt(O));   // 1 勝ち／0 引き分け／-1 負け
 // ランダム対戦で勝った人を数える（最初に勝ったときのクランに、1人10勝まで）
 async function cwWin(st, x, now) {
   const W = cwInfo(now); if (!W.on || !x.cl) return;
@@ -132,8 +135,7 @@ async function cwClaim(st, a, now) {
   const W = cwInfo(now); if (W.wk === c.wk && W.on) return 0;
   a.cwr = c.wk;
   const op = ((await st.get("cwp:" + c.wk)) || {})[c.cid]; if (!op) return 0;
-  const s1 = cwSum(await cwTally(st, c.wk, c.cid)), s2 = cwSum(await cwTally(st, c.wk, op[0]));
-  if (s1 < s2) return 0;
+  if (cwRes(await cwTally(st, c.wk, c.cid), await cwTally(st, c.wk, op[0])) < 0) return 0;
   a.gem = (a.gem | 0) + CW_GEM; return CW_GEM;
 }
 const RT0 = 1000, RK = 32, PAIR_MAX = Infinity;   // 同じ相手と1日に何回までレートが動くか（今は制限なし）
@@ -424,7 +426,7 @@ export async function ssAcct(obj, req, h, action, now) {
         const P = W.on ? await cwPair(st, W.wk, now, 1) : ((await st.get("cwp:" + W.wk)) || {}), op = P[c.id];
         if (op) {
           const T = await cwTally(st, W.wk, c.id), O = await cwTally(st, W.wk, op[0]), oc = await st.get("cl:" + op[0]);
-          war.op = { n: oc ? oc.n : op[1], em: oc ? oc.em : op[2], rs: oc ? oc.rs | 0 : op[3] }; war.s = cwSum(T); war.os = cwSum(O);
+          war.op = { n: oc ? oc.n : op[1], em: oc ? oc.em : op[2], rs: oc ? oc.rs | 0 : op[3] }; war.s = cwSum(T); war.os = cwSum(O); war.p = cwCnt(T); war.op2 = cwCnt(O); war.w = cwRes(T, O);
           wm = {}; for (const m of c.mem) if (T[m.id]) wm[m.k] = T[m.id];
           war.my = a.cww && a.cww.wk === W.wk ? (a.cww.cid === c.id ? a.cww.n : -1) : 0;
         }
