@@ -34,6 +34,24 @@ export const SS_LINKS = {
   p1220: "https://buy.stripe.com/7sY3cw5wUdVQ1u27lmbEA04", p3060: "https://buy.stripe.com/eVqeVe6AY6to3Ca49abEA05",
   p6100: "https://buy.stripe.com/3cI3cw1gEbNI3Ca9tubEA06", pass: "https://buy.stripe.com/6oU5kEaReeZUc8GbBCbEA07",
 };
+// 東南アジア（インドネシア・ベトナム・タイ）だけ半額。出すかどうかは、つないでいる国（Cloudflare の判定）で決める。
+// 払った後に、カードの発行国も確かめる（worker.js の hook。違えば自動で返金）
+export const SEA_CC = ["ID", "VN", "TH"];
+export const SS_SEA = {   // パック → 半額の支払いリンク（mksea で作って、ここに書く）
+};
+export const SS_SEA_PL = {   // 半額の plink_… → パック
+};
+const seaOn = cc => SEA_CC.includes(cc) && Object.keys(SS_SEA).length > 0;
+// 国 → 通貨（ゲームの中で「約 $0.80」の目安を出す）
+const CUR = { US: "USD", ID: "IDR", VN: "VND", TH: "THB", KR: "KRW", TW: "TWD", HK: "HKD", CN: "CNY", PH: "PHP", MY: "MYR", SG: "SGD", IN: "INR", GB: "GBP", CA: "CAD", AU: "AUD", NZ: "NZD", BR: "BRL", MX: "MXN", CH: "CHF", SE: "SEK", NO: "NOK", DK: "DKK", PL: "PLN", TR: "TRY", SA: "SAR", AE: "AED", ZA: "ZAR",
+  DE: "EUR", FR: "EUR", IT: "EUR", ES: "EUR", NL: "EUR", BE: "EUR", AT: "EUR", IE: "EUR", PT: "EUR", FI: "EUR", GR: "EUR", SK: "EUR", SI: "EUR", LT: "EUR", LV: "EUR", EE: "EUR", LU: "EUR" };
+const FX = {};   // 為替（1円あたり）。1日1回取りに行く
+async function fxGet(st, now) {
+  if (FX.r && now - FX.t < 86400) return FX.r;
+  const sv = await st.get("fx"); if (sv && now - sv.t < 86400) { FX.r = sv.r; FX.t = sv.t; return FX.r; }
+  try { const j = await (await fetch("https://open.er-api.com/v6/latest/JPY")).json(); if (j && j.rates) { FX.r = j.rates; FX.t = now; await st.put("fx", { r: j.rates, t: now }); } } catch (e) {}
+  return FX.r || (sv && sv.r) || null;
+}
 const WEL = 60;   // はじめましてのジェム（アカウントごとに1回）
 const CHAR_GEM = 300, GEAR_GEM = { N: 60, R: 180, SR: 480 }, SR_LINE = 1220;
 const CHARS = ["chorizo", "frank", "wiener", "bologna"];
@@ -91,7 +109,7 @@ function season(a, now) {
   a.rs = s; a.rw = 0; a.rl = 0; return true;
 }
 
-function view(a, now) {
+function view(a, now, cc = "") {
   const pass = !!(a.pass && a.pass.end > now && ["active", "trialing", "past_due"].includes(a.pass.st || "active"));
   const day = jstDay(now);
   return {
@@ -102,11 +120,13 @@ function view(a, now) {
     code: a.code ? 1 : 0, of: offers(day), p: a.p || null, pt: a.pt | 0, links: Object.keys(SS_LINKS).length ? 1 : 0,
     xc: xCode(a.id), xg: a.xg ? 1 : 0, xs: a.xsDay === day ? 1 : 0,
     rt: a.rt || RT0, rw: a.rw | 0, rl: a.rl | 0, rs: seaN(now), rend: seaEnd(seaN(now)), rrew: a.rrew || null,
+    rg: seaOn(cc) ? "sea" : "", cc, rfn: a.rfn | 0,
   };
 }
 
 export async function ssAcct(obj, req, h, action, now) {
   const st = obj.ctx.storage, env = obj.env;
+  const CC = String(req.headers.get("X-CC") || "").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 2);
   const J = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { ...h, "Content-Type": "application/json", "Cache-Control": "no-store" } });
   if (req.method !== "POST") return J({ err: "method" }, 405);
   const txt = await req.text();
@@ -221,7 +241,7 @@ export async function ssAcct(obj, req, h, action, now) {
     const sec = rnd(24, ID_A + "ABCDEFGHJKLMNPQRSTUVWXYZ");
     const a = { id, sh: await sha(sec), t: now, gem: WEL, spent: 0, wel: 1 };
     await st.put("a:" + id, a);
-    return J({ id, sec, ...view(a, now) });
+    return J({ id, sec, ...view(a, now, CC) });
   }
   if (action === "take") {
     const code = String(b.code || "").toUpperCase().replace(/[^A-Z0-9]/g, ""), pw = String(b.pw || "");
@@ -233,7 +253,7 @@ export async function ssAcct(obj, req, h, action, now) {
     const sec = rnd(24, ID_A + "ABCDEFGHJKLMNPQRSTUVWXYZ");
     a.shs = [...(a.shs || []), await sha(sec)].slice(-8); await st.put("a:" + a.id, a);
     await st.delete("ct:" + code);
-    return J({ id: a.id, sec, ...view(a, now) });
+    return J({ id: a.id, sec, ...view(a, now, CC) });
   }
   if (action === "credit") {
     // 中継の中（Stripe の知らせを確かめた側）からだけ。合図は知らせの署名の鍵
@@ -241,18 +261,47 @@ export async function ssAcct(obj, req, h, action, now) {
     const a = await st.get("a:" + String(b.id || "")); if (!a) return J({ err: "no account" }, 404);
     if (b.ev) { if (await st.get("e:" + b.ev)) return J({ ok: 1, dup: 1 }); await st.put("e:" + b.ev, now); }
     if (b.pack && SS_PACKS[b.pack] && !SS_PACKS[b.pack].sub) {
-      const P = SS_PACKS[b.pack]; a.gem = (a.gem | 0) + P.gem; a.spent = (a.spent | 0) + P.yen;
-      const m = jstMon(now); a.mon = { [m]: ((a.mon && a.mon[m]) | 0) + P.yen };
-      (a.log = a.log || []).push({ t: now, pack: b.pack, yen: P.yen, live: !!b.live }); a.log = a.log.slice(-100);
+      const P = SS_PACKS[b.pack], yen = b.sea ? Math.round(P.yen / 2) : P.yen; a.gem = (a.gem | 0) + P.gem; a.spent = (a.spent | 0) + yen;
+      const m = jstMon(now); a.mon = { [m]: ((a.mon && a.mon[m]) | 0) + yen };
+      (a.log = a.log || []).push({ t: now, pack: b.pack, yen, sea: b.sea ? 1 : 0, live: !!b.live }); a.log = a.log.slice(-100);
     }
     if (b.pass) {
       const old = a.pass || {}, first = !old.sub;
-      a.pass = { sub: b.pass.sub || old.sub, st: b.pass.st || "active", end: b.pass.end || old.end || now + 31 * 86400, cancel: !!b.pass.cancel };
-      if (b.pay) { a.spent = (a.spent | 0) + 480; const m = jstMon(now); a.mon = { [m]: ((a.mon && a.mon[m]) | 0) + 480 }; }
+      const sea = b.sea != null ? !!b.sea : !!old.sea;
+      a.pass = { sub: b.pass.sub || old.sub, st: b.pass.st || "active", end: b.pass.end || old.end || now + 31 * 86400, cancel: !!b.pass.cancel, sea };
+      if (b.pay) { const y = sea ? 240 : 480; a.spent = (a.spent | 0) + y; const m = jstMon(now); a.mon = { [m]: ((a.mon && a.mon[m]) | 0) + y }; }
       if (first && a.pass.sub) await st.put("s:" + a.pass.sub, a.id);
     }
     await st.put("a:" + a.id, a);
     return J({ ok: 1 });
+  }
+  if (action === "rfn") {   // 半額の値段を対象外の国のカードで払った → 返金した。本人に知らせる
+    if (!env.STRIPE_WEBHOOK_SECRET || req.headers.get("X-In") !== env.STRIPE_WEBHOOK_SECRET) return J({ err: "forbidden" }, 403);
+    const a = await st.get("a:" + String(b.id || "")); if (!a) return J({ err: "no account" }, 404);
+    a.rfn = now; (a.log = a.log || []).push({ t: now, rf: String(b.cc || "?"), pack: String(b.pack || "") }); a.log = a.log.slice(-100);
+    await st.put("a:" + a.id, a); return J({ ok: 1 });
+  }
+  if (action === "mksea") {   // 持ち主：今の支払いリンクを写して、半額のリンクを作る（1回だけ使う）
+    const c = String(b.code || "").trim().toLowerCase(), d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ss-owner:" + c));
+    if (!c || [...new Uint8Array(d)].map(x => x.toString(16).padStart(2, "0")).join("") !== MAIL_OWNH) { await new Promise(r => setTimeout(r, 300)); return J({ err: "auth" }, 401); }
+    const S = async (m, path, f) => { const r = await fetch("https://api.stripe.com/v1/" + path, { method: m, headers: { Authorization: "Bearer " + env.STRIPE_SECRET, ...(f ? { "Content-Type": "application/x-www-form-urlencoded" } : {}) }, body: f ? new URLSearchParams(f).toString() : undefined }); return r.json(); };
+    const done = (await st.get("seamk")) || {}, out = {};
+    for (const [pl, pk] of Object.entries(SS_PLINK)) {
+      if (done[pk]) { out[pk] = done[pk]; continue; }
+      const L = await S("GET", "payment_links/" + pl); if (!L || !L.id) return J({ err: "get link", pk, r: L, out }, 500);
+      const li = await S("GET", "payment_links/" + pl + "/line_items"); const it = li && li.data && li.data[0]; if (!it) return J({ err: "items", pk, r: li, out }, 500);
+      const pr = it.price, f = { product: typeof pr.product === "string" ? pr.product : pr.product.id, unit_amount: String(Math.round(pr.unit_amount / 2)), currency: pr.currency, nickname: "SEA " + pk, "metadata[region]": "sea" };
+      if (pr.recurring) { f["recurring[interval]"] = pr.recurring.interval; f["recurring[interval_count]"] = String(pr.recurring.interval_count || 1); }
+      const np = await S("POST", "prices", f); if (!np || !np.id) return J({ err: "price", pk, r: np, out }, 500);
+      const g = { "line_items[0][price]": np.id, "line_items[0][quantity]": "1", "metadata[region]": "sea", "metadata[pack]": pk };
+      const ac = L.after_completion || {};
+      if (ac.type === "redirect" && ac.redirect && ac.redirect.url) { g["after_completion[type]"] = "redirect"; g["after_completion[redirect][url]"] = ac.redirect.url; }
+      else if (ac.type === "hosted_confirmation" && ac.hosted_confirmation && ac.hosted_confirmation.custom_message) { g["after_completion[type]"] = "hosted_confirmation"; g["after_completion[hosted_confirmation][custom_message]"] = ac.hosted_confirmation.custom_message; }
+      if (L.customer_creation && !pr.recurring) g.customer_creation = L.customer_creation;
+      const nl = await S("POST", "payment_links", g); if (!nl || !nl.id) return J({ err: "link", pk, r: nl, out }, 500);
+      out[pk] = done[pk] = { pl: nl.id, url: nl.url, yen: np.unit_amount }; await st.put("seamk", done);
+    }
+    return J({ ok: 1, out });
   }
   if (action === "bysub") {
     if (!env.STRIPE_WEBHOOK_SECRET || req.headers.get("X-In") !== env.STRIPE_WEBHOOK_SECRET) return J({ err: "forbidden" }, 403);
@@ -263,12 +312,16 @@ export async function ssAcct(obj, req, h, action, now) {
   const a = await st.get("a:" + String(b.id || "").slice(0, 20));
   const hh = await sha(String(b.sec || ""));
   if (!a || (a.sh !== hh && !(a.shs || []).includes(hh))) { await new Promise(r => setTimeout(r, 300)); return J({ err: "auth" }, 401); }
-  const put = async () => { await st.put("a:" + a.id, a); return J(view(a, now)); };
+  const put = async () => { await st.put("a:" + a.id, a); return J(view(a, now, CC)); };
   const day = jstDay(now);
 
   if (!a.wel) { a.wel = 1; a.gem = (a.gem | 0) + WEL; await st.put("a:" + a.id, a); }
   if (season(a, now)) await st.put("a:" + a.id, a);
-  if (action === "me") return J(view(a, now));
+  if (action === "me") {
+    const v = view(a, now, CC), c = CUR[CC];
+    if (c && CC !== "JP") { const r = await fxGet(st, now); if (r && r[c]) v.fx = { c, r: r[c] }; }
+    return J(v);
+  }
   // ---- メール：自分あての一覧と、プレゼントの受け取り（1通につき1回）----
   if (action === "mail" || action === "mclaim") {
     if (!MAILC.v || now - MAILC.t > 60) { MAILC.v = (await st.get("mails")) || []; MAILC.t = now; }
@@ -276,9 +329,9 @@ export async function ssAcct(obj, req, h, action, now) {
     const mine = MAILC.v.filter(m => now - m.t < 30 * 86400 && (!m.bf || (a.t || 0) <= m.t) && (!m.to || m.to.includes(a.id) || (fid && m.to.includes(fid))));
     if (action === "mclaim") {
       const m = mine.find(x => x.id === String(b.mid || "")); if (!m || !m.g) return J({ err: "none" }, 404);
-      a.mc = a.mc || {}; if (a.mc[m.id]) return J({ err: "done", ...view(a, now) }, 409);
+      a.mc = a.mc || {}; if (a.mc[m.id]) return J({ err: "done", ...view(a, now, CC) }, 409);
       a.mc[m.id] = 1; a.gem = (a.gem | 0) + m.g; await st.put("a:" + a.id, a);
-      return J({ ok: 1, got: m.g, ...view(a, now) });
+      return J({ ok: 1, got: m.g, ...view(a, now, CC) });
     }
     return J({ mails: mine.slice(-30).reverse().map(m => ({ id: m.id, t: m.t, ti: m.ti, bo: m.bo, g: m.g | 0, got: (a.mc && a.mc[m.id]) ? 1 : 0 })) });
   }
@@ -296,7 +349,7 @@ export async function ssAcct(obj, req, h, action, now) {
     return J({ code });
   }
   if (action === "age") {
-    if (a.age) return J(view(a, now));
+    if (a.age) return J(view(a, now, CC));
     if (!LIMIT[b.band]) return J({ err: "bad" }, 400);
     a.age = b.band; return put();
   }
@@ -304,10 +357,11 @@ export async function ssAcct(obj, req, h, action, now) {
     const pk = String(b.pack || ""), P = SS_PACKS[pk];
     if (!P || !SS_LINKS[pk]) return J({ err: "not ready" }, 503);
     if (!a.age) return J({ err: "age" }, 400);
+    const sea = seaOn(CC) && SS_SEA[pk], yen = sea ? Math.round(P.yen / 2) : P.yen;
     const used = (a.mon && a.mon[jstMon(now)]) | 0;
-    if (used + P.yen > LIMIT[a.age]) return J({ err: "limit", left: Math.max(0, LIMIT[a.age] - used) }, 403);
+    if (used + yen > LIMIT[a.age]) return J({ err: "limit", left: Math.max(0, LIMIT[a.age] - used) }, 403);
     if (P.sub && a.pass && a.pass.end > now && a.pass.st !== "canceled") return J({ err: "already" }, 409);
-    return J({ url: SS_LINKS[pk] + "?client_reference_id=" + a.id });
+    return J({ url: (sea || SS_LINKS[pk]) + "?client_reference_id=" + a.id });
   }
   if (action === "buy") {
     const kind = String(b.kind || ""), k = String(b.k ?? "");
@@ -326,7 +380,7 @@ export async function ssAcct(obj, req, h, action, now) {
     return put();
   }
   if (action === "daily") {
-    if (a.dDay === day) return J({ err: "done", ...view(a, now) }, 409);
+    if (a.dDay === day) return J({ err: "done", ...view(a, now, CC) }, 409);
     const yest = jstDay(now - 86400);
     a.streak = a.dLast === yest ? ((a.streak | 0) % 7) + 1 : 1;
     let g = a.streak === 7 ? 10 : 0;
@@ -342,7 +396,7 @@ export async function ssAcct(obj, req, h, action, now) {
   if (action === "rank") {
     const lv = Math.min(200, Math.max(0, b.lv | 0));
     if (!a.rank) { a.rank = lv; return put(); }          // 初めては今のランクを覚えるだけ（さかのぼって配らない）
-    if (lv <= a.rank) return J(view(a, now));
+    if (lv <= a.rank) return J(view(a, now, CC));
     const n = Math.min(lv - a.rank, 3); a.gem = (a.gem | 0) + 10 * n; a.rank = lv; return put();
   }
   if (action === "gacha") {
@@ -360,8 +414,8 @@ export async function ssAcct(obj, req, h, action, now) {
     const v = await put(); const o = await v.json(); return J({ ...o, got });
   }
   if (action === "xclaim") {
-    if (a.xg) return J({ err: "done", ...view(a, now) }, 409);
-    if ((a.chars || []).includes("frank")) return J({ err: "have", ...view(a, now) }, 409);
+    if (a.xg) return J({ err: "done", ...view(a, now, CC) }, 409);
+    if ((a.chars || []).includes("frank")) return J({ err: "have", ...view(a, now, CC) }, 409);
     const m = String(b.url || "").trim().match(/^https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/([A-Za-z0-9_]{1,15})\/status(?:es)?\/(\d{1,25})/);
     if (!m) return J({ err: "url" }, 400);
     const sid = m[2], sk = "xs:" + sid;
@@ -384,10 +438,10 @@ export async function ssAcct(obj, req, h, action, now) {
     return put();
   }
   if (action === "xshare") {
-    if (a.xsDay === day) return J({ err: "done", ...view(a, now) }, 409);
+    if (a.xsDay === day) return J({ err: "done", ...view(a, now, CC) }, 409);
     a.xsDay = day; a.gem = (a.gem | 0) + 5; return put();
   }
-  if (action === "rrok") { if (a.rrew) { delete a.rrew; return put(); } return J(view(a, now)); }
+  if (action === "rrok") { if (a.rrew) { delete a.rrew; return put(); } return J(view(a, now, CC)); }
   if (action === "rate") {
     const m = String(b.m || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 24), op = String(b.op || "").slice(0, 20), win = !!b.win;
     a.nm = ngSafe(String(b.nm || "").replace(/[<>&"'\n\r]/g, "").slice(0, 12)); if (/^[a-z]{2,10}$/.test(String(b.ch || ""))) a.ch = String(b.ch);
@@ -395,7 +449,7 @@ export async function ssAcct(obj, req, h, action, now) {
     if (b.solo) {
       if (m.length < 8) return J({ err: "bad" }, 400);
       const sk = "rs:" + day + ":" + a.id, sn = (await st.get(sk)) | 0;
-      if (sn >= 15) { await st.put("a:" + a.id, a); return J({ ...view(a, now), d: 0, cap: 1 }); }
+      if (sn >= 15) { await st.put("a:" + a.id, a); return J({ ...view(a, now, CC), d: 0, cap: 1 }); }
       const my = a.rt || RT0, e = 1 / (1 + Math.pow(10, (RT0 - my) / 400));
       let d = Math.round((RK / 2) * ((win ? 1 : 0) - e)); if (win && d < 1) d = 1; if (!win && d > -1) d = -1;
       a.rt = Math.max(0, my + d); if (win) a.rw = (a.rw | 0) + 1; else a.rl = (a.rl | 0) + 1;
@@ -403,14 +457,14 @@ export async function ssAcct(obj, req, h, action, now) {
       const lk = "lb:" + seaN(now), lb = (await st.get(lk)) || {}; lb[a.id] = [a.rt, a.nm || "", a.ch || "", a.rw | 0, a.rl | 0];
       const ks = Object.keys(lb); if (ks.length > 1600) { ks.sort((p, q) => lb[q][0] - lb[p][0]).slice(1500).forEach(k => delete lb[k]); }
       await st.put(lk, lb); await st.put("a:" + a.id, a);
-      return J({ ...view(a, now), d });
+      return J({ ...view(a, now, CC), d });
     }
     if (m.length < 8 || !op || op === a.id) return J({ err: "bad" }, 400);
     const mk = "rm:" + m, r = await st.get(mk);
-    if (!r || now - r.t > 900) { await st.put(mk, { id: a.id, op, win, t: now }); await st.put("a:" + a.id, a); return J({ ...view(a, now), wait: 1 }); }
+    if (!r || now - r.t > 900) { await st.put(mk, { id: a.id, op, win, t: now }); await st.put("a:" + a.id, a); return J({ ...view(a, now, CC), wait: 1 }); }
     await st.delete(mk);
-    if (r.id === a.id) return J({ ...view(a, now), wait: 1 });
-    if (r.id !== op || r.op !== a.id || r.win === win) return J({ err: "mismatch", ...view(a, now) }, 409);
+    if (r.id === a.id) return J({ ...view(a, now, CC), wait: 1 });
+    if (r.id !== op || r.op !== a.id || r.win === win) return J({ err: "mismatch", ...view(a, now, CC) }, 409);
     const o = await st.get("a:" + op); if (!o) return J({ err: "no op" }, 404);
     season(o, now);
     const pk = "rp:" + day + ":" + [a.id, op].sort().join(":"), pn = (await st.get(pk)) | 0;
@@ -426,14 +480,14 @@ export async function ssAcct(obj, req, h, action, now) {
       await st.put(lk, lb);
     }
     await st.put("a:" + o.id, o); await st.put("a:" + a.id, a);
-    return J({ ...view(a, now), d: win ? d : -d, cap: pn >= PAIR_MAX ? 1 : 0 });
+    return J({ ...view(a, now, CC), d: win ? d : -d, cap: pn >= PAIR_MAX ? 1 : 0 });
   }
   if (action === "lb") {
     const lb = (await st.get("lb:" + seaN(now))) || {};
     const all = Object.entries(lb).sort((p, q) => q[1][0] - p[1][0]);
     const i = all.findIndex(x => x[0] === a.id);
     const off = Math.max(0, Math.min(all.length, b.off | 0));
-    return J({ off, top: all.slice(off, off + 100).map(([id, v]) => ({ me: id === a.id ? 1 : 0, rt: v[0], nm: ngSafe(v[1] || ""), ch: v[2], w: v[3], l: v[4] })), my: i < 0 ? 0 : i + 1, n: all.length, band: RBAND, ...view(a, now) });
+    return J({ off, top: all.slice(off, off + 100).map(([id, v]) => ({ me: id === a.id ? 1 : 0, rt: v[0], nm: ngSafe(v[1] || ""), ch: v[2], w: v[3], l: v[4] })), my: i < 0 ? 0 : i + 1, n: all.length, band: RBAND, ...view(a, now, CC) });
   }
   if (action === "srack") { if (a.spent >= SR_LINE) a.srGot = 1; return put(); }
   return J({ err: "not found" }, 404);

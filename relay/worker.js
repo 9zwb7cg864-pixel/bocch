@@ -32,7 +32,7 @@
 // フレンドの受信箱（bocch-v1-in-…）だけは30日保存する（12時間だと、開かない人に申請が届かない）
 // since は all / 90s / 15m / 3h / UNIX秒。
 import { DurableObject } from "cloudflare:workers";
-import { ssAcct, SS_PLINK } from "./ss_acct.js";
+import { ssAcct, SS_PLINK, SS_SEA_PL, SEA_CC } from "./ss_acct.js";
 
 const KEEP_SEC = 12 * 3600;     // 保存期間
 const KEEP_IN = 30 * 86400;     // フレンドの受信箱の保存期間
@@ -73,6 +73,7 @@ export default {
       url.pathname = "/" + sp + "/hit"; req = new Request(url.toString(), req); parts = [sp, "hit"];
     }
     // 集計には国（Cloudflare が判定）を付けて渡す
+    if (parts[0] === "ss-v1-acct") { const hd = new Headers(req.headers); hd.set("X-CC", String((req.cf && req.cf.country) || "")); req = new Request(req, { headers: hd }); }   // 国はこちらで付ける（送る側が書いた値は上書き）
     if ((parts[0] === "bocch-v1-stats" || parts[0] === "ss-v1-stats") && parts[1] === "hit") { const hd = new Headers(req.headers); hd.set("X-CC", String((req.cf && req.cf.country) || "")); req = new Request(req, { headers: hd }); }
     const topic = parts[0] || "";
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(topic)) {
@@ -575,6 +576,25 @@ export class Topic extends DurableObject {
       {
         const ss = this.env.TOPIC.get(this.env.TOPIC.idFromName("ss-v1-acct"));
         const call = (a, body) => ss.fetch(new Request("https://relay/ss-v1-acct/" + a, { method: "POST", headers: { "X-In": env.STRIPE_WEBHOOK_SECRET }, body: JSON.stringify(body) }));
+        // 半額（東南アジア）のリンク：カードの発行国を確かめる。対象外の国なら、自動で全額返金して（月パスは解約も）ジェムは渡さない
+        if (ev.type === "checkout.session.completed" && SS_SEA_PL[o.payment_link]) {
+          const id = String(o.client_reference_id || ""), pack = SS_SEA_PL[o.payment_link];
+          if (!id) return J({ ok: true, ss: 1 });
+          let ch = null;
+          if (o.mode === "subscription") { const l = await stripe(env, "GET", "charges?limit=1&customer=" + encodeURIComponent(o.customer || "")); ch = l && l.data && l.data[0]; }
+          else if (o.payment_intent) { const pi = await stripe(env, "GET", "payment_intents/" + o.payment_intent + "?expand[]=latest_charge"); ch = pi && pi.latest_charge; }
+          const md = ch && ch.payment_method_details || {}, cc = String((md.card && md.card.country) || (md[md.type] && md[md.type].country) || "").toUpperCase();
+          if (ch && ch.id && cc && !SEA_CC.includes(cc)) {
+            await stripe(env, "POST", "refunds", new URLSearchParams({ charge: ch.id, "metadata[why]": "sea-country-" + cc }));
+            if (o.mode === "subscription" && o.subscription) await stripe(env, "DELETE", "subscriptions/" + o.subscription);
+            await call("rfn", { id, cc, pack });
+            return J({ ok: true, ss: 1, rf: 1 });
+          }
+          // 確かめられなかった時は、払った人を困らせないようにそのまま付ける
+          if (o.mode === "subscription") await call("credit", { id, ev: ev.id, pass: { sub: o.subscription, st: "active", end: now + 31 * 86400 }, pay: 1, sea: 1, live: !!ev.livemode });
+          else if (o.payment_status === "paid") await call("credit", { id, ev: "cs:" + o.id, pack, sea: 1, live: !!ev.livemode });
+          return J({ ok: true, ss: 1, cc: cc || "?" });
+        }
         if ((ev.type === "checkout.session.completed" || ev.type === "checkout.session.async_payment_succeeded") && SS_PLINK[o.payment_link]) {   // コンビニ払い・PayPayは、あとで「払った」知らせ（async_payment_succeeded）が来る
           const id = String(o.client_reference_id || ""), pack = SS_PLINK[o.payment_link];
           if (id && o.payment_status === "paid" || id && o.mode === "subscription") {
