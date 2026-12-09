@@ -98,6 +98,25 @@ export async function ssAcct(obj, req, h, action, now) {
   if (txt.length > 40000) return J({ err: "too large" }, 413);
   let b; try { b = JSON.parse(txt || "{}"); } catch (e) { return J({ err: "bad" }, 400); }
 
+  // ---- フレンド申請の預かり（相手がゲームを開いていないとき）----
+  if (action === "freq" || action === "fpull") {
+    const fid = v => /^\d{8}$/.test(String(v || "")) ? String(v) : "";
+    if (action === "freq") {
+      const to = fid(b.to), fr = fid(b.from), nm = String(b.n || "").replace(/[\u0000-\u001f<>]/g, "").slice(0, 12);
+      if (!to || !fr || to === fr) return J({ err: "bad" }, 400);
+      const ip = req.headers.get("CF-Connecting-IP") || "x", hk = "fr:" + ip + ":" + Math.floor(now / 3600), hn = (await st.get(hk)) | 0;
+      if (hn >= 30) return J({ err: "limit" }, 429);
+      await st.put(hk, hn + 1);
+      let q = (await st.get("fq:" + to)) || [];
+      q = q.filter(x => x.f !== fr); q.push({ f: fr, n: nm, t: now }); if (q.length > 20) q = q.slice(-20);
+      await st.put("fq:" + to, q);
+      return J({ ok: 1 });
+    }
+    const me = fid(b.me); if (!me) return J({ err: "bad" }, 400);
+    const q = (await st.get("fq:" + me)) || [];
+    if (q.length) await st.delete("fq:" + me);
+    return J({ q: q.filter(x => now - x.t < 30 * 86400) });
+  }
   // ---- 新キャラ案の募集（sausagesmash.com/chara/ から）。送るのは誰でも、一覧・選ぶ・消すは持ち主の合言葉だけ ----
   if (action === "idea" || action === "ileft" || action === "ideas" || action === "ipick" || action === "idel") {
     const OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
