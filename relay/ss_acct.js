@@ -118,11 +118,11 @@ export async function ssAcct(obj, req, h, action, now) {
     try {
       const r = await fetch("https://rtc.live.cloudflare.com/v1/turn/keys/" + String(env.TURN_KEY_ID).trim() + "/credentials/generate-ice-servers", { method: "POST", headers: { Authorization: "Bearer " + String(env.TURN_KEY_TOKEN).trim(), "Content-Type": "application/json" }, body: JSON.stringify({ ttl: 86400 }) });
       const j = await r.json().catch(() => ({})); let ice = j.iceServers || [];
-      if (!r.ok) return J({ ice: [], why: "api:" + r.status + ":" + String(env.TURN_KEY_ID).trim().length + "/" + String(env.TURN_KEY_TOKEN).trim().length + "/" + String(env.TURN_KEY_ID).trim().slice(0, 4) });
+      if (!r.ok) return J({ ice: [], why: "api:" + r.status });
       if (!Array.isArray(ice)) ice = [ice];
       ice = ice.map(x => ({ ...x, urls: (Array.isArray(x.urls) ? x.urls : [x.urls]).filter(u => !/:53\b/.test(u)) }));
       if (ice.length) { TURNC.v = ice; TURNC.t = now; }
-      return J(ice.length ? { ice } : { ice, why: "shape:" + Object.keys(j).join(",") + ":" + typeof j.iceServers });
+      return J({ ice });
     } catch (e) { return J({ ice: [], why: "ex" }); }
   }
   // ---- フレンド：申請・承認・さそいの預かり、オンライン表示（端末どうしの直接接続に頼らない）----
