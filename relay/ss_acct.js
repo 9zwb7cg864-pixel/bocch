@@ -66,7 +66,7 @@ function ngNorm(s){s=String(s||"").normalize("NFKC").toLowerCase();
 function ngBad(s){const n=ngNorm(s),m=n.replace(/つ/g,""),W=ngBad.W||(ngBad.W=NG_W.map(ngNorm).filter(Boolean)),O=ngBad.O||(ngBad.O=NG_OK.map(ngNorm));
  for(const t of [n,m]){let u=t;for(const o of O)u=u.split(t===m?o.replace(/つ/g,""):o).join("_");for(const w of W)if(u.includes(t===m?w.replace(/つ/g,""):w))return true;}return false;}
 function ngSafe(s,d){return ngBad(s)?(d||"ソーセージ"):s;}
-const PRES = new Map(), FQH = new Set(), FQC = new Set();   // オンライン表示・預かりの有無（メモリだけ）
+const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();   // オンライン表示・預かりの有無（メモリだけ）
 const jstDay = now => new Date(now * 1000 + 9 * 3600e3).toISOString().slice(0, 10);
 // Xキャンペーンのコード（アカウントごとに決まる）
 const xCode = id => { let h = 2166136261; for (const c of "ssx:" + id) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; } let o = ""; for (let i = 0; i < 5; i++) { o += CODE_A[h % 32]; h = (Math.floor(h / 32) ^ Math.imul(h, 2654435761)) >>> 0; } return "SS" + o; };
@@ -110,6 +110,20 @@ export async function ssAcct(obj, req, h, action, now) {
   if (txt.length > 40000) return J({ err: "too large" }, 413);
   let b; try { b = JSON.parse(txt || "{}"); } catch (e) { return J({ err: "bad" }, 400); }
 
+  // ---- 中継（TURN）の一時パス：端末どうしが直接つながらないときに使う。Cloudflare Realtime TURN ----
+  if (action === "turn") {
+    const env = obj.env || {};
+    if (!env.TURN_KEY_ID || !env.TURN_KEY_TOKEN) return J({ ice: [] });
+    if (TURNC.v && now < TURNC.t + 1800) return J({ ice: TURNC.v });
+    try {
+      const r = await fetch("https://rtc.live.cloudflare.com/v1/turn/keys/" + env.TURN_KEY_ID + "/credentials/generate-ice-servers", { method: "POST", headers: { Authorization: "Bearer " + env.TURN_KEY_TOKEN, "Content-Type": "application/json" }, body: JSON.stringify({ ttl: 86400 }) });
+      const j = await r.json(); let ice = j.iceServers || [];
+      if (!Array.isArray(ice)) ice = [ice];
+      ice = ice.map(x => ({ ...x, urls: (Array.isArray(x.urls) ? x.urls : [x.urls]).filter(u => !/:53\b/.test(u)) }));
+      if (ice.length) { TURNC.v = ice; TURNC.t = now; }
+      return J({ ice });
+    } catch (e) { return J({ ice: [] }); }
+  }
   // ---- フレンド：申請・承認・さそいの預かり、オンライン表示（端末どうしの直接接続に頼らない）----
   if (action === "freq" || action === "fpull" || action === "fsync" || action === "flog") {
     const fid = v => /^\d{8}$/.test(String(v || "")) ? String(v) : "";
