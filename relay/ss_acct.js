@@ -102,6 +102,39 @@ const jstMon = now => jstDay(now).slice(0, 7);
 const seaN = now => { const m = jstMon(now); return Math.floor(((+m.slice(0, 4) - 2026) * 12 + (+m.slice(5, 7) - 12)) / 2) + 1; };
 const seaEnd = n => { const k = 12 + n * 2, y = 2026 + Math.floor((k - 1) / 12), mo = ((k - 1) % 12) + 1; return Date.UTC(y, mo - 1, 1) / 1000 - 9 * 3600; };
 //変わり目に 1000 との差を半分にし、レート帯でジェム
+// ---- クラン戦：土曜0:00〜月曜0:00（日本時間）。wk はその週の土曜の日付。st は始まりの時刻（秒）----
+const CW_CAP = 10, CW_GEM = 10, CW_MIN = 2;
+const cwInfo = now => { const d = Math.floor((now + 9 * 3600) / 86400), sat = d - ((d + 4) % 7 + 1) % 7; return { wk: new Date(sat * 86400e3).toISOString().slice(0, 10), st: sat * 86400 - 9 * 3600, on: d - sat < 2 }; };
+// 組み合わせ：その週に初めて必要になったとき、スコア順に上から2つずつ組む（メンバー2人以上のクランだけ）
+// あとから条件を満たしたクランも、10分おきにまだ相手のいないクラン同士で組む（すでに組んだ相手は変えない）
+async function cwPair(st, wk, now, on) {
+  let P = await st.get("cwp:" + wk);
+  if (P && (!on || now - (P._t | 0) < 600)) return P;
+  P = P || {};
+  const I = (await st.get("clidx")) || {};
+  const L = Object.entries(I).filter(([id, v]) => !P[id] && (v[1] | 0) >= CW_MIN).sort((x, y) => (y[1][4] | 0) - (x[1][4] | 0) || (x[0] < y[0] ? -1 : 1));
+  for (let i = 0; i + 1 < L.length; i += 2) { const p = L[i], q = L[i + 1]; P[p[0]] = [q[0], q[1][0], q[1][3], q[1][4] | 0]; P[q[0]] = [p[0], p[1][0], p[1][3], p[1][4] | 0]; }
+  P._t = now; await st.put("cwp:" + wk, P); return P;
+}
+const cwTally = async (st, wk, cid) => (await st.get("cws:" + wk + ":" + cid)) || {};
+const cwSum = T => Object.values(T).reduce((t, x) => t + (x | 0), 0);
+// ランダム対戦で勝った人を数える（最初に勝ったときのクランに、1人10勝まで）
+async function cwWin(st, x, now) {
+  const W = cwInfo(now); if (!W.on || !x.cl) return;
+  if (!x.cww || x.cww.wk !== W.wk) { const P = await cwPair(st, W.wk, now, 1); if (!P[x.cl]) return; x.cww = { wk: W.wk, cid: x.cl, n: 0 }; }
+  if (x.cww.cid !== x.cl || x.cww.n >= CW_CAP) return;
+  x.cww.n++; const k = "cws:" + W.wk + ":" + x.cl, T = (await st.get(k)) || {}; T[x.id] = x.cww.n; await st.put(k, T);
+}
+// 終わったクラン戦の報酬：勝った（引き分けを含む）クランで1勝以上した人にジェム
+async function cwClaim(st, a, now) {
+  const c = a.cww; if (!c || a.cwr === c.wk || !(c.n > 0)) return 0;
+  const W = cwInfo(now); if (W.wk === c.wk && W.on) return 0;
+  a.cwr = c.wk;
+  const op = ((await st.get("cwp:" + c.wk)) || {})[c.cid]; if (!op) return 0;
+  const s1 = cwSum(await cwTally(st, c.wk, c.cid)), s2 = cwSum(await cwTally(st, c.wk, op[0]));
+  if (s1 < s2) return 0;
+  a.gem = (a.gem | 0) + CW_GEM; return CW_GEM;
+}
 const RT0 = 1000, RK = 32, PAIR_MAX = Infinity;   // 同じ相手と1日に何回までレートが動くか（今は制限なし）
 const RBAND = [[1600, 100], [1400, 50], [1200, 20], [1100, 10]];
 function season(a, now) {
@@ -138,6 +171,7 @@ export async function ssAcct(obj, req, h, action, now) {
   const txt = await req.text();
   if (txt.length > 40000) return J({ err: "too large" }, 413);
   let b; try { b = JSON.parse(txt || "{}"); } catch (e) { return J({ err: "bad" }, 400); }
+  if (env.SS_TEST_NOW === "1" && b.tnow) now = b.tnow | 0;   // 手元のテストだけ：時刻をずらす（本番にはこの設定がない）
 
   // ---- 中継（TURN）の一時パス：端末どうしが直接つながらないときに使う。Cloudflare Realtime TURN ----
   if (action === "turn") {
@@ -314,7 +348,8 @@ export async function ssAcct(obj, req, h, action, now) {
   if (!a.wel) { a.wel = 1; a.gem = (a.gem | 0) + WEL; await st.put("a:" + a.id, a); }
   if (season(a, now)) await st.put("a:" + a.id, a);
   if (action === "me") {
-    const v = view(a, now, CC), c = CUR[CC];
+    const cr = a.cwr, cg = await cwClaim(st, a, now); if (a.cwr !== cr) await st.put("a:" + a.id, a);
+    const v = view(a, now, CC), c = CUR[CC]; if (cg) v.cwg = cg;
     if (c && CC !== "JP") { const r = await fxGet(st, now); if (r && r[c]) v.fx = { c, r: r[c] }; }
     return J(v);
   }
@@ -372,14 +407,27 @@ export async function ssAcct(obj, req, h, action, now) {
     const mk = () => ({ id: a.id, k: rnd(6, ID_A), nm, r: 0, rt: a.rt || RT0, ch, fid: myFid, t: now });
     if (action === "cl_me") {
       if (c && me && (me.nm !== nm || me.rt !== (a.rt || RT0) || me.ch !== ch || (myFid && me.fid !== myFid))) { me.nm = nm; me.rt = a.rt || RT0; me.ch = ch; if (myFid) me.fid = myFid; await saveC(c); }
-      return out(c, { q: a.clq || "" });
+      const cr = a.cwr, got = await cwClaim(st, a, now); if (a.cwr !== cr) await st.put("a:" + a.id, a);
+      let war = null, wm = null;
+      if (c) {
+        const W = cwInfo(now); war = { nw: now, st: W.st, en: W.st + 2 * 86400, nx: W.st + 7 * 86400, on: W.on ? 1 : 0, cap: CW_CAP, gem: CW_GEM, min: CW_MIN };
+        const P = W.on ? await cwPair(st, W.wk, now, 1) : ((await st.get("cwp:" + W.wk)) || {}), op = P[c.id];
+        if (op) {
+          const T = await cwTally(st, W.wk, c.id), O = await cwTally(st, W.wk, op[0]), oc = await st.get("cl:" + op[0]);
+          war.op = { n: oc ? oc.n : op[1], em: oc ? oc.em : op[2], rs: oc ? oc.rs | 0 : op[3] }; war.s = cwSum(T); war.os = cwSum(O);
+          wm = {}; for (const m of c.mem) if (T[m.id]) wm[m.k] = T[m.id];
+          war.my = a.cww && a.cww.wk === W.wk ? (a.cww.cid === c.id ? a.cww.n : -1) : 0;
+        }
+      }
+      return out(c, { q: a.clq || "", war, wm, cwg: got });
     }
     if (action === "cl_list") {
       const I = (await st.get("clidx")) || {}, q = cs(b.q, 12).toLowerCase();
       let L = Object.entries(I).map(([id, v]) => ({ id, n: v[0], c: v[1], jm: v[2], em: v[3], rs: v[4] | 0 }));
-      if (q) L = L.filter(x => x.n.toLowerCase().includes(q));
       L.sort((x, y) => y.rs - x.rs || y.c - x.c);
       const my = c ? L.findIndex(x => x.id === c.id) + 1 : 0;
+      if (b.rk) return J({ list: L.slice(0, 100).map((x, i) => ({ ...x, i: i + 1, me: c && x.id === c.id ? 1 : 0 })), n: L.length, my, mine: my > 100 ? { ...L[my - 1], i: my, me: 1 } : null });
+      if (q) L = L.filter(x => x.n.toLowerCase().includes(q));
       return J({ list: L.slice(0, 50), n: L.length, my });
     }
     if (action === "cl_new") {
@@ -555,6 +603,7 @@ export async function ssAcct(obj, req, h, action, now) {
       const my = a.rt || RT0, e = 1 / (1 + Math.pow(10, (RT0 - my) / 400));
       let d = Math.round((RK / 2) * ((win ? 1 : 0) - e)); if (win && d < 1) d = 1; if (!win && d > -1) d = -1;
       a.rt = Math.max(0, my + d); if (win) a.rw = (a.rw | 0) + 1; else a.rl = (a.rl | 0) + 1;
+      if (win) await cwWin(st, a, now);
       await st.put(sk, sn + 1);
       const lk = "lb:" + seaN(now), lb = (await st.get(lk)) || {}; lb[a.id] = [a.rt, a.nm || "", a.ch || "", a.rw | 0, a.rl | 0];
       const ks = Object.keys(lb); if (ks.length > 1600) { ks.sort((p, q) => lb[q][0] - lb[p][0]).slice(1500).forEach(k => delete lb[k]); }
@@ -575,6 +624,7 @@ export async function ssAcct(obj, req, h, action, now) {
       const W_ = win ? a : o, L_ = win ? o : a, rw = W_.rt || RT0, rl = L_.rt || RT0;
       d = Math.max(1, Math.round(RK * (1 - 1 / (1 + Math.pow(10, (rl - rw) / 400)))));
       W_.rt = rw + d; L_.rt = Math.max(0, rl - d); W_.rw = (W_.rw | 0) + 1; L_.rl = (L_.rl | 0) + 1;
+      await cwWin(st, W_, now);
       await st.put(pk, pn + 1);
       const lk = "lb:" + seaN(now), lb = (await st.get(lk)) || {};
       for (const x of [a, o]) lb[x.id] = [x.rt, x.nm || "", x.ch || "", x.rw | 0, x.rl | 0];
