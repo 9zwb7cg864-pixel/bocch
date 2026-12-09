@@ -45,6 +45,7 @@ const KIFU_KEEP = 2 * 365 * 86400;  // 棋譜の保存期間（2年）
 const KIFU_MAX = 16384;             // 1局の最大バイト数
 // 名前：制御文字と山かっこを除いて30文字まで
 const nmClean = x => String(x == null ? "" : x).replace(/[\u0000-\u001f\u007f<>]/g, "").trim().slice(0, 30);
+const PEER_HB = '{"type":"HEARTBEAT"}';
 const ORIGINS = [/^https?:\/\/(www\.)?bocchgame\.com$/, /^https:\/\/(www\.)?sausagesmash\.com$/, /^https:\/\/([a-z0-9-]+\.)?sausage-smash\.pages\.dev$/, /^https:\/\/9zwb7cg864-pixel\.github\.io$/, /^http:\/\/localhost(:\d+)?$/, /^http:\/\/127\.0\.0\.1(:\d+)?$/];
 
 function cors(req) {
@@ -154,7 +155,52 @@ export class Topic extends DurableObject {
     this.sql = ctx.storage.sql;
     this.sql.exec("CREATE TABLE IF NOT EXISTS m (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT, time INTEGER, body TEXT)");
     // 接続の見張り用の ping は、オブジェクトを起こさずに自動で pong を返す
-    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+    // 仲介（ss-v1-peer）の部屋だけは、PeerJS の見張りの知らせ（HEARTBEAT）に自動で返す
+    this.isPeer = [...this.sql.exec("SELECT 1 FROM m WHERE id = '__peer' LIMIT 1")].length > 0;
+    ctx.setWebSocketAutoResponse(this.isPeer ? new WebSocketRequestResponsePair(PEER_HB, PEER_HB) : new WebSocketRequestResponsePair("ping", "pong"));
+  }
+
+  // ---- 仲介サーバー（PeerJS 互換のシグナリング）。端末どうしをつなぐ前の「相手を見つけて合図を渡す」役 ----
+  peerFind(id) { try { return this.ctx.getWebSockets("p:" + id).find(w => w.readyState === 1 && (w.deserializeAttachment() || {}).p === id) || null; } catch (e) { return null; } }
+  peerAlive(ws, nowMs) {
+    const a = ws.deserializeAttachment() || {}; let last = a.t || 0;
+    try { const d = this.ctx.getWebSocketAutoResponseTimestamp(ws); if (d) last = Math.max(last, +d); } catch (e) {}
+    return nowMs - last < 40000;   // 見張りの知らせ（10秒ごと）が40秒来なければ、切れたものとして扱う
+  }
+  peerFetch(req, url, parts, h) {
+    if (!this.isPeer) { this.sql.exec("INSERT INTO m (id, time, body) VALUES ('__peer', 0, '')"); this.isPeer = true; this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(PEER_HB, PEER_HB)); }
+    if (parts[2] === "id") { const b = new Uint8Array(12); crypto.getRandomValues(b); return new Response([...b].map(x => x.toString(16).padStart(2, "0")).join(""), { headers: { ...h, "Content-Type": "text/plain" } }); }
+    if (req.headers.get("Upgrade") !== "websocket") return new Response("expected websocket\n", { status: 426, headers: h });
+    const id = url.searchParams.get("id") || "", tk = url.searchParams.get("token") || "";
+    const pair = new WebSocketPair(), [client, server] = Object.values(pair), nowMs = Date.now();
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(id) || tk.length > 64) {
+      this.ctx.acceptWebSocket(server); server.serializeAttachment({ x: 1 });
+      server.send(JSON.stringify({ type: "ERROR", payload: { msg: "Invalid id" } })); server.close(1008, "bad id");
+      return new Response(null, { status: 101, webSocket: client });
+    }
+    const old = this.peerFind(id);
+    if (old) {
+      const oa = old.deserializeAttachment() || {};
+      if (oa.k !== tk && this.peerAlive(old, nowMs)) {
+        this.ctx.acceptWebSocket(server); server.serializeAttachment({ x: 1 });
+        server.send(JSON.stringify({ type: "ID-TAKEN", payload: { msg: "ID is taken" } })); server.close(1008, "id taken");
+        return new Response(null, { status: 101, webSocket: client });
+      }
+      try { old.serializeAttachment({ x: 1 }); old.close(1000, "replaced"); } catch (e) {}
+    }
+    this.ctx.acceptWebSocket(server, ["p:" + id]);
+    server.serializeAttachment({ p: id, k: tk, t: nowMs });
+    server.send(JSON.stringify({ type: "OPEN" }));
+    return new Response(null, { status: 101, webSocket: client });
+  }
+  peerMsg(ws, a, msg) {
+    if (typeof msg !== "string" || msg.length > 65536) return;
+    let m; try { m = JSON.parse(msg); } catch (e) { return; }
+    if (!m || typeof m.dst !== "string" || !["OFFER", "ANSWER", "CANDIDATE", "LEAVE"].includes(m.type)) return;
+    const to = this.peerFind(m.dst);
+    if (to) { try { to.send(JSON.stringify({ type: m.type, src: a.p, dst: m.dst, payload: m.payload })); return; } catch (e) {} }
+    // 相手がいない：つなぎ始めの合図（OFFER）のときだけ「相手が見つからない」を返す
+    if (m.type === "OFFER") { try { ws.send(JSON.stringify({ type: "EXPIRE", src: m.dst, dst: a.p })); } catch (e) {} }
   }
 
   rows(since) {
@@ -221,6 +267,12 @@ export class Topic extends DurableObject {
     const topic = parts[0], action = parts[1] || "";
     const now = Math.floor(Date.now() / 1000);
     const h = cors(req);
+
+    if (topic === "ss-v1-peer") {
+      if (req.method === "GET" && action === "peerjs") return this.peerFetch(req, url, parts, h);
+      if (action === "count") return new Response(JSON.stringify({ n: this.ctx.getWebSockets().length }), { headers: { ...h, "Content-Type": "application/json" } });
+      return new Response("bad\n", { status: 400, headers: h });
+    }
 
     if (req.method === "POST" && !action) {
       const body = await req.text();
@@ -793,7 +845,7 @@ export class Topic extends DurableObject {
   }
 
   // 受け取ったメッセージ（ping 以外）は使わない。送信は POST で行う
-  async webSocketMessage(ws, msg) {}
-  async webSocketClose(ws, code) { try { ws.close(code === 1005 ? 1000 : code, "bye"); } catch (e) {} await this.gone(ws); }
-  async webSocketError(ws) { try { ws.close(1011, "error"); } catch (e) {} await this.gone(ws); }
+  async webSocketMessage(ws, msg) { if (this.isPeer) { const a = ws.deserializeAttachment() || {}; if (a.p) this.peerMsg(ws, a, msg); } }
+  async webSocketClose(ws, code) { try { ws.close(code === 1005 ? 1000 : code, "bye"); } catch (e) {} if (this.isPeer) return; await this.gone(ws); }
+  async webSocketError(ws) { try { ws.close(1011, "error"); } catch (e) {} if (this.isPeer) return; await this.gone(ws); }
 }
