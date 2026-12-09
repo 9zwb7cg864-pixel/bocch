@@ -523,11 +523,11 @@ export class Topic extends DurableObject {
       {
         const ss = this.env.TOPIC.get(this.env.TOPIC.idFromName("ss-v1-acct"));
         const call = (a, body) => ss.fetch(new Request("https://relay/ss-v1-acct/" + a, { method: "POST", headers: { "X-In": env.STRIPE_WEBHOOK_SECRET }, body: JSON.stringify(body) }));
-        if (ev.type === "checkout.session.completed" && SS_PLINK[o.payment_link]) {
+        if ((ev.type === "checkout.session.completed" || ev.type === "checkout.session.async_payment_succeeded") && SS_PLINK[o.payment_link]) {   // コンビニ払い・PayPayは、あとで「払った」知らせ（async_payment_succeeded）が来る
           const id = String(o.client_reference_id || ""), pack = SS_PLINK[o.payment_link];
           if (id && o.payment_status === "paid" || id && o.mode === "subscription") {
             if (o.mode === "subscription") await call("credit", { id, ev: ev.id, pass: { sub: o.subscription, st: "active", end: now + 31 * 86400 }, pay: 1, live: !!ev.livemode });
-            else await call("credit", { id, ev: ev.id, pack, live: !!ev.livemode });
+            else await call("credit", { id, ev: "cs:" + o.id, pack, live: !!ev.livemode });   // 同じ支払いに2回付けない（支払いの番号で見分ける）
           }
           return J({ ok: true, ss: 1 });
         }
