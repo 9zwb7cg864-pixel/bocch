@@ -55,6 +55,17 @@ const enc = new TextEncoder();
 async function sha(s) { const b = new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(s))); return [...b].map(x => x.toString(16).padStart(2, "0")).join(""); }
 function rnd(n, a) { const r = crypto.getRandomValues(new Uint8Array(n)); let s = ""; for (const x of r) s += a[x % a.length]; return s; }
 const ID_A = "abcdefghijkmnopqrstuvwxyz23456789", CODE_A = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+/* 名前の禁止ワード（暴言・下ネタ・差別など）。正規化してから部分一致で見る */
+const NG_W="しね,ころす,ころしてやる,きえろ,うざ,うぜ,きもい,きしょい,ばか,あほ,まぬけ,ぶす,でぶ,くそ,ごみくず,くずやろう,きちがい,がいじ,つんぼ,めくら,かたわ,しなじん,ちゃんころ,にが,ちんこ,ちんぽ,ちんちん,まんこ,ちくび,おっぱい,せっくす,おなに,せんずり,ふぇら,くんに,ぱいずり,なかだし,やりまん,やりちん,びっち,ぺにす,れいぷ,ごうかん,ちかん,うんこ,うんち,ちんかす,まんかす,ぼっき,しゃせい,せいし,ばいしゅん,へんたい,fuck,fuk,shit,bitch,dick,cock,pussy,cunt,nigger,nigga,faggot,whore,slut,asshole,bastard,retard,porn,penis,vagina,rape,sex,kuso,unko,unchi,chinko,chinpo,manko,oppai,kimoi,uzai,baka,ahou,shine,死ね,氏ね,殺す,殺し,糞,屑,池沼,基地外,気違い,支那,強姦,痴漢,射精,勃起,陰茎,膣,精子,売春,淫,犯す,乳首,変態,障害者,知恵遅れ".split(",");
+const NG_OK="しねま,すしね,ましね,しねん,ばかんす,あほうどり,きくそ,ぶすけ,にがて,にがい,にがお,にがう,ちかんせ,せいしゅん,せいしき,せいしん,せいしつ,shinee,sunshine,moonshine,essex,sussex,sexy".split(",");
+function ngNorm(s){s=String(s||"").normalize("NFKC").toLowerCase();
+ s=s.replace(/[ァ-ヶ]/g,c=>String.fromCharCode(c.charCodeAt(0)-0x60));
+ s=s.replace(/[ぁぃぅぇぉっゃゅょゎ]/g,c=>({"ぁ":"あ","ぃ":"い","ぅ":"う","ぇ":"え","ぉ":"お","っ":"つ","ゃ":"や","ゅ":"ゆ","ょ":"よ","ゎ":"わ"})[c]);
+ s=s.replace(/[0134578@$!|]/g,c=>({"0":"o","1":"i","3":"e","4":"a","5":"s","7":"t","8":"b","@":"a","$":"s","!":"i","|":"i"})[c]);
+ return s.replace(/[^a-zぁ-ゖ一-龯々]/g,"");}
+function ngBad(s){const n=ngNorm(s),m=n.replace(/つ/g,""),W=ngBad.W||(ngBad.W=NG_W.map(ngNorm).filter(Boolean)),O=ngBad.O||(ngBad.O=NG_OK.map(ngNorm));
+ for(const t of [n,m]){let u=t;for(const o of O)u=u.split(t===m?o.replace(/つ/g,""):o).join("_");for(const w of W)if(u.includes(t===m?w.replace(/つ/g,""):w))return true;}return false;}
+function ngSafe(s,d){return ngBad(s)?(d||"ソーセージ"):s;}
 const jstDay = now => new Date(now * 1000 + 9 * 3600e3).toISOString().slice(0, 10);
 // Xキャンペーンのコード（アカウントごとに決まる）
 const xCode = id => { let h = 2166136261; for (const c of "ssx:" + id) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; } let o = ""; for (let i = 0; i < 5; i++) { o += CODE_A[h % 32]; h = (Math.floor(h / 32) ^ Math.imul(h, 2654435761)) >>> 0; } return "SS" + o; };
@@ -102,7 +113,7 @@ export async function ssAcct(obj, req, h, action, now) {
   if (action === "freq" || action === "fpull") {
     const fid = v => /^\d{8}$/.test(String(v || "")) ? String(v) : "";
     if (action === "freq") {
-      const to = fid(b.to), fr = fid(b.from), nm = String(b.n || "").replace(/[\u0000-\u001f<>]/g, "").slice(0, 12);
+      const to = fid(b.to), fr = fid(b.from), nm = ngSafe(String(b.n || "").replace(/[\u0000-\u001f<>]/g, "").slice(0, 12));
       if (!to || !fr || to === fr) return J({ err: "bad" }, 400);
       const ip = req.headers.get("CF-Connecting-IP") || "x", hk = "fr:" + ip + ":" + Math.floor(now / 3600), hn = (await st.get(hk)) | 0;
       if (hn >= 30) return J({ err: "limit" }, 429);
@@ -309,7 +320,7 @@ export async function ssAcct(obj, req, h, action, now) {
   if (action === "rrok") { if (a.rrew) { delete a.rrew; return put(); } return J(view(a, now)); }
   if (action === "rate") {
     const m = String(b.m || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 24), op = String(b.op || "").slice(0, 20), win = !!b.win;
-    a.nm = String(b.nm || "").replace(/[<>&"'\n\r]/g, "").slice(0, 12); if (/^[a-z]{2,10}$/.test(String(b.ch || ""))) a.ch = String(b.ch);
+    a.nm = ngSafe(String(b.nm || "").replace(/[<>&"'\n\r]/g, "").slice(0, 12)); if (/^[a-z]{2,10}$/.test(String(b.ch || ""))) a.ch = String(b.ch);
     // 相手が古い版で結果を送ってこない試合：自分の結果だけで記録（相手は1000とみなし、幅は半分、1日15試合まで）
     if (b.solo) {
       if (m.length < 8) return J({ err: "bad" }, 400);
@@ -352,7 +363,7 @@ export async function ssAcct(obj, req, h, action, now) {
     const all = Object.entries(lb).sort((p, q) => q[1][0] - p[1][0]);
     const i = all.findIndex(x => x[0] === a.id);
     const off = Math.max(0, Math.min(all.length, b.off | 0));
-    return J({ off, top: all.slice(off, off + 100).map(([id, v]) => ({ me: id === a.id ? 1 : 0, rt: v[0], nm: v[1], ch: v[2], w: v[3], l: v[4] })), my: i < 0 ? 0 : i + 1, n: all.length, band: RBAND, ...view(a, now) });
+    return J({ off, top: all.slice(off, off + 100).map(([id, v]) => ({ me: id === a.id ? 1 : 0, rt: v[0], nm: ngSafe(v[1] || ""), ch: v[2], w: v[3], l: v[4] })), my: i < 0 ? 0 : i + 1, n: all.length, band: RBAND, ...view(a, now) });
   }
   if (action === "srack") { if (a.spent >= SR_LINE) a.srGot = 1; return put(); }
   return J({ err: "not found" }, 404);
