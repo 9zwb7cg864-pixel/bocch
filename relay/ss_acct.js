@@ -126,6 +126,7 @@ export async function ssAcct(obj, req, h, action, now) {
     } catch (e) { return J({ ice: [], why: "ex" }); }
   }
   // ---- フレンド：申請・承認・さそいの預かり、オンライン表示（端末どうしの直接接続に頼らない）----
+  if (action === "flogr") { const o = {}; for (let i = 0; i < 2; i++) { const d = jstDay(now - i * 86400); o[d] = (await st.get("flog:" + d)) || {}; } return J(o); }   // 接続失敗の数（中身は数だけ）
   if (action === "freq" || action === "fpull" || action === "fsync" || action === "flog") {
     const fid = v => /^\d{8}$/.test(String(v || "")) ? String(v) : "";
     const ip = req.headers.get("CF-Connecting-IP") || "x";
