@@ -123,7 +123,10 @@ const cwSum = T => Object.values(T).reduce((t, x) => t + (x | 0), 0);
 const cwCnt = T => Object.values(T).filter(x => (x | 0) > 0).length;   // 1勝以上した人数（同点のときの決め手）
 const cwRes = (T, O) => Math.sign(cwSum(T) - cwSum(O)) || Math.sign(cwCnt(T) - cwCnt(O));   // 1 勝ち／0 引き分け／-1 負け
 // ランダム対戦で勝った人を数える（最初に勝ったときのクランに、1人10勝まで）
+const clWkId = now => Math.floor((now + 9 * 3600 - 4 * 86400) / (7 * 86400));   // 月曜0:00（日本時間）で切り替わる週
+async function clWk(st, x, now) { if (!x.cl) return; const k = "clk:" + clWkId(now) + ":" + x.cl, T = (await st.get(k)) || {}; T[x.id] = (T[x.id] | 0) + 1; await st.put(k, T); }
 async function cwWin(st, x, now) {
+  await clWk(st, x, now);
   const W = cwInfo(now); if (!W.on || !x.cl) return;
   if (!x.cww || x.cww.wk !== W.wk) { const P = await cwPair(st, W.wk, now, 1); if (!P[x.cl]) return; x.cww = { wk: W.wk, cid: x.cl, n: 0 }; }
   if (x.cww.cid !== x.cl || x.cww.n >= CW_CAP) return;
@@ -406,24 +409,26 @@ export async function ssAcct(obj, req, h, action, now) {
     const score = c => c.mem.map(m => m.rt | 0).sort((x, y) => y - x).slice(0, 10).reduce((t, x) => t + x, 0);
     const saveC = async c => {
       c.rs = score(c); await st.put("cl:" + c.id, c);
-      const I = (await st.get("clidx")) || {}; I[c.id] = [c.n, c.mem.length, c.jm, c.em, c.rs]; await st.put("clidx", I);
+      const I = (await st.get("clidx")) || {}; I[c.id] = [c.n, c.mem.length, c.jm, c.em, c.rs, c.rq | 0]; await st.put("clidx", I);
     };
     const dropC = async c => { await st.delete("cl:" + c.id); await st.delete("clc:" + c.id); const I = (await st.get("clidx")) || {}; delete I[c.id]; await st.put("clidx", I); };
     let c = a.cl ? await st.get("cl:" + a.cl) : null;
     if (a.cl && (!c || !c.mem.some(m => m.id === a.id))) { delete a.cl; c = null; await st.put("a:" + a.id, a); }
     const me = c ? c.mem.find(m => m.id === a.id) : null, role = me ? me.r : -1;
     const out = (x, extra) => J({ ...(extra || {}), gem: a.gem | 0, clan: x ? {
-      id: x.id, n: x.n, em: x.em, jm: x.jm, rs: x.rs | 0, ds: x.ds || "", ic: role >= 0.5 ? x.ic : "", r: role,
-      mem: x.mem.map(m => { const v = m.fid && PRES.get(m.fid); return { k: m.k, nm: m.nm, r: m.r, rt: m.rt | 0, ch: m.ch, fid: m.fid || "", me: m.id === a.id ? 1 : 0, on: v && now - v[0] < 75 ? v[1] : "off" }; }),
+      id: x.id, n: x.n, em: x.em, jm: x.jm, rs: x.rs | 0, ds: x.ds || "", ic: role >= 0.5 ? x.ic : "", r: role, rq: x.rq | 0, pin: x.pin || null,
+      mem: x.mem.map(m => { const v = m.fid && PRES.get(m.fid); return { k: m.k, nm: m.nm, r: m.r, rt: m.rt | 0, ch: m.ch, fid: m.fid || "", me: m.id === a.id ? 1 : 0, on: v && now - v[0] < 75 ? v[1] : "off", ls: m.id === a.id ? now : (m.ls | 0) || (m.t | 0) }; }),
       req: role >= 0.5 ? (x.req || []).map(q => ({ k: q.k, nm: q.nm, rt: q.rt | 0 })) : [],
     } : null });
     const mk = () => ({ id: a.id, k: rnd(6, ID_A), nm, r: 0, rt: a.rt || RT0, ch, fid: myFid, t: now });
     const invGet = async f => f.length === 8 ? ((await st.get("cli:" + f)) || []).filter(x => now - x.t < 7 * 86400) : [];
     if (action === "cl_me") {
-      if (c && me && (me.nm !== nm || me.rt !== (a.rt || RT0) || me.ch !== ch || (myFid && me.fid !== myFid))) { me.nm = nm; me.rt = a.rt || RT0; me.ch = ch; if (myFid) me.fid = myFid; await saveC(c); }
+      if (c && me && (me.nm !== nm || me.rt !== (a.rt || RT0) || me.ch !== ch || (myFid && me.fid !== myFid))) { me.nm = nm; me.rt = a.rt || RT0; me.ch = ch; if (myFid) me.fid = myFid; me.ls = now; await saveC(c); }
+      else if (c && me && now - (me.ls | 0) > 900) { me.ls = now; await st.put("cl:" + c.id, c); }
       const cr = a.cwr, got = await cwClaim(st, a, now); if (a.cwr !== cr) await st.put("a:" + a.id, a);
-      let war = null, wm = null;
+      let war = null, wm = null, wk = null;
       if (c) {
+        const WT = (await st.get("clk:" + clWkId(now) + ":" + c.id)) || {}; wk = {}; for (const m of c.mem) if (WT[m.id]) wk[m.k] = WT[m.id];
         const W = cwInfo(now); war = { nw: now, st: W.st, en: W.st + 2 * 86400, nx: W.st + 7 * 86400, on: W.on ? 1 : 0, cap: CW_CAP, gem: CW_GEM, min: CW_MIN };
         const P = W.on ? await cwPair(st, W.wk, now, 1) : ((await st.get("cwp:" + W.wk)) || {}), op = P[c.id];
         if (op) {
@@ -433,11 +438,11 @@ export async function ssAcct(obj, req, h, action, now) {
           war.my = a.cww && a.cww.wk === W.wk ? (a.cww.cid === c.id ? a.cww.n : -1) : 0;
         }
       }
-      return out(c, { q: a.clq || "", war, wm, cwg: got, inv: c ? [] : (await invGet(myFid)).map(x => ({ cid: x.cid, n: x.n, em: x.em, by: x.by })) });
+      return out(c, { q: a.clq || "", war, wm, wk, cwg: got, inv: c ? [] : (await invGet(myFid)).map(x => ({ cid: x.cid, n: x.n, em: x.em, by: x.by })) });
     }
     if (action === "cl_list") {
       const I = (await st.get("clidx")) || {}, q = cs(b.q, 12).toLowerCase();
-      let L = Object.entries(I).map(([id, v]) => ({ id, n: v[0], c: v[1], jm: v[2], em: v[3], rs: v[4] | 0 }));
+      let L = Object.entries(I).map(([id, v]) => ({ id, n: v[0], c: v[1], jm: v[2], em: v[3], rs: v[4] | 0, rq: v[5] | 0 }));
       L.sort((x, y) => y.rs - x.rs || y.c - x.c);
       const my = c ? L.findIndex(x => x.id === c.id) + 1 : 0;
       if (b.rk) return J({ list: L.slice(0, 100).map((x, i) => ({ ...x, i: i + 1, me: c && x.id === c.id ? 1 : 0 })), n: L.length, my, mine: my > 100 ? { ...L[my - 1], i: my, me: 1 } : null });
@@ -447,7 +452,7 @@ export async function ssAcct(obj, req, h, action, now) {
     if (action === "cl_info") {   // クランの中身（入る前でも見られる）：紹介文・人数・スコア・順位・メンバー
       const t = await st.get("cl:" + String(b.cid || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 12)); if (!t) return J({ err: "none" }, 404);
       const I = (await st.get("clidx")) || {}, rk = Object.entries(I).sort((x, y) => (y[1][4] | 0) - (x[1][4] | 0) || (y[1][1] | 0) - (x[1][1] | 0)).findIndex(x => x[0] === t.id) + 1;
-      return J({ info: { id: t.id, n: t.n, em: t.em, jm: t.jm, rs: t.rs | 0, ds: t.ds || "", c: t.mem.length, rk, mine: c && c.id === t.id ? 1 : 0, t: t.t | 0,
+      return J({ info: { id: t.id, n: t.n, em: t.em, jm: t.jm, rs: t.rs | 0, ds: t.ds || "", rq: t.rq | 0, c: t.mem.length, rk, mine: c && c.id === t.id ? 1 : 0, t: t.t | 0,
         mem: t.mem.map(m => ({ nm: m.nm, r: m.r, rt: m.rt | 0, ch: m.ch })).sort((x, y) => y.rt - x.rt) } });
     }
     if (action === "cl_new") {
@@ -472,6 +477,7 @@ export async function ssAcct(obj, req, h, action, now) {
       const IV = b.inv ? await invGet(myFid) : [], byInv = IV.some(x => x.cid === t.id);
       const byCode = (code && t.ic === code) || byInv;
       if (t.jm === 2 && !byCode) return J({ err: "invite" }, 403);
+      if ((t.rq | 0) > (a.rt || RT0) && !byCode) return J({ err: "rq", rq: t.rq | 0 }, 403);
       if (t.jm === 1 && !byCode) {
         t.req = (t.req || []).filter(q => q.id !== a.id && now - q.t < 14 * 86400).slice(-29); t.req.push({ id: a.id, k: rnd(6, ID_A), nm, rt: a.rt || RT0, ch, fid: myFid, t: now });
         await st.put("cl:" + t.id, t); a.clq = t.id; await st.put("a:" + a.id, a); return J({ req: 1 });
@@ -528,22 +534,39 @@ export async function ssAcct(obj, req, h, action, now) {
       if (role !== 2) return J({ err: "role" }, 403);
       if (b.ds != null) { const ds = cs(b.ds, 100); if (ngBad(ds)) return J({ err: "ds" }, 400); c.ds = ds; }
       if (b.jm != null) c.jm = Math.abs(b.jm | 0) % 3; if (b.em) c.em = emOk(b.em);
+      if (b.rq != null) c.rq = Math.max(0, Math.min(3000, Math.round((b.rq | 0) / 50) * 50));
       await saveC(c); return out(c);
     }
-    if (action === "cl_say" || action === "cl_chat" || action === "cl_rep") {
+    if (action === "cl_say" || action === "cl_chat" || action === "cl_rep" || action === "cl_cx" || action === "cl_pin") {
       let L = (await st.get("clc:" + c.id)) || [];
       if (action === "cl_say") {
-        const t = cs(b.m, 60); if (!t) return J({ err: "empty" }, 400);
+        // 札：bs=シングルスの対戦、bd=ダブルスの対戦、pt=パーティ募集、st=定型文。押すと部屋・パーティに入れる
+        let cd = null; const ck = b.c && String(b.c.k || "");
+        if (ck === "bs" || ck === "bd") { const rm = String(b.c.rm || ""); if (!/^\d{4}$/.test(rm)) return J({ err: "bad" }, 400); cd = { k: ck, rm, f: myFid }; }
+        else if (ck === "pt") { if (myFid.length !== 8) return J({ err: "fid" }, 400); cd = { k: "pt", f: myFid }; }
+        else if (ck === "st") { const n = b.c.n | 0; if (n < 0 || n > 15) return J({ err: "bad" }, 400); cd = { k: "st", n }; }
+        const t = cd ? "" : cs(b.m, 60); if (!cd && !t) return J({ err: "empty" }, 400);
         if (now - (a.cst | 0) < 2) return J({ err: "fast" }, 429);
         a.cst = now; await st.put("a:" + a.id, a);
-        L.push({ i: (L.length ? L[L.length - 1].i : 0) + 1, t: now, k: me.k, nm, m: ngBad(t) ? "＊＊＊" : t }); L = L.slice(-100); await st.put("clc:" + c.id, L);
+        if (cd && cd.k !== "st") for (const x of L) if (x.k === me.k && x.c && x.c.k !== "st" && !x.c.x) x.c.x = 1;   // 前に出した札は閉じる
+        const e = { i: (L.length ? L[L.length - 1].i : 0) + 1, t: now, k: me.k, nm, m: ngBad(t) ? "＊＊＊" : t }; if (cd) e.c = cd;
+        L.push(e); L = L.slice(-100); await st.put("clc:" + c.id, L);
+      }
+      if (action === "cl_cx") {   // 自分の札を閉じる（試合が始まった・やめた）
+        let ch = 0; for (const x of L) if (x.k === me.k && x.c && x.c.k !== "st" && !x.c.x) { x.c.x = b.go ? 2 : 1; ch = 1; }
+        if (ch) await st.put("clc:" + c.id, L); return J({ ok: 1 });
+      }
+      if (action === "cl_pin") {   // お知らせの固定（副リーダー以上）。i=0で外す
+        if (role < 1) return J({ err: "role" }, 403);
+        if (!(b.i | 0)) delete c.pin; else { const x = L.find(v => v.i === (b.i | 0)); if (!x || !x.m) return J({ err: "none" }, 404); c.pin = { nm: x.nm, m: x.m, t: now }; }
+        await st.put("cl:" + c.id, c); return out(c);
       }
       if (action === "cl_rep") {
         const x = L.find(v => v.i === (b.i | 0)); if (!x) return J({ err: "none" }, 404);
         const R = (await st.get("clrep")) || []; R.push({ t: now, cid: c.id, cn: c.n, by: a.id, k: x.k, nm: x.nm, m: x.m, mt: x.t }); await st.put("clrep", R.slice(-300)); return J({ ok: 1 });
       }
       const since = b.since | 0;
-      return J({ chat: L.filter(x => x.i > since).map(x => ({ i: x.i, t: x.t, nm: x.nm, m: x.m, me: x.k === me.k ? 1 : 0 })) });
+      return J({ now, chat: L.filter(x => x.i > since).map(x => ({ i: x.i, t: x.t, nm: x.nm, m: x.m, me: x.k === me.k ? 1 : 0, ...(x.c ? { c: x.c } : {}) })), cx: L.filter(x => x.c && x.c.x && x.i <= since && now - x.t < 1200).map(x => [x.i, x.c.x]) });
     }
     return J({ err: "bad" }, 400);
   }
