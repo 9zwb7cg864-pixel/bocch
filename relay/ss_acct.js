@@ -576,7 +576,7 @@ export async function ssAcct(obj, req, h, action, now) {
       if (b.rq != null) c.rq = Math.max(0, Math.min(3000, Math.round((b.rq | 0) / 50) * 50));
       await saveC(c); return out(c);
     }
-    if (action === "cl_say" || action === "cl_chat" || action === "cl_rep" || action === "cl_cx" || action === "cl_pin") {
+    if (action === "cl_say" || action === "cl_chat" || action === "cl_rep" || action === "cl_cx" || action === "cl_pin" || action === "cl_del") {
       let L = (await st.get("clc:" + c.id)) || [];
       if (action === "cl_say") {
         // 札：bs=シングルスの対戦、bd=ダブルスの対戦、pt=パーティ募集、st=定型文。押すと部屋・パーティに入れる
@@ -588,12 +588,20 @@ export async function ssAcct(obj, req, h, action, now) {
         if (now - (a.cst | 0) < 2) return J({ err: "fast" }, 429);
         a.cst = now; await st.put("a:" + a.id, a);
         if (cd && cd.k !== "st") for (const x of L) if (x.k === me.k && x.c && x.c.k !== "st" && !x.c.x) x.c.x = 1;   // 前に出した札は閉じる
-        const e = { i: (L.length ? L[L.length - 1].i : 0) + 1, t: now, k: me.k, nm, m: ngBad(t) ? "＊＊＊" : t }; if (cd) e.c = cd;
+        const sq = Math.max(L.length ? L[L.length - 1].i : 0, (await st.get("clcn:" + c.id)) | 0) + 1; await st.put("clcn:" + c.id, sq);   // 消したあとも番号を使い回さない
+        const e = { i: sq, t: now, k: me.k, nm, m: ngBad(t) ? "＊＊＊" : t }; if (cd) e.c = cd;
         L.push(e); L = L.slice(-100); await st.put("clc:" + c.id, L);
       }
       if (action === "cl_cx") {   // 自分の札を閉じる（試合が始まった・やめた）
         let ch = 0; for (const x of L) if (x.k === me.k && x.c && x.c.k !== "st" && !x.c.x) { x.c.x = b.go ? 2 : 1; ch = 1; }
         if (ch) await st.put("clc:" + c.id, L); return J({ ok: 1 });
+      }
+      if (action === "cl_del") {   // コメントを消す：自分のもの、または副リーダー以上
+        const x = L.find(v => v.i === (b.i | 0)); if (!x) return J({ err: "none" }, 404);
+        if (x.k !== me.k && role < 1) return J({ err: "role" }, 403);
+        L = L.filter(v => v !== x); await st.put("clc:" + c.id, L);
+        const D = ((await st.get("clcd:" + c.id)) || []).filter(v => now - v[1] < 1800).slice(-60); D.push([x.i, now]); await st.put("clcd:" + c.id, D);
+        return J({ ok: 1 });
       }
       if (action === "cl_pin") {   // お知らせの固定（副リーダー以上）。i=0で外す
         if (role < 1) return J({ err: "role" }, 403);
@@ -604,8 +612,8 @@ export async function ssAcct(obj, req, h, action, now) {
         const x = L.find(v => v.i === (b.i | 0)); if (!x) return J({ err: "none" }, 404);
         const R = (await st.get("clrep")) || []; R.push({ t: now, cid: c.id, cn: c.n, by: a.id, k: x.k, nm: x.nm, m: x.m, mt: x.t }); await st.put("clrep", R.slice(-300)); return J({ ok: 1 });
       }
-      const since = b.since | 0;
-      return J({ now, chat: L.filter(x => x.i > since).map(x => ({ i: x.i, t: x.t, nm: x.nm, m: x.m, me: x.k === me.k ? 1 : 0, ...(x.c ? { c: x.c } : {}) })), cx: L.filter(x => x.c && x.c.x && x.i <= since && now - x.t < 1200).map(x => [x.i, x.c.x]) });
+      const since = b.since | 0, DL = ((await st.get("clcd:" + c.id)) || []).filter(v => now - v[1] < 1800).map(v => v[0]);
+      return J({ now, chat: L.filter(x => x.i > since).map(x => ({ i: x.i, t: x.t, nm: x.nm, m: x.m, me: x.k === me.k ? 1 : 0, ...(x.c ? { c: x.c } : {}) })), cx: L.filter(x => x.c && x.c.x && x.i <= since && now - x.t < 1200).map(x => [x.i, x.c.x]), del: DL });
     }
     return J({ err: "bad" }, 400);
   }
