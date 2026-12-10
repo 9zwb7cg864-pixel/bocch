@@ -5,6 +5,7 @@
 //   POST me {id,sec}                       … 残高・月パス・特典・預けたプロフィール
 //   POST save {id,sec,p}                   … プロフィールを預ける（32KBまで）
 //   POST code {id,sec,pw}                  … 引き継ぎコードを出す（合言葉は4〜32文字）→ {code}
+//   POST peek {code,pw}                  … つなぐ前に、つなぐ先の名前・レベル・レートを見るだけ
 //   POST take {code,pw}                    … 別の端末をつなぐ → {id, sec}（前の端末もそのまま使える。最大8台。コードは何回でも使える）
 //   POST age {id,sec,band}                 … 年齢区分（u16 / u20 / adult）。一度決めたら変えられない
 //   POST link {id,sec,pack}                … 支払いリンクの URL（月の上限を超える場合は断る）
@@ -385,6 +386,16 @@ export async function ssAcct(obj, req, h, action, now) {
     const a = { id, sh: await sha(sec), t: now, gem: WEL, spent: 0, wel: 1 };
     await st.put("a:" + id, a);
     return J({ id, sec, ...view(a, now, CC) });
+  }
+  if (action === "peek") {   // 引き継ぎの前に、つなぐ先のアカウントの中身（名前・レベル・レート）を見せる。新しい鍵は出さない
+    const code = String(b.code || "").toUpperCase().replace(/[^A-Z0-9]/g, ""), pw = String(b.pw || "");
+    const ck = "c:" + code, c = await st.get(ck);
+    const tries = (await st.get("ct:" + code)) || { n: 0, t: now };
+    if (tries.n >= 10 && now - tries.t < 3600) return J({ err: "wait" }, 429);
+    if (!c || c.ph !== await sha(code + ":" + pw)) { await st.put("ct:" + code, { n: (now - tries.t < 3600 ? tries.n : 0) + 1, t: now }); await new Promise(r => setTimeout(r, 600)); return J({ err: "wrong" }, 401); }
+    const t = await st.get("a:" + c.id); if (!t) return J({ err: "gone" }, 404);
+    let pr = null; try { pr = t.p && t.p["ss-prof"] ? JSON.parse(t.p["ss-prof"]) : null; } catch (e) {}
+    return J({ id: t.id, nm: t.nm || (pr && pr.name) || "", lv: (pr && pr.lv) | 0, rt: t.rt || 0, gem: t.gem | 0, pt: t.pt | 0 });
   }
   if (action === "take") {
     const code = String(b.code || "").toUpperCase().replace(/[^A-Z0-9]/g, ""), pw = String(b.pw || "");
