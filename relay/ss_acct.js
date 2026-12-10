@@ -943,7 +943,7 @@ export async function ssAcct(obj, req, h, action, now) {
   }
   if (action === "bpc") {   // バトルパス：段のジェム・チケット・シューズ／ガットを受け取る（1段1回。有料の列はアップグレードしたシーズンだけ）。コインと経験値はゲーム側
     const t = b.t | 0, row = b.row === "p" ? "p" : "f", sn = seaN(now);
-    const g = row === "f" ? ([10, 20, 30, 40].includes(t) ? 5 : t === 50 ? 50 : 0) : (t === 50 ? 390 : t >= 5 && t < 50 && t % 5 === 0 ? 40 : 0);
+    const g = row === "f" ? ([10, 30].includes(t) ? 5 : t === 50 ? 50 : 0) : (t === 50 ? 390 : t >= 5 && t < 50 && t % 5 === 0 ? 40 : 0);
     const tk = row === "p" && t === 42 ? 1 : 0;   // キャラ引換券
     const gt = (row === "p" ? [3, 8, 13, 23, 28, 38, 43, 48] : [20, 40, 50]).includes(t) ? 1 : 0;   // ガチャチケット
     const GR = row === "p" ? { 12: ["sh", "R"], 37: ["sh", "R"], 22: ["gt", "R"], 47: ["gt", "R"], 30: ["sh", "SR"] }[t] : null;   // シューズ・ガット
