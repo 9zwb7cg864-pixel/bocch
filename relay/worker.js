@@ -275,7 +275,7 @@ export class Topic extends DurableObject {
 
     if (topic === "ss-v1-peer") {
       if (req.method === "GET" && action === "peerjs") return this.peerFetch(req, url, parts, h);
-      if (action === "count") return new Response(JSON.stringify({ n: this.ctx.getWebSockets().length }), { headers: { ...h, "Content-Type": "application/json" } });
+      if (action === "count") return new Response(JSON.stringify({ n: this.ctx.getWebSockets().length, v: 2, slots: [0, 1, 2, 3, 4, 5].map(k => { const w = this.peerFind("tsuyoi-badminton-r" + k); if (!w) return -1; const q = w.deserializeAttachment() || {}; return Math.round((Date.now() - (q.c || q.t || 0)) / 1000); }) }), { headers: { ...h, "Content-Type": "application/json" } });
       return new Response("bad\n", { status: 400, headers: h });
     }
 
