@@ -28,11 +28,13 @@ export const SS_PACKS = {          // 値段（円）→ ジェム
 export const SS_PLINK = {
   plink_1UkMqHJtlikVXrFtUlvqef9E: "p120", plink_1UkMrMJtlikVXrFt9K3T60WB: "p610", plink_1UkMtZJtlikVXrFt7zi9vk2n: "p1220",
   plink_1UkMuWJtlikVXrFtn5My6kw6: "p3060", plink_1UkMvOJtlikVXrFtLD8Xc2tt: "p6100", plink_1UkMwEJtlikVXrFtdfSihDq7: "pass",
+  plink_1Ul7y9JtlikVXrFtMY2eKmwk: "bp960",
 };
 export const SS_LINKS = {
   p120: "https://buy.stripe.com/fZudRae3qg3Ya0y49abEA02", p610: "https://buy.stripe.com/8x29AU5wU6to8Wu0WYbEA03",
   p1220: "https://buy.stripe.com/7sY3cw5wUdVQ1u27lmbEA04", p3060: "https://buy.stripe.com/eVqeVe6AY6to3Ca49abEA05",
   p6100: "https://buy.stripe.com/3cI3cw1gEbNI3Ca9tubEA06", pass: "https://buy.stripe.com/6oU5kEaReeZUc8GbBCbEA07",
+  bp960: "https://buy.stripe.com/9B69AU6AYeZUb4CcFGbEA0e",
 };
 // 東南アジア（インドネシア・ベトナム・タイ）だけ半額。出すかどうかは、つないでいる国（Cloudflare の判定）で決める。
 // 払った後に、カードの発行国も確かめる（worker.js の hook。違えば自動で返金）
