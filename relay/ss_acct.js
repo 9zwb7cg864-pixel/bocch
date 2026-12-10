@@ -227,7 +227,7 @@ export async function ssAcct(obj, req, h, action, now) {
     if (m.length < 8 || !id) return J({ err: "bad" }, 400);
     let h = RHB.get(m); if (!h) { if (RHB.size > 4000) { for (const [k, v] of RHB) if (now - (v._t || 0) > 600) RHB.delete(k); } h = {}; RHB.set(m, h); }
     h._t = now; const x = h[id] || (Object.keys(h).length <= 3 ? (h[id] = { t: now, g: 0 }) : null);
-    if (x) { if (now - x.t > 11) x.g = now; x.t = now; }
+    if (x) { if (now - x.t > 11) x.g = now; x.t = now; if (Array.isArray(b.s) && b.s.length === 2) { x.s = [Math.max(0, Math.min(99, b.s[0] | 0)), Math.max(0, Math.min(99, b.s[1] | 0))]; x.sv = b.sv ? 1 : 0; } }
     return J({ ok: 1 });
   }
   if (action === "online") { const c = { all: 0 }; for (const [, v] of PRES) if (now - v[0] < 75) { c.all++; c[v[1]] = (c[v[1]] | 0) + 1; } return J(c); }   // いまゲームを開いている人数（フレンドの見張りの知らせから数える）
@@ -646,6 +646,7 @@ export async function ssAcct(obj, req, h, action, now) {
   // レートの近い人を優先し、待つほど幅を広げる（12秒待ったら誰とでも）。組まれたら2人だけの部屋の番号を返す。先に知った側が部屋を作る
   if (action === "sq") {
     if (b.x) { SQ.delete(a.id); SQM.delete(a.id); return J({ ok: 1 }); }
+    if ((b.v | 0) < 2) return J({ err: "old" }, 426);   // 対戦中の合図と点数を送らない古い版は、新しい版と当てない（古い版どうしは今までの方法で当たる）
     for (const [k, v] of SQM) if (now - v.t > 60) SQM.delete(k);
     for (const [k, v] of SQT) if (now - v.t > 40) SQT.delete(k);
     const got = SQM.get(a.id); if (got) { SQM.delete(a.id); return J({ m: { code: got.code, host: got.host } }); }
@@ -836,14 +837,21 @@ export async function ssAcct(obj, req, h, action, now) {
     // 何が起きたかの集計（日ごと）：あとで「切っていないのに負け」が出ていないかを数字で確かめるため
     const ffc = async w => { try { const fk = "ffs:" + day, f = (await st.get(fk)) || {}; f[w] = (f[w] | 0) + 1; await st.put(fk, f); } catch (e) {} };
     if (bad(hb[a.id])) { await ffc(!hb[a.id] ? "self_nohb" : "self"); return J({ ...view(a, now, CC), void: 1, self: 1 }); }   // 自分の合図が途切れていた：勝ちは付かない（相手が申し出れば相手の勝ち）
-    // 相手の合図の記録が1つも無い時（相手が合図を送らない古い版のまま／サーバーが入れ替わって記録が消えた直後）は、切ったとは決めつけない。少し待って無効にする
-    if (!hb[oid] || !bad(hb[oid])) {   // どちらもサーバーとはつながっている：相手の合図が途切れるか少し待つ。16秒たっても元気なら、端末どうしの通信だけの不調として無効
+    // どちらが切ったか分からない時（両方ともサーバーとはつながっている／記録が無い）は、無効にせず、その時の点数で決める。
+    // 少し待って（相手の合図が途切れれば、ふつうに相手の負け）、16秒たっても分からなければ：点数が上の側の勝ち、同点ならサーブ権を持っていた側の勝ち
+    let wid = a.id, lid = oid;
+    if (!hb[oid] || !bad(hb[oid])) {
       if (!r.c || r.c.id !== a.id) { if (!r.c) { r.c = { id: a.id, t: now }; await st.put(k, r); } return J({ wait: 1 }); }
       if (now - r.c.t < 16) return J({ wait: 1 });
-      r.v = 1; await st.put(k, r); await ffc(!hb[oid] ? "void_nohb" : "void_both"); return J({ ...view(a, now, CC), void: 1 });
-    }
-    await ffc(now - hb[oid].t > 12 ? "win_stopped" : "win_gap");
-    const wid = a.id, lid = oid, o = await st.get("a:" + oid);
+      const ma = hb[a.id] && hb[a.id].s ? { my: hb[a.id].s[0], op: hb[a.id].s[1], sv: hb[a.id].sv } : null, mo = hb[oid] && hb[oid].s ? { my: hb[oid].s[1], op: hb[oid].s[0], sv: hb[oid].sv ? 0 : 1 } : null;
+      const mc = Array.isArray(b.sc) && b.sc.length === 2 ? { my: Math.max(0, Math.min(99, b.sc[0] | 0)), op: Math.max(0, Math.min(99, b.sc[1] | 0)), sv: b.sv ? 1 : 0 } : null;
+      const sc = ma && mo ? (ma.my + ma.op >= mo.my + mo.op ? ma : mo) : ma || mo || mc;   // 両方の合図にあれば進んでいる方、無ければ申し出に付いてきた点数
+      if (!sc) { r.v = 1; await st.put(k, r); await ffc("void_noinfo"); return J({ ...view(a, now, CC), void: 1 }); }   // 点数がどこにも無い（まず起きない）
+      const aw = sc.my > sc.op || (sc.my === sc.op && sc.sv);
+      if (!aw) { wid = oid; lid = a.id; }
+      await ffc(sc.my === sc.op ? "score_serve" : "score");
+    } else await ffc(now - hb[oid].t > 12 ? "win_stopped" : "win_gap");
+    const o = await st.get("a:" + oid);
     if (!o) return J({ err: "no op" }, 404);
     season(o, now);
     const fpk = "rw:" + day + ":" + wid + ">" + lid, fpn = (await st.get(fpk)) | 0;
