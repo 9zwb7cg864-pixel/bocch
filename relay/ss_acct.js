@@ -277,6 +277,18 @@ export async function ssAcct(obj, req, h, action, now) {
     const d0 = jstDay(now), d1 = jstDay(now - 86400), f = m => Object.entries(m || {}).map(([k, v]) => ({ k, ...v })).sort((x, y) => y.n - x.n);
     return J({ today: f(await st.get("sus:" + d0)), yday: f(await st.get("sus:" + d1)), ff: { today: (await st.get("ffs:" + d0)) || {}, yday: (await st.get("ffs:" + d1)) || {} } });
   }
+  if (action === "fwho") {   // 持ち主：フレンドID（8けた）から、そのアカウントを探す（預けたプロフィールの中のIDで探す）
+    const c = String(b.code || "").trim().toLowerCase(), d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ss-owner:" + c));
+    if (!c || [...new Uint8Array(d)].map(x => x.toString(16).padStart(2, "0")).join("") !== MAIL_OWNH) { await new Promise(r => setTimeout(r, 300)); return J({ err: "auth" }, 401); }
+    const f = String(b.fid || "").replace(/\D/g, ""); if (f.length !== 8) return J({ err: "bad" }, 400);
+    const hit = []; let start = "a:", n = 0;
+    for (let g = 0; g < 200; g++) {
+      const m = await st.list({ prefix: "a:", startAfter: g ? start : undefined, limit: 500 }); if (!m.size) break;
+      for (const [k, v] of m) { start = k; n++; try { const pr = v && v.p && v.p["ss-prof"] ? JSON.parse(v.p["ss-prof"]) : null; if (pr && String(pr.fid) === f) hit.push({ id: v.id, nm: v.nm || pr.name || "", pnm: pr.name || "", rt: v.rt, rw: v.rw | 0, rl: v.rl | 0, ch: v.ch || "" }); } catch (e) {} }
+      if (m.size < 500) break;
+    }
+    return J({ n, hit });
+  }
   if (action === "msend" || action === "mlist" || action === "mdel") {
     const c = String(b.code || "").trim().toLowerCase(), d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ss-owner:" + c));
     if (!c || [...new Uint8Array(d)].map(x => x.toString(16).padStart(2, "0")).join("") !== MAIL_OWNH) { await new Promise(r => setTimeout(r, 300)); return J({ err: "auth" }, 401); }
