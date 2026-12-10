@@ -280,9 +280,18 @@ export async function ssAcct(obj, req, h, action, now) {
     const d0 = jstDay(now), d1 = jstDay(now - 86400), f = m => Object.entries(m || {}).map(([k, v]) => ({ k, ...v })).sort((x, y) => y.n - x.n);
     return J({ today: f(await st.get("sus:" + d0)), yday: f(await st.get("sus:" + d1)), ff: { today: (await st.get("ffs:" + d0)) || {}, yday: (await st.get("ffs:" + d1)) || {} } });
   }
-  if (action === "ofind" || action === "ocode" || action === "oadj") {   // 持ち主：アカウントを名前で探す／そのアカウントの引き継ぎコードを作る（本人確認はDMで持ち主がする）
+  if (action === "ofind" || action === "ocode" || action === "oadj" || action === "ogear") {   // 持ち主：アカウントを名前で探す／そのアカウントの引き継ぎコードを作る（本人確認はDMで持ち主がする）
     const c = String(b.code || "").trim().toLowerCase(), d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ss-owner:" + c));
     if (!c || [...new Uint8Array(d)].map(x => x.toString(16).padStart(2, "0")).join("") !== MAIL_OWNH) { await new Promise(r => setTimeout(r, 300)); return J({ err: "auth" }, 401); }
+    if (action === "ogear") {   // 持ち主：1つのアカウントのギアを全部なくし（キャラはそのまま）、ジェムを決めた数にする。端末の写しも書きかえて、次に開いたときに読み込ませる
+      const t = await st.get("a:" + String(b.id || "")); if (!t) return J({ err: "none" }, 404);
+      const before = { gem: t.gem | 0, gear: Object.fromEntries(Object.entries(t.gear || {}).map(([k, v]) => [k, (v || []).length])) };
+      t.gear = {}; if (b.gem != null) t.gem = Math.max(0, Math.min(999999, b.gem | 0));
+      if (t.p && t.p["ss-prof"]) { try { const pr = JSON.parse(t.p["ss-prof"]); pr.rk = { own: { 0: 1 }, eq: 0 }; if (pr.gr) for (const k of Object.keys(pr.gr)) pr.gr[k] = { own: { 0: 1 }, eq: 0 }; t.p["ss-prof"] = JSON.stringify(pr); } catch (e) {} }
+      t.pt = now; (t.adj = t.adj || []).push({ t: now, gear: "clear", gem: t.gem, why: "owner test" }); t.adj = t.adj.slice(-20);
+      await st.put("a:" + t.id, t);
+      return J({ id: t.id, nm: t.nm || "", before, after: { gem: t.gem, gear: 0 }, chars: t.chars || [] });
+    }
     if (action === "oadj") {   // 持ち主：レート・勝ち数・負け数を足し引きする（切断の判定まちがいの補填など）。ランキングの表にも反映
       const t = await st.get("a:" + String(b.id || "")); if (!t) return J({ err: "none" }, 404);
       season(t, now); const cl = (v, m) => Math.max(-m, Math.min(m, v | 0));
