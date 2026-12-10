@@ -362,6 +362,7 @@ export async function ssAcct(obj, req, h, action, now) {
   if (action === "me") {
     const cr = a.cwr, cg = await cwClaim(st, a, now); if (a.cwr !== cr) await st.put("a:" + a.id, a);
     const v = view(a, now, CC), c = CUR[CC]; if (cg) v.cwg = cg;
+    { const f = String(b.fid || "").replace(/\D/g, "").slice(0, 8); if (f.length === 8 && !a.cl) { const L = ((await st.get("cli:" + f)) || []).filter(x => now - x.t < 7 * 86400); if (L.length) v.cli = L.length; } }
     if (c && CC !== "JP") { const r = await fxGet(st, now); if (r && r[c]) v.fx = { c, r: r[c] }; }
     return J(v);
   }
@@ -417,6 +418,7 @@ export async function ssAcct(obj, req, h, action, now) {
       req: role >= 0.5 ? (x.req || []).map(q => ({ k: q.k, nm: q.nm, rt: q.rt | 0 })) : [],
     } : null });
     const mk = () => ({ id: a.id, k: rnd(6, ID_A), nm, r: 0, rt: a.rt || RT0, ch, fid: myFid, t: now });
+    const invGet = async f => f.length === 8 ? ((await st.get("cli:" + f)) || []).filter(x => now - x.t < 7 * 86400) : [];
     if (action === "cl_me") {
       if (c && me && (me.nm !== nm || me.rt !== (a.rt || RT0) || me.ch !== ch || (myFid && me.fid !== myFid))) { me.nm = nm; me.rt = a.rt || RT0; me.ch = ch; if (myFid) me.fid = myFid; await saveC(c); }
       const cr = a.cwr, got = await cwClaim(st, a, now); if (a.cwr !== cr) await st.put("a:" + a.id, a);
@@ -431,7 +433,7 @@ export async function ssAcct(obj, req, h, action, now) {
           war.my = a.cww && a.cww.wk === W.wk ? (a.cww.cid === c.id ? a.cww.n : -1) : 0;
         }
       }
-      return out(c, { q: a.clq || "", war, wm, cwg: got });
+      return out(c, { q: a.clq || "", war, wm, cwg: got, inv: c ? [] : (await invGet(myFid)).map(x => ({ cid: x.cid, n: x.n, em: x.em, by: x.by })) });
     }
     if (action === "cl_list") {
       const I = (await st.get("clidx")) || {}, q = cs(b.q, 12).toLowerCase();
@@ -467,16 +469,33 @@ export async function ssAcct(obj, req, h, action, now) {
       if (!t && code) { const I = (await st.get("clidx")) || {}; for (const id of Object.keys(I)) { const x = await st.get("cl:" + id); if (x && x.ic === code) { t = x; break; } } }
       if (!t) return J({ err: "none" }, 404);
       if (t.mem.length >= CMAX) return J({ err: "full" }, 409);
-      const byCode = code && t.ic === code;
+      const IV = b.inv ? await invGet(myFid) : [], byInv = IV.some(x => x.cid === t.id);
+      const byCode = (code && t.ic === code) || byInv;
       if (t.jm === 2 && !byCode) return J({ err: "invite" }, 403);
       if (t.jm === 1 && !byCode) {
         t.req = (t.req || []).filter(q => q.id !== a.id && now - q.t < 14 * 86400).slice(-29); t.req.push({ id: a.id, k: rnd(6, ID_A), nm, rt: a.rt || RT0, ch, fid: myFid, t: now });
         await st.put("cl:" + t.id, t); a.clq = t.id; await st.put("a:" + a.id, a); return J({ req: 1 });
       }
       t.mem.push(mk()); t.req = (t.req || []).filter(q => q.id !== a.id); a.cl = t.id; delete a.clq; await st.put("a:" + a.id, a); await saveC(t);
+      if (myFid.length === 8) await st.delete("cli:" + myFid);
       c = t; return J({ ok: 1 });
     }
+    if (action === "cl_invno") {   // 届いた招待を断る
+      if (myFid.length !== 8) return J({ ok: 1 });
+      const L = (await invGet(myFid)).filter(x => x.cid !== String(b.cid || "")); if (L.length) await st.put("cli:" + myFid, L); else await st.delete("cli:" + myFid);
+      return J({ ok: 1 });
+    }
     if (!c) return J({ err: "noclan" }, 404);
+    if (action === "cl_inv") {   // フレンドIDあてに招待を送る（誰でも入れるクランは全員、そうでなければ幹部以上）
+      if (c.jm !== 0 && role < 0.5) return J({ err: "role" }, 403);
+      const to = String(b.to || "").replace(/\D/g, ""); if (to.length !== 8 || to === myFid) return J({ err: "fid" }, 400);
+      if (c.mem.some(m => m.fid === to)) return J({ err: "in" }, 409);
+      if (c.mem.length >= CMAX) return J({ err: "full" }, 409);
+      if (a.civT && now - a.civT < 2) return J({ err: "fast" }, 429);
+      a.civT = now; await st.put("a:" + a.id, a);
+      const L = (await invGet(to)).filter(x => x.cid !== c.id).slice(-9); L.push({ cid: c.id, n: c.n, em: c.em, by: nm, t: now }); await st.put("cli:" + to, L);
+      return J({ ok: 1 });
+    }
     if (action === "cl_leave") {
       c.mem = c.mem.filter(m => m.id !== a.id); delete a.cl; await st.put("a:" + a.id, a);
       if (!c.mem.length) { await dropC(c); return J({ ok: 1 }); }
