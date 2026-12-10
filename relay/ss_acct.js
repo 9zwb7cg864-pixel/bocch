@@ -22,7 +22,7 @@
 
 export const SS_PACKS = {          // 値段（円）→ ジェム
   p120: { yen: 120, gem: 60 }, p610: { yen: 610, gem: 320 }, p1220: { yen: 1220, gem: 680 },
-  p3060: { yen: 3060, gem: 1800 }, p6100: { yen: 6100, gem: 3800 }, pass: { yen: 480, gem: 0, sub: 1 },
+  p3060: { yen: 3060, gem: 1800 }, p6100: { yen: 6100, gem: 3800 }, pass: { yen: 480, gem: 0, sub: 1 }, bp960: { yen: 960, gem: 0, bpu: 1 },
 };
 // Stripe の支払いリンク（作ったら番号と URL をここに書く）。plink_… → パックの名前
 export const SS_PLINK = {
@@ -192,7 +192,7 @@ function view(a, now, cc = "") {
     daily: a.dDay === day ? 1 : 0, streak: a.streak | 0, mission: a.mDay === day ? 1 : 0, rank: a.rank | 0,
     code: a.code ? 1 : 0, of: offers(day), p: a.p || null, pt: a.pt | 0, links: Object.keys(SS_LINKS).length && !NO_SELL.includes(cc) ? 1 : 0,
     xc: xCode(a.id), xg: a.xg ? 1 : 0, xs: a.xsDay === day ? 1 : 0,
-    rt: a.rt || RT0, rw: a.rw | 0, rl: a.rl | 0, rs: seaN(now), rend: seaEnd(seaN(now)), rrew: a.rrew || null, drt: a.drt || RT0, drw: a.drw | 0, drl: a.drl | 0, drrew: a.drrew || null,
+    rt: a.rt || RT0, rw: a.rw | 0, rl: a.rl | 0, rs: seaN(now), rend: seaEnd(seaN(now)), bpu: a.bpu === seaN(now) ? 1 : 0, bpc: a.bpc && a.bpc.s === seaN(now) ? a.bpc : null, rrew: a.rrew || null, drt: a.drt || RT0, drw: a.drw | 0, drl: a.drl | 0, drrew: a.drrew || null,
     rg: seaOn(cc) ? "sea" : "", cc, rfn: a.rfn | 0,
   };
 }
@@ -378,7 +378,7 @@ export async function ssAcct(obj, req, h, action, now) {
     const a = await st.get("a:" + String(b.id || "")); if (!a) return J({ err: "no account" }, 404);
     if (b.ev) { if (await st.get("e:" + b.ev)) return J({ ok: 1, dup: 1 }); await st.put("e:" + b.ev, now); }
     if (b.pack && SS_PACKS[b.pack] && !SS_PACKS[b.pack].sub) {
-      const P = SS_PACKS[b.pack], yen = b.sea ? Math.round(P.yen / 2) : P.yen; a.gem = (a.gem | 0) + P.gem; a.spent = (a.spent | 0) + yen;
+      const P = SS_PACKS[b.pack], yen = b.sea ? Math.round(P.yen / 2) : P.yen; a.gem = (a.gem | 0) + P.gem; a.spent = (a.spent | 0) + yen; if (P.bpu) a.bpu = seaN(now);   // バトルパスのアップグレード（そのシーズンだけ）
       const m = jstMon(now); a.mon = { [m]: ((a.mon && a.mon[m]) | 0) + yen };
       (a.log = a.log || []).push({ t: now, pack: b.pack, yen, sea: b.sea ? 1 : 0, live: !!b.live }); a.log = a.log.slice(-100);
     }
@@ -746,6 +746,7 @@ export async function ssAcct(obj, req, h, action, now) {
     const used = (a.mon && a.mon[jstMon(now)]) | 0;
     if (used + yen > LIMIT[a.age]) return J({ err: "limit", left: Math.max(0, LIMIT[a.age] - used) }, 403);
     if (P.sub && a.pass && a.pass.end > now && a.pass.st !== "canceled") return J({ err: "already" }, 409);
+    if (P.bpu && a.bpu === seaN(now)) return J({ err: "already" }, 409);
     return J({ url: (sea || SS_LINKS[pk]) + "?client_reference_id=" + a.id });
   }
   if (action === "buy") {
@@ -936,6 +937,15 @@ export async function ssAcct(obj, req, h, action, now) {
     const i = all.findIndex(x => x[0] === a.id);
     const off = Math.max(0, Math.min(all.length, b.off | 0));
     return J({ off, top: all.slice(off, off + 100).map(([id, v]) => ({ me: id === a.id ? 1 : 0, rt: v[0], nm: ngSafe(v[1] || ""), ch: v[2], w: v[3], l: v[4] })), my: i < 0 ? 0 : i + 1, n: all.length, band: RBAND, ...view(a, now, CC) });
+  }
+  if (action === "bpc") {   // バトルパス：段のジェムを受け取る（1段1回。有料の列はアップグレードしたシーズンだけ）。コインはゲーム側
+    const t = b.t | 0, row = b.row === "p" ? "p" : "f", sn = seaN(now);
+    const g = row === "f" ? ([10, 20, 30, 40].includes(t) ? 5 : t === 50 ? 50 : 0) : (t === 50 ? 390 : t >= 5 && t < 50 && t % 5 === 0 ? 40 : 0);
+    if (t < 1 || t > 50 || !g) return J({ err: "bad" }, 400);
+    if (row === "p" && a.bpu !== sn) return J({ err: "locked" }, 403);
+    if (!a.bpc || a.bpc.s !== sn) a.bpc = { s: sn, f: [], p: [] };
+    if (a.bpc[row].includes(t)) return J({ ...view(a, now, CC), err: "have" }, 409);
+    a.bpc[row].push(t); a.gem = (a.gem | 0) + g; return put();
   }
   if (action === "srack") { if (a.spent >= SR_LINE) a.srGot = 1; return put(); }
   return J({ err: "not found" }, 404);
