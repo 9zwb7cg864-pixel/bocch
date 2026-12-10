@@ -123,6 +123,17 @@ const cwSum = T => Object.values(T).reduce((t, x) => t + (x | 0), 0);
 const cwCnt = T => Object.values(T).filter(x => (x | 0) > 0).length;   // 1勝以上した人数（同点のときの決め手）
 const cwRes = (T, O) => Math.sign(cwSum(T) - cwSum(O)) || Math.sign(cwCnt(T) - cwCnt(O));   // 1 勝ち／0 引き分け／-1 負け
 // ランダム対戦で勝った人を数える（最初に勝ったときのクランに、1人10勝まで）
+// ---- 名前の名簿：pn:<そろえた名前>\u0001<アカウント> → {id,nm,fid}。名前で人をさがす・同じ名前を作らせない ----
+const pnNorm = s => String(s || "").normalize("NFKC").toLowerCase().replace(/\s+/g, "").slice(0, 12);
+const PN_NO = new Set(["", "noname", "ソーセージ", "sausage", "フレンド"]);   // 名簿にのせない名前（最初の名前のまま）
+async function pnTaken(st, a, nm) { const n = pnNorm(nm); if (PN_NO.has(n)) return n !== ""; const m = await st.list({ prefix: "pn:" + n + "\u0001", limit: 3 }); for (const v of m.values()) if (v.id !== a.id) return true; return false; }
+async function pnReg(st, a, nm, fid) {
+  const n = pnNorm(nm), f = String(fid || "").replace(/\D/g, "").slice(0, 8);
+  if (f.length !== 8 || PN_NO.has(n)) { if (a.pn) { await st.delete(a.pn); delete a.pn; delete a.pf; return true; } return false; }
+  const k = "pn:" + n + "\u0001" + a.id; if (a.pn === k && a.pf === f) return false;
+  if (a.pn && a.pn !== k) await st.delete(a.pn);
+  await st.put(k, { id: a.id, nm: String(nm).slice(0, 12), fid: f }); a.pn = k; a.pf = f; return true;
+}
 const clWkId = now => Math.floor((now + 9 * 3600 - 4 * 86400) / (7 * 86400));   // 月曜0:00（日本時間）で切り替わる週
 async function clWk(st, x, now) { if (!x.cl) return; const k = "clk:" + clWkId(now) + ":" + x.cl, T = (await st.get(k)) || {}; T[x.id] = (T[x.id] | 0) + 1; await st.put(k, T); }
 async function cwWin(st, x, now) {
@@ -291,6 +302,14 @@ export async function ssAcct(obj, req, h, action, now) {
     return J({ list, picks: (await st.get("ipicks")) || [] });
   }
 
+  if (action === "nm_find") {   // 名前の前方一致で人をさがす。クランに入っているかも返す
+    const q = pnNorm(b.q); if (q.length < 2) return J({ list: [] });
+    const m = await st.list({ prefix: "pn:" + q, limit: 20 }), L = [];
+    for (const v of m.values()) { const x = await st.get("a:" + v.id); if (!x) continue; let cl = null; if (x.cl) { const t = await st.get("cl:" + x.cl); if (t) cl = { id: t.id, n: t.n, em: t.em }; }
+      L.push({ nm: v.nm, fid: v.fid, rt: x.rt || RT0, cl, ex: pnNorm(v.nm) === q ? 1 : 0 }); }
+    L.sort((x, y) => y.ex - x.ex || y.rt - x.rt);
+    return J({ list: L });
+  }
   if (action === "new") {
     let id; do { id = rnd(10, ID_A); } while (await st.get("a:" + id));
     const sec = rnd(24, ID_A + "ABCDEFGHJKLMNPQRSTUVWXYZ");
@@ -365,7 +384,8 @@ export async function ssAcct(obj, req, h, action, now) {
   if (action === "me") {
     const cr = a.cwr, cg = await cwClaim(st, a, now); if (a.cwr !== cr) await st.put("a:" + a.id, a);
     const v = view(a, now, CC), c = CUR[CC]; if (cg) v.cwg = cg;
-    { const f = String(b.fid || "").replace(/\D/g, "").slice(0, 8); if (f.length === 8 && !a.cl) { const L = ((await st.get("cli:" + f)) || []).filter(x => now - x.t < 7 * 86400); if (L.length) v.cli = L.length; } }
+    if (b.nm != null && !ngBad(String(b.nm)) && await pnReg(st, a, String(b.nm).replace(/[<>&"'\n\r]/g, "").slice(0, 12), b.fid)) await st.put("a:" + a.id, a);
+    { const f = String(b.fid || "").replace(/\D/g, "").slice(0, 8); if (f.length === 8) { const L = ((await st.get("cli:" + f)) || []).filter(x => now - x.t < 7 * 86400); if (L.length) v.cli = L.length; } }
     if (c && CC !== "JP") { const r = await fxGet(st, now); if (r && r[c]) v.fx = { c, r: r[c] }; }
     return J(v);
   }
@@ -394,6 +414,11 @@ export async function ssAcct(obj, req, h, action, now) {
     await st.put("c:" + code, { id: a.id, ph: await sha(code + ":" + pw), t: now });
     a.code = code; await st.put("a:" + a.id, a);
     return J({ code });
+  }
+  if (action === "nm_set") {   // 名前を決める・変える：ほかの人が使っていたら断る
+    const nm = String(b.nm || "").replace(/[<>&"'\n\r]/g, "").trim().slice(0, 12); if (!nm || ngBad(nm)) return J({ err: "name" }, 400);
+    if (await pnTaken(st, a, nm)) return J({ err: "taken" }, 409);
+    await pnReg(st, a, nm, b.fid); a.nm = nm; await st.put("a:" + a.id, a); return J({ ok: 1, nm });
   }
   if (action === "age") {
     if (a.age) return J(view(a, now, CC));
@@ -438,7 +463,7 @@ export async function ssAcct(obj, req, h, action, now) {
           war.my = a.cww && a.cww.wk === W.wk ? (a.cww.cid === c.id ? a.cww.n : -1) : 0;
         }
       }
-      return out(c, { q: a.clq || "", war, wm, wk, cwg: got, inv: c ? [] : (await invGet(myFid)).map(x => ({ cid: x.cid, n: x.n, em: x.em, by: x.by })) });
+      return out(c, { q: a.clq || "", war, wm, wk, cwg: got, inv: (await invGet(myFid)).filter(x => !c || x.cid !== c.id).map(x => ({ cid: x.cid, n: x.n, em: x.em, by: x.by, msg: x.msg || "" })) });
     }
     if (action === "cl_list") {
       const I = (await st.get("clidx")) || {}, q = cs(b.q, 12).toLowerCase();
@@ -468,6 +493,14 @@ export async function ssAcct(obj, req, h, action, now) {
       return J({ gem: a.gem | 0, clan: { id: c.id, n: c.n, em: c.em, jm: c.jm, rs: c.rs, ds: c.ds, ic: c.ic, r: 2, mem: [{ k: m.k, nm, r: 2, rt: m.rt, ch, fid: myFid, me: 1, on: "on" }], req: [] } });
     }
     if (action === "cl_join") {
+      if (c && b.sw && b.inv && b.cid && String(b.cid) !== c.id) {   // 勧誘を受けて、いまのクランから移る
+        const t0 = await st.get("cl:" + String(b.cid).slice(0, 12)); if (!t0) return J({ err: "none" }, 404);
+        if (t0.mem.length >= CMAX) return J({ err: "full" }, 409);
+        if (!(await invGet(myFid)).some(x => x.cid === t0.id)) return J({ err: "invite" }, 403);
+        c.mem = c.mem.filter(m => m.id !== a.id); delete a.cl;
+        if (!c.mem.length) await dropC(c); else { if (role === 2) { const nx = c.mem.filter(m => m.r === 1).sort((x, y) => x.t - y.t)[0] || c.mem.slice().sort((x, y) => x.t - y.t)[0]; nx.r = 2; } await saveC(c); }
+        c = null;
+      }
       if (c) return J({ err: "in" }, 409);
       let t = b.cid ? await st.get("cl:" + String(b.cid).slice(0, 12)) : null;
       const code = cs(b.ic, 8).toUpperCase();
@@ -499,7 +532,7 @@ export async function ssAcct(obj, req, h, action, now) {
       if (c.mem.length >= CMAX) return J({ err: "full" }, 409);
       if (a.civT && now - a.civT < 2) return J({ err: "fast" }, 429);
       a.civT = now; await st.put("a:" + a.id, a);
-      const L = (await invGet(to)).filter(x => x.cid !== c.id).slice(-9); L.push({ cid: c.id, n: c.n, em: c.em, by: nm, t: now }); await st.put("cli:" + to, L);
+      const L = (await invGet(to)).filter(x => x.cid !== c.id).slice(-9); const msg = cs(b.msg, 60); L.push({ cid: c.id, n: c.n, em: c.em, by: nm, t: now, msg: ngBad(msg) ? "" : msg }); await st.put("cli:" + to, L);
       return J({ ok: 1 });
     }
     if (action === "cl_leave") {
