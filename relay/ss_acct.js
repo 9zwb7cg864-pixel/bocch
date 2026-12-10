@@ -821,6 +821,7 @@ export async function ssAcct(obj, req, h, action, now) {
       return J({ ...view(a, now, CC), d });
     }
     if (m.length < 8 || !op || op === a.id) return J({ err: "bad" }, 400);
+    { const rfx = await st.get("rf:" + m); if (rfx && (rfx.w || rfx.v)) return J({ ...view(a, now, CC) }); }   // 途中抜けでもう決着した試合は、二重に数えない
     const mk = "rm:" + m, r = await st.get(mk);
     if (!r || now - r.t > 900) { await st.put(mk, { id: a.id, op, win, t: now }); await st.put("a:" + a.id, a); return J({ ...view(a, now, CC), wait: 1 }); }
     await st.delete(mk); await st.delete("rf:" + m);   // ふつうに終わった試合は、途中抜けの申し出を受け付けない
