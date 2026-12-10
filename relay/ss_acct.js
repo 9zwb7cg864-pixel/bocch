@@ -94,6 +94,7 @@ function ngSafe(s,d){return ngBad(s)?(d||"ソーセージ"):s;}
 const SS_VER = 2;
 const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
+const RHB = new Map();   // 対戦中の合図：試合の番号 → { アカウント: { t: 最後に届いた時刻, g: 途切れに気づいた時刻 } }（メモリだけ）
 const SQ = new Map(), SQM = new Map(), SQT = new Map();   // シングルスのランダムマッチの列：待っている人、決まった組み合わせ、待ち始めた時刻（メモリだけ）
 const DQ = new Map(), DQM = new Map();   // ダブルスのランダムマッチ：待っている人と、決まった組み合わせ（メモリだけ）   // オンライン表示・預かりの有無（メモリだけ）
 const jstDay = now => new Date(now * 1000 + 9 * 3600e3).toISOString().slice(0, 10);
@@ -221,6 +222,14 @@ export async function ssAcct(obj, req, h, action, now) {
     } catch (e) { return J({ ice: [], why: "ex" }); }
   }
   // ---- フレンド：申請・承認・さそいの預かり、オンライン表示（端末どうしの直接接続に頼らない）----
+  if (action === "rhb") {   // 対戦中の合図（5秒おき）。届いた間隔が11秒を超えたら「途切れた」と記録する
+    const m = String(b.m || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 24), id = String(b.id || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 20);
+    if (m.length < 8 || !id) return J({ err: "bad" }, 400);
+    let h = RHB.get(m); if (!h) { if (RHB.size > 4000) { for (const [k, v] of RHB) if (now - (v._t || 0) > 600) RHB.delete(k); } h = {}; RHB.set(m, h); }
+    h._t = now; const x = h[id] || (Object.keys(h).length <= 3 ? (h[id] = { t: now, g: 0 }) : null);
+    if (x) { if (now - x.t > 11) x.g = now; x.t = now; }
+    return J({ ok: 1 });
+  }
   if (action === "online") { const c = { all: 0 }; for (const [, v] of PRES) if (now - v[0] < 75) { c.all++; c[v[1]] = (c[v[1]] | 0) + 1; } return J(c); }   // いまゲームを開いている人数（フレンドの見張りの知らせから数える）
   if (action === "flogr") { const o = {}; for (let i = 0; i < 2; i++) { const d = jstDay(now - i * 86400); o[d] = (await st.get("flog:" + d)) || {}; } return J(o); }   // 接続失敗の数（中身は数だけ）
   if (action === "freq" || action === "fpull" || action === "fsync" || action === "flog") {
@@ -821,10 +830,16 @@ export async function ssAcct(obj, req, h, action, now) {
     if (!r || !r.b || (r.a !== a.id && r.b !== a.id) || now - r.t > 3600) return J({ err: "no" }, 404);
     if (r.v) return J({ ...view(a, now, CC), void: 1 });
     if (r.w) return J({ ...view(a, now, CC), d: r.w === a.id ? r.d : -r.d, cap: r.d ? 0 : 1 });
-    if (!r.c) { r.c = { id: a.id, t: now }; await st.put(k, r); return J({ wait: 1 }); }
-    if (r.c.id !== a.id && now - r.c.t <= 12) { r.v = 1; await st.put(k, r); return J({ ...view(a, now, CC), void: 1 }); }
-    if (r.c.id === a.id && now - r.c.t < 8) return J({ wait: 1 });
-    const wid = r.c.id, lid = wid === r.a ? r.b : r.a, o = await st.get("a:" + (wid === a.id ? lid : wid));
+    // どちらが抜けたかは、申し出の早さではなく「サーバーへの合図（rhb、5秒おき）が途切れていたか」で決める。
+    // 回線を切った側は、その間サーバーにも合図を送れない。切られた側は送り続けている
+    const hb = RHB.get(m) || {}, bad = x => !x || now - x.t > 12 || (x.g > 0 && now - x.g < 45), oid = r.a === a.id ? r.b : r.a;
+    if (bad(hb[a.id])) return J({ ...view(a, now, CC), void: 1, self: 1 });   // 自分の合図が途切れていた：勝ちは付かない（相手が申し出れば相手の勝ち）
+    if (!bad(hb[oid])) {   // どちらもサーバーとはつながっている：相手の合図が途切れるか少し待つ。16秒たっても元気なら、端末どうしの通信だけの不調として無効
+      if (!r.c || r.c.id !== a.id) { if (!r.c) { r.c = { id: a.id, t: now }; await st.put(k, r); } return J({ wait: 1 }); }
+      if (now - r.c.t < 16) return J({ wait: 1 });
+      r.v = 1; await st.put(k, r); return J({ ...view(a, now, CC), void: 1 });
+    }
+    const wid = a.id, lid = oid, o = await st.get("a:" + oid);
     if (!o) return J({ err: "no op" }, 404);
     season(o, now);
     const fpk = "rw:" + day + ":" + wid + ">" + lid, fpn = (await st.get(fpk)) | 0;
