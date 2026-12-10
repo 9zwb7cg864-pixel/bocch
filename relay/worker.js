@@ -182,7 +182,7 @@ export class Topic extends DurableObject {
     const old = this.peerFind(id);
     if (old) {
       const oa = old.deserializeAttachment() || {};
-      if (oa.k !== tk && this.peerAlive(old, nowMs)) {
+      if (oa.k !== tk && this.peerAlive(old, nowMs) && !this.slotDone(old, nowMs)) {
         this.ctx.acceptWebSocket(server); server.serializeAttachment({ x: 1 });
         server.send(JSON.stringify({ type: "ID-TAKEN", payload: { msg: "ID is taken" } })); server.close(1008, "id taken");
         return new Response(null, { status: 101, webSocket: client });
@@ -190,15 +190,19 @@ export class Topic extends DurableObject {
       try { old.serializeAttachment({ x: 1 }); old.close(1000, "replaced"); } catch (e) {}
     }
     this.ctx.acceptWebSocket(server, ["p:" + id]);
-    server.serializeAttachment({ p: id, k: tk, t: nowMs });
+    server.serializeAttachment({ p: id, k: tk, t: nowMs, c: nowMs });
     server.send(JSON.stringify({ type: "OPEN" }));
     return new Response(null, { status: 101, webSocket: client });
   }
+  // ランダムマッチの待ち合わせ枠（r0〜r5）：待つのは最長30秒なので、取ってから60秒たった枠は試合中。
+  // 試合中の通信に仲介は要らないので、枠を空けて次の人が使えるようにする（空けないと、試合中の人で6枠が埋まって誰もマッチしなくなる）
+  slotDone(ws, nowMs) { const a = ws.deserializeAttachment() || {}; return /^tsuyoi-badminton-r[0-5]$/.test(a.p || "") && nowMs - (a.c || a.t || 0) > 60000; }
   peerMsg(ws, a, msg) {
     if (typeof msg !== "string" || msg.length > 65536) return;
     let m; try { m = JSON.parse(msg); } catch (e) { return; }
     if (!m || typeof m.dst !== "string" || !["OFFER", "ANSWER", "CANDIDATE", "LEAVE"].includes(m.type)) return;
-    const to = this.peerFind(m.dst);
+    let to = this.peerFind(m.dst);
+    if (to && m.type === "OFFER" && this.slotDone(to, Date.now())) { try { to.serializeAttachment({ x: 1 }); to.close(1000, "slot freed"); } catch (e) {} to = null; }
     if (to) { try { to.send(JSON.stringify({ type: m.type, src: a.p, dst: m.dst, payload: m.payload })); return; } catch (e) {} }
     // 相手がいない：つなぎ始めの合図（OFFER）のときだけ「相手が見つからない」を返す
     if (m.type === "OFFER") { try { ws.send(JSON.stringify({ type: "EXPIRE", src: m.dst, dst: a.p })); } catch (e) {} }
