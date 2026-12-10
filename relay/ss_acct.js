@@ -193,7 +193,7 @@ function view(a, now, cc = "") {
     pass, passEnd: (a.pass && a.pass.end) | 0, passCancel: !!(a.pass && a.pass.cancel),
     chars: a.chars || [], gear: a.gear || {}, sr: a.spent >= SR_LINE && !a.srGot ? 1 : 0,
     daily: a.dDay === day ? 1 : 0, streak: a.streak | 0, mission: a.mDay === day ? 1 : 0, rank: a.rank | 0,
-    code: a.code ? 1 : 0, of: offers(day), p: a.p || null, pt: a.pt | 0, links: Object.keys(SS_LINKS).length && !NO_SELL.includes(cc) ? 1 : 0,
+    code: a.code ? 1 : 0, of: offers(day), p: a.p || null, pt: a.pt | 0, pd: a.pd || "", links: Object.keys(SS_LINKS).length && !NO_SELL.includes(cc) ? 1 : 0,
     xc: xCode(a.id), xg: a.xg ? 1 : 0, xs: a.xsDay === day ? 1 : 0,
     rt: a.rt || RT0, rw: a.rw | 0, rl: a.rl | 0, rs: seaN(now), rend: seaEnd(seaN(now)), bpu: a.bpu === seaN(now) ? 1 : 0, cht: a.cht | 0, gtk: a.gtk | 0, bpc: a.bpc && a.bpc.s === seaN(now) ? a.bpc : null, rrew: a.rrew || null, drt: a.drt || RT0, drw: a.drw | 0, drl: a.drl | 0, drrew: a.drrew || null,
     rg: seaOn(cc) ? "sea" : "", cc, rfn: a.rfn | 0,
@@ -288,7 +288,7 @@ export async function ssAcct(obj, req, h, action, now) {
       const before = { gem: t.gem | 0, gear: Object.fromEntries(Object.entries(t.gear || {}).map(([k, v]) => [k, (v || []).length])) };
       t.gear = {}; if (b.gem != null) t.gem = Math.max(0, Math.min(999999, b.gem | 0));
       if (t.p && t.p["ss-prof"]) { try { const pr = JSON.parse(t.p["ss-prof"]); pr.rk = { own: { 0: 1 }, eq: 0 }; if (pr.gr) for (const k of Object.keys(pr.gr)) pr.gr[k] = { own: { 0: 1 }, eq: 0 }; t.p["ss-prof"] = JSON.stringify(pr); } catch (e) {} }
-      t.pt = now; (t.adj = t.adj || []).push({ t: now, gear: "clear", gem: t.gem, why: "owner test" }); t.adj = t.adj.slice(-20);
+      t.pt = now; t.pd = "srv"; (t.adj = t.adj || []).push({ t: now, gear: "clear", gem: t.gem, why: "owner test" }); t.adj = t.adj.slice(-20);
       await st.put("a:" + t.id, t);
       return J({ id: t.id, nm: t.nm || "", before, after: { gem: t.gem, gear: 0 }, chars: t.chars || [] });
     }
@@ -504,7 +504,7 @@ export async function ssAcct(obj, req, h, action, now) {
   if (action === "save") {
     const p = b.p; if (!p || typeof p !== "object") return J({ err: "bad" }, 400);
     if (JSON.stringify(p).length > 32000) return J({ err: "too large" }, 413);
-    a.p = p; a.pt = now; await st.put("a:" + a.id, a); return J({ ok: 1, pt: now });
+    a.p = p; a.pt = now; a.pd = String(b.dv || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 16); await st.put("a:" + a.id, a); return J({ ok: 1, pt: now });   // pd：どの端末が保存したか（自分の保存を読み込み直さないため）
   }
   if (action === "code") {
     const pw = String(b.pw || ""); if (pw.length < 4 || pw.length > 32) return J({ err: "pw" }, 400);
