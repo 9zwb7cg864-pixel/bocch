@@ -279,6 +279,30 @@ export async function ssAcct(obj, req, h, action, now) {
     const d0 = jstDay(now), d1 = jstDay(now - 86400), f = m => Object.entries(m || {}).map(([k, v]) => ({ k, ...v })).sort((x, y) => y.n - x.n);
     return J({ today: f(await st.get("sus:" + d0)), yday: f(await st.get("sus:" + d1)), ff: { today: (await st.get("ffs:" + d0)) || {}, yday: (await st.get("ffs:" + d1)) || {} } });
   }
+  if (action === "ofind" || action === "ocode") {   // 持ち主：アカウントを名前で探す／そのアカウントの引き継ぎコードを作る（本人確認はDMで持ち主がする）
+    const c = String(b.code || "").trim().toLowerCase(), d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ss-owner:" + c));
+    if (!c || [...new Uint8Array(d)].map(x => x.toString(16).padStart(2, "0")).join("") !== MAIL_OWNH) { await new Promise(r => setTimeout(r, 300)); return J({ err: "auth" }, 401); }
+    if (action === "ocode") {
+      const t = await st.get("a:" + String(b.id || "")); if (!t) return J({ err: "none" }, 404);
+      const pw = String(b.pw || ""); if (pw.length < 4 || pw.length > 32) return J({ err: "pw" }, 400);
+      if (t.code) await st.delete("c:" + t.code);
+      let code; do { code = rnd(10, CODE_A); } while (await st.get("c:" + code));
+      await st.put("c:" + code, { id: t.id, ph: await sha(code + ":" + pw), t: now });
+      t.code = code; await st.put("a:" + t.id, t);
+      return J({ code, id: t.id });
+    }
+    const q = String(b.q || "").trim().toLowerCase(); if (!q) return J({ err: "bad" }, 400);
+    const hit = []; let start = "", n = 0;
+    for (let g = 0; g < 200; g++) {
+      const m = await st.list({ prefix: "a:", startAfter: g ? start : undefined, limit: 500 }); if (!m.size) break;
+      for (const [k, v] of m) { start = k; n++; try {
+        const pr = v && v.p && v.p["ss-prof"] ? JSON.parse(v.p["ss-prof"]) : null, nm = String(v.nm || ""), pn = String(pr && pr.name || "");
+        if (nm.toLowerCase().includes(q) || pn.toLowerCase().includes(q)) hit.push({ id: v.id, nm, pnm: pn, fid: pr && pr.fid || "", lv: pr && pr.lv || 0, coin: pr && pr.coin || 0, rt: v.rt, rw: v.rw | 0, rl: v.rl | 0, gem: v.gem | 0, spent: v.spent | 0, buys: (v.log || []).map(x => [x.t, x.pack, x.yen]), made: v.t || 0, pt: v.pt | 0, devs: (v.shs || []).length });
+      } catch (e) {} }
+      if (m.size < 500) break;
+    }
+    return J({ n, hit: hit.slice(0, 40) });
+  }
   if (action === "fwho") {   // 持ち主：フレンドID（8けた）から、そのアカウントを探す（預けたプロフィールの中のIDで探す）
     const c = String(b.code || "").trim().toLowerCase(), d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ss-owner:" + c));
     if (!c || [...new Uint8Array(d)].map(x => x.toString(16).padStart(2, "0")).join("") !== MAIL_OWNH) { await new Promise(r => setTimeout(r, 300)); return J({ err: "auth" }, 401); }
