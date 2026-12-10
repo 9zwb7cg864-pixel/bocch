@@ -192,7 +192,7 @@ function view(a, now, cc = "") {
     daily: a.dDay === day ? 1 : 0, streak: a.streak | 0, mission: a.mDay === day ? 1 : 0, rank: a.rank | 0,
     code: a.code ? 1 : 0, of: offers(day), p: a.p || null, pt: a.pt | 0, links: Object.keys(SS_LINKS).length && !NO_SELL.includes(cc) ? 1 : 0,
     xc: xCode(a.id), xg: a.xg ? 1 : 0, xs: a.xsDay === day ? 1 : 0,
-    rt: a.rt || RT0, rw: a.rw | 0, rl: a.rl | 0, rs: seaN(now), rend: seaEnd(seaN(now)), bpu: a.bpu === seaN(now) ? 1 : 0, bpc: a.bpc && a.bpc.s === seaN(now) ? a.bpc : null, rrew: a.rrew || null, drt: a.drt || RT0, drw: a.drw | 0, drl: a.drl | 0, drrew: a.drrew || null,
+    rt: a.rt || RT0, rw: a.rw | 0, rl: a.rl | 0, rs: seaN(now), rend: seaEnd(seaN(now)), bpu: a.bpu === seaN(now) ? 1 : 0, cht: a.cht | 0, bpc: a.bpc && a.bpc.s === seaN(now) ? a.bpc : null, rrew: a.rrew || null, drt: a.drt || RT0, drw: a.drw | 0, drl: a.drl | 0, drrew: a.drrew || null,
     rg: seaOn(cc) ? "sea" : "", cc, rfn: a.rfn | 0,
   };
 }
@@ -756,7 +756,7 @@ export async function ssAcct(obj, req, h, action, now) {
       if (a.gear && a.gear[o.kind] && a.gear[o.kind].includes(o.id)) return J({ err: "have" }, 409);
       if ((a.gem | 0) < o.price) return J({ err: "gem", need: o.price - (a.gem | 0) }, 402);
       a.gem -= o.price; a.gear = a.gear || {}; (a.gear[o.kind] = a.gear[o.kind] || []).push(o.id); return put(); }
-    if (kind === "ch") { if (!CHARS.includes(k)) return J({ err: "bad" }, 400); if (CH_SOON.includes(k)) return J({ err: "soon" }, 403); if ((a.chars || []).includes(k)) return J({ err: "have" }, 409); cost = CHAR_GEM; }
+    if (kind === "ch") { if (!CHARS.includes(k)) return J({ err: "bad" }, 400); if (CH_SOON.includes(k)) return J({ err: "soon" }, 403); if ((a.chars || []).includes(k)) return J({ err: "have" }, 409); if (b.tk) { if ((a.cht | 0) < 1) return J({ err: "tk" }, 402); a.cht = (a.cht | 0) - 1; (a.chars = a.chars || []).push(k); return put(); } cost = CHAR_GEM; }   // キャラ引換券なら、ジェムを使わずに解放
     else if (SS_GEAR[kind]) { if (now >= GEAR_DIRECT_END) return J({ err: "ended" }, 410); const r = SS_GEAR[kind][k]; if (!r) return J({ err: "bad" }, 400); if (a.gear && a.gear[kind] && a.gear[kind].includes(k)) return J({ err: "have" }, 409); cost = GEAR_GEM[r]; }
     else return J({ err: "bad" }, 400);
     if ((a.gem | 0) < cost) return J({ err: "gem", need: cost - (a.gem | 0) }, 402);
@@ -941,11 +941,12 @@ export async function ssAcct(obj, req, h, action, now) {
   if (action === "bpc") {   // バトルパス：段のジェムを受け取る（1段1回。有料の列はアップグレードしたシーズンだけ）。コインはゲーム側
     const t = b.t | 0, row = b.row === "p" ? "p" : "f", sn = seaN(now);
     const g = row === "f" ? ([10, 20, 30, 40].includes(t) ? 5 : t === 50 ? 50 : 0) : (t === 50 ? 390 : t >= 5 && t < 50 && t % 5 === 0 ? 40 : 0);
-    if (t < 1 || t > 50 || !g) return J({ err: "bad" }, 400);
+    const tk = row === "p" && t === 42 ? 1 : 0;   // キャラ引換券
+    if (t < 1 || t > 50 || (!g && !tk)) return J({ err: "bad" }, 400);
     if (row === "p" && a.bpu !== sn) return J({ err: "locked" }, 403);
     if (!a.bpc || a.bpc.s !== sn) a.bpc = { s: sn, f: [], p: [] };
     if (a.bpc[row].includes(t)) return J({ ...view(a, now, CC), err: "have" }, 409);
-    a.bpc[row].push(t); a.gem = (a.gem | 0) + g; return put();
+    a.bpc[row].push(t); a.gem = (a.gem | 0) + g; if (tk) a.cht = (a.cht | 0) + 1; return put();
   }
   if (action === "srack") { if (a.spent >= SR_LINE) a.srGot = 1; return put(); }
   return J({ err: "not found" }, 404);
