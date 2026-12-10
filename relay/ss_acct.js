@@ -137,6 +137,14 @@ async function pnReg(st, a, nm, fid) {
 }
 const clWkId = now => Math.floor((now + 9 * 3600 - 4 * 86400) / (7 * 86400));   // 月曜0:00（日本時間）で切り替わる週
 async function clWk(st, x, now) { if (!x.cl) return; const k = "clk:" + clWkId(now) + ":" + x.cl, T = (await st.get(k)) || {}; T[x.id] = (T[x.id] | 0) + 1; await st.put(k, T); }
+// 見張り：同じ人が同じ相手に1日に何度も勝っている組み合わせを記録する（サブ端末でのレート上げの疑い。止めはしない）
+async function susNote(st, day, W_, L_, n, now) {
+  if (n < SUS_N) return;
+  const k = "sus:" + day, m = (await st.get(k)) || {};
+  m[W_.id + ">" + L_.id] = { n, w: W_.nm || "", l: L_.nm || "", wr: W_.rt | 0, lr: L_.rt | 0, t: now };
+  const ks = Object.keys(m); if (ks.length > 300) ks.sort((p, q) => m[p].n - m[q].n).slice(0, ks.length - 300).forEach(x => delete m[x]);
+  await st.put(k, m);
+}
 async function cwWin(st, x, now) {
   await clWk(st, x, now);
   const W = cwInfo(now); if (!W.on || !x.cl) return;
@@ -153,7 +161,7 @@ async function cwClaim(st, a, now) {
   if (cwRes(await cwTally(st, c.wk, c.cid), await cwTally(st, c.wk, op[0])) < 0) return 0;
   a.gem = (a.gem | 0) + CW_GEM; return CW_GEM;
 }
-const RT0 = 1000, RK = 32, PAIR_MAX = 3;   // 同じ人が同じ相手に勝ってレートが動くのは1日に何回までか（サブ端末に勝ち続けてレートを上げるのを防ぐ）
+const RT0 = 1000, RK = 32, PAIR_MAX = Infinity, SUS_N = 5;   // レートは毎回動かす（上限なし）。同じ人が同じ相手に1日 SUS_N 回以上勝ったら、見張りの一覧（sus）に記録する
 const RBAND = [[1600, 100], [1400, 50], [1200, 20], [1100, 10]];
 function season(a, now) {
   const s = seaN(now); if (a.rs === s) return false;
@@ -253,6 +261,12 @@ export async function ssAcct(obj, req, h, action, now) {
   }
   // ---- 新キャラ案の募集（sausagesmash.com/chara/ から）。送るのは誰でも、一覧・選ぶ・消すは持ち主の合言葉だけ ----
   // ---- メール（運営からのお知らせ）：持ち主が送る・一覧・消す ----
+  if (action === "sus") {   // 持ち主：見張りの一覧（今日ときのう）
+    const c = String(b.code || "").trim().toLowerCase(), d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ss-owner:" + c));
+    if (!c || [...new Uint8Array(d)].map(x => x.toString(16).padStart(2, "0")).join("") !== MAIL_OWNH) { await new Promise(r => setTimeout(r, 300)); return J({ err: "auth" }, 401); }
+    const d0 = jstDay(now), d1 = jstDay(now - 86400), f = m => Object.entries(m || {}).map(([k, v]) => ({ k, ...v })).sort((x, y) => y.n - x.n);
+    return J({ today: f(await st.get("sus:" + d0)), yday: f(await st.get("sus:" + d1)) });
+  }
   if (action === "msend" || action === "mlist" || action === "mdel") {
     const c = String(b.code || "").trim().toLowerCase(), d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ss-owner:" + c));
     if (!c || [...new Uint8Array(d)].map(x => x.toString(16).padStart(2, "0")).join("") !== MAIL_OWNH) { await new Promise(r => setTimeout(r, 300)); return J({ err: "auth" }, 401); }
@@ -632,8 +646,7 @@ export async function ssAcct(obj, req, h, action, now) {
     const cand = [];
     for (const v of SQ.values()) { if (v.id === a.id) continue; const w = Math.max(now - me.t0, now - v.t0), d = Math.abs(v.rt - me.rt); if (w < 12 && d > 120 + 80 * w) continue; cand.push([d, v, w]); }
     cand.sort((x, y) => x[0] - y[0]);
-    let best = null;   // レートの近い順に見る。どちらかが今日もう3勝している相手はなるべく避け、12秒待ってほかにいなければ組む
-    for (const c of cand.slice(0, 5)) { const o = c[1].id, capd = ((await st.get("rw:" + day + ":" + a.id + ">" + o)) | 0) >= PAIR_MAX || ((await st.get("rw:" + day + ":" + o + ">" + a.id)) | 0) >= PAIR_MAX; if (!capd || c[2] >= 12) { best = c; break; } }
+    const best = cand[0] || null;
     if (best) {
       const o = best[1], code = "s" + rnd(9, ID_A).toLowerCase();
       SQ.delete(a.id); SQ.delete(o.id); SQT.delete(a.id); SQT.delete(o.id);
@@ -815,7 +828,6 @@ export async function ssAcct(obj, req, h, action, now) {
     if (!o) return J({ err: "no op" }, 404);
     season(o, now);
     const fpk = "rw:" + day + ":" + wid + ">" + lid, fpn = (await st.get(fpk)) | 0;
-    if (fpn >= PAIR_MAX) { r.w = wid; r.d = 0; await st.put(k, r); return J({ ...view(a, now, CC), d: 0, cap: 1 }); }   // 同じ相手とは1日の上限まで
     await st.put(fpk, fpn + 1);
     const W_ = wid === a.id ? a : o, L_ = wid === a.id ? o : a, rw = W_.rt || RT0, rl = L_.rt || RT0;
     const d = Math.max(1, Math.round(RK * (1 - 1 / (1 + Math.pow(10, (rl - rw) / 400)))));
@@ -825,6 +837,7 @@ export async function ssAcct(obj, req, h, action, now) {
     for (const x of [a, o]) lb[x.id] = [x.rt, x.nm || "", x.ch || "", x.rw | 0, x.rl | 0];
     const ks = Object.keys(lb); if (ks.length > 1600) { ks.sort((p, q) => lb[q][0] - lb[p][0]).slice(1500).forEach(kk => delete lb[kk]); }
     await st.put(lk, lb);
+    await susNote(st, day, W_, L_, fpn + 1, now);
     r.w = wid; r.d = d; await st.put(k, r);
     await st.put("a:" + o.id, o); await st.put("a:" + a.id, a);
     return J({ ...view(a, now, CC), d: wid === a.id ? d : -d });
@@ -863,7 +876,7 @@ export async function ssAcct(obj, req, h, action, now) {
       d = Math.max(1, Math.round(RK * (1 - 1 / (1 + Math.pow(10, (rl - rw) / 400)))));
       W_.rt = rw + d; L_.rt = Math.max(0, rl - d); W_.rw = (W_.rw | 0) + 1; L_.rl = (L_.rl | 0) + 1;
       await cwWin(st, W_, now);
-      await st.put(pk, pn + 1);
+      await st.put(pk, pn + 1); await susNote(st, day, W_, L_, pn + 1, now);
       const lk = "lb:" + seaN(now), lb = (await st.get(lk)) || {};
       for (const x of [a, o]) lb[x.id] = [x.rt, x.nm || "", x.ch || "", x.rw | 0, x.rl | 0];
       const ks = Object.keys(lb); if (ks.length > 1600) { ks.sort((p, q) => lb[q][0] - lb[p][0]).slice(1500).forEach(k => delete lb[k]); }
