@@ -895,14 +895,15 @@ export async function ssAcct(obj, req, h, action, now) {
     if (r.w) return J({ ...view(a, now, CC), d: r.w === a.id ? r.d : r.p === a.id ? 0 : -r.d, prot: r.p === a.id ? 1 : 0, cap: r.d ? 0 : 1 });
     // どちらが抜けたかは、申し出の早さではなく「サーバーへの合図（rhb、5秒おき）が途切れていたか」で決める。
     // 回線を切った側は、その間サーバーにも合図を送れない。切られた側は送り続けている
-    const hb = RHB.get(m) || {}, bad = x => !x || now - x.t > 12 || (x.g > 0 && now - x.g < 45), oid = r.a === a.id ? r.b : r.a;
+    const hb = RHB.get(m) || {}, stale = x => !!x && now - x.t > 12, oid = r.a === a.id ? r.b : r.a;   // 「切った」のは、いま合図が止まっている人だけ（過去の一瞬の途切れや、サーバーの入れかえで記録が消えたことでは決めない）
     // 何が起きたかの集計（日ごと）：あとで「切っていないのに負け」が出ていないかを数字で確かめるため
     const ffc = async w => { try { const fk = "ffs:" + day, f = (await st.get(fk)) || {}; f[w] = (f[w] | 0) + 1; await st.put(fk, f); } catch (e) {} };
-    if (bad(hb[a.id])) { await ffc(!hb[a.id] ? "self_nohb" : "self"); return J({ ...view(a, now, CC), void: 1, self: 1 }); }   // 自分の合図が途切れていた：勝ちは付かない（相手が申し出れば相手の勝ち）
+    { const me = hb[a.id] || (hb[a.id] = { t: now, g: 0 }); me.t = now; if (!RHB.has(m)) RHB.set(m, hb); }   // 申し出てきた人は、いまここにいる（申し出も合図として数える）
     // どちらが切ったか分からない時（両方ともサーバーとはつながっている／記録が無い）は、無効にせず、その時の点数で決める。
     // 少し待って（相手の合図が途切れれば、ふつうに相手の負け）、16秒たっても分からなければ：点数が上の側の勝ち、同点ならサーブ権を持っていた側の勝ち
     let wid = a.id, lid = oid, prot = 0;
-    if (!hb[oid] || !bad(hb[oid])) {
+    const opCut = stale(hb[oid]) || (!hb[oid] && hb[a.id] && r.c && r.c.id === a.id && now - r.c.t >= 16);   // 相手の合図が止まっている／16秒待っても相手の記録だけ無い
+    if (!opCut) {
       if (!r.c || r.c.id !== a.id) { if (!r.c) { r.c = { id: a.id, t: now }; await st.put(k, r); } return J({ wait: 1 }); }
       if (now - r.c.t < 16) return J({ wait: 1 });
       const ma = hb[a.id] && hb[a.id].s ? { my: hb[a.id].s[0], op: hb[a.id].s[1], sv: hb[a.id].sv } : null, mo = hb[oid] && hb[oid].s ? { my: hb[oid].s[1], op: hb[oid].s[0], sv: hb[oid].sv ? 0 : 1 } : null;
@@ -912,7 +913,7 @@ export async function ssAcct(obj, req, h, action, now) {
       const aw = sc.my > sc.op || (sc.my === sc.op && sc.sv);
       if (!aw) { wid = oid; lid = a.id; } prot = 1;   // どちらが切ったか分からない時は、点数が下だった側もレートは減らさない（残った側を守る。他の対戦ゲームと同じ）
       await ffc(sc.my === sc.op ? "score_serve" : "score");
-    } else await ffc(now - hb[oid].t > 12 ? "win_stopped" : "win_gap");
+    } else await ffc(hb[oid] ? "win_stopped" : "win_nohb");
     const o = await st.get("a:" + oid);
     if (!o) return J({ err: "no op" }, 404);
     season(o, now);
