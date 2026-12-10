@@ -162,7 +162,13 @@ function season(a, now) {
     a.rrew = { s: a.rs, rt, g, w: a.rw | 0, l: a.rl | 0 };
     a.rt = Math.round(RT0 + (rt - RT0) / 2);
   }
-  a.rs = s; a.rw = 0; a.rl = 0; return true;
+  if (a.rs && (a.drw | 0) + (a.drl | 0) > 0) {   // ダブルス専用のレートも同じ決まり
+    const rt = a.drt || RT0, g = (RBAND.find(x => rt >= x[0]) || [0, 0])[1];
+    if (g) a.gem = (a.gem | 0) + g;
+    a.drrew = { s: a.rs, rt, g, w: a.drw | 0, l: a.drl | 0 };
+    a.drt = Math.round(RT0 + (rt - RT0) / 2);
+  }
+  a.rs = s; a.rw = 0; a.rl = 0; a.drw = 0; a.drl = 0; return true;
 }
 
 function view(a, now, cc = "") {
@@ -175,7 +181,7 @@ function view(a, now, cc = "") {
     daily: a.dDay === day ? 1 : 0, streak: a.streak | 0, mission: a.mDay === day ? 1 : 0, rank: a.rank | 0,
     code: a.code ? 1 : 0, of: offers(day), p: a.p || null, pt: a.pt | 0, links: Object.keys(SS_LINKS).length && !NO_SELL.includes(cc) ? 1 : 0,
     xc: xCode(a.id), xg: a.xg ? 1 : 0, xs: a.xsDay === day ? 1 : 0,
-    rt: a.rt || RT0, rw: a.rw | 0, rl: a.rl | 0, rs: seaN(now), rend: seaEnd(seaN(now)), rrew: a.rrew || null,
+    rt: a.rt || RT0, rw: a.rw | 0, rl: a.rl | 0, rs: seaN(now), rend: seaEnd(seaN(now)), rrew: a.rrew || null, drt: a.drt || RT0, drw: a.drw | 0, drl: a.drl | 0, drrew: a.drrew || null,
     rg: seaOn(cc) ? "sea" : "", cc, rfn: a.rfn | 0,
   };
 }
@@ -612,7 +618,7 @@ export async function ssAcct(obj, req, h, action, now) {
     const got = DQM.get(a.id); if (got) { DQM.delete(a.id); return J({ m: got }); }
     for (const [k, v] of DQ) if (now - v.t > 8) DQ.delete(k);
     const prev = DQ.get(a.id);
-    DQ.set(a.id, { id: a.id, g, gn, rt: a.rt || RT0, nm: nmq, t: now, t0: prev && prev.g === g ? prev.t0 : now });
+    DQ.set(a.id, { id: a.id, g, gn, rt: a.drt || RT0, nm: nmq, t: now, t0: prev && prev.g === g ? prev.t0 : now });
     const G = new Map(); for (const v of DQ.values()) { if (!G.has(v.g)) G.set(v.g, []); G.get(v.g).push(v); }
     const teams = [], solo = [];
     for (const L of G.values()) { const n = L[0].gn; if (L.length === n && L.every(x => x.gn === n)) { if (n === 2) teams.push(L); else solo.push(L[0]); } }
@@ -624,7 +630,7 @@ export async function ssAcct(obj, req, h, action, now) {
     if (best) {
       const [, A, B] = best, code = "q" + rnd(9, ID_A).toLowerCase(), seat = [[A[0], 0], [B[0], 1], [A[1], 2], [B[1], 3]], r = [null, null, null, null];
       for (const [x, q] of seat) r[q] = x.nm;
-      await st.put("dqx:" + code, { A: A.map(x => x.id), B: B.map(x => x.id), t: now, rp: {} });
+      await st.put("dqx:" + code, { A: A.map(x => x.id), B: B.map(x => x.id), t: now, rp: {}, pt: [A[0].gn === 2 && A[0].g === A[1].g ? 1 : 0, B[0].gn === 2 && B[0].g === B[1].g ? 1 : 0] });
       for (const [x, q] of seat) { DQ.delete(x.id); DQM.set(x.id, { code, seat: q, r, t: now }); }
       const me = DQM.get(a.id); if (me) { DQM.delete(a.id); return J({ m: me }); }
     }
@@ -644,13 +650,23 @@ export async function ssAcct(obj, req, h, action, now) {
     if (aw === bw || ra.some(v => v !== aw) || rb.some(v => v !== bw)) { x.done = 1; x.bad = 1; await st.put("dqx:" + code, x); await st.put("a:" + a.id, a); return J({ err: "mismatch", ...view(a, now, CC) }, 409); }
     const ids = [...x.A, ...x.B], acc = {};
     for (const i of ids) { const o = i === a.id ? a : await st.get("a:" + i); if (o) { if (o !== a) season(o, now); acc[i] = o; } }
-    const W = aw ? x.A : x.B, L = aw ? x.B : x.A, tr = T => T.reduce((t, i) => t + ((acc[i] && acc[i].rt) || RT0), 0) / T.length;
+    const W = aw ? x.A : x.B, L = aw ? x.B : x.A, tr = T => T.reduce((t, i) => t + ((acc[i] && acc[i].drt) || RT0), 0) / T.length;
     const d = Math.max(1, Math.round(RK * (1 - 1 / (1 + Math.pow(10, (tr(L) - tr(W)) / 400)))));
-    x.d = {}; const lk = "lb:" + seaN(now), lb = (await st.get(lk)) || {};
-    for (const i of W) { const o = acc[i]; if (!o) continue; o.rt = (o.rt || RT0) + d; o.rw = (o.rw | 0) + 1; x.d[i] = d; await cwWin(st, o, now); }
-    for (const i of L) { const o = acc[i]; if (!o) continue; o.rt = Math.max(0, (o.rt || RT0) - d); o.rl = (o.rl | 0) + 1; x.d[i] = -d; }
-    for (const o of Object.values(acc)) { lb[o.id] = [o.rt, o.nm || "", o.ch || "", o.rw | 0, o.rl | 0]; await st.put("a:" + o.id, o); }
+    x.d = {}; const lk = "lbd:" + seaN(now), lb = (await st.get(lk)) || {};
+    for (const i of W) { const o = acc[i]; if (!o) continue; o.drt = (o.drt || RT0) + d; o.drw = (o.drw | 0) + 1; x.d[i] = d; await cwWin(st, o, now); }
+    for (const i of L) { const o = acc[i]; if (!o) continue; o.drt = Math.max(0, (o.drt || RT0) - d); o.drl = (o.drl | 0) + 1; x.d[i] = -d; }
+    for (const o of Object.values(acc)) { lb[o.id] = [o.drt, o.nm || "", o.ch || "", o.drw | 0, o.drl | 0]; await st.put("a:" + o.id, o); }
     const ks = Object.keys(lb); if (ks.length > 1600) { ks.sort((p, q) => lb[q][0] - lb[p][0]).slice(1500).forEach(k => delete lb[k]); }
+    // パーティで組んだ2人組の順位表（表示だけ）。相手がパーティでなければ、相手2人のレートの平均を相手の強さとみる
+    const PT = x.pt || [0, 0], wP = aw ? PT[0] : PT[1], lP = aw ? PT[1] : PT[0];
+    if (wP || lP) {
+      const pk = "lbp:" + seaN(now), pl = (await st.get(pk)) || {}, pid = T => T.slice().sort().join("+"), pr = (T, isP) => isP && pl[pid(T)] ? pl[pid(T)][0] : isP ? RT0 : tr(T);
+      const sw = pr(W, wP), sl = pr(L, lP), dp = Math.max(1, Math.round(RK * (1 - 1 / (1 + Math.pow(10, (sl - sw) / 400)))));
+      const up = (T, dv, win) => { const k = pid(T), [i1, i2] = T.slice().sort(), o1 = acc[i1], o2 = acc[i2], v = pl[k] || [RT0, "", "", "", "", 0, 0]; pl[k] = [Math.max(0, v[0] + dv), (o1 && o1.nm) || v[1], (o2 && o2.nm) || v[2], (o1 && o1.ch) || v[3], (o2 && o2.ch) || v[4], v[5] + (win ? 1 : 0), v[6] + (win ? 0 : 1)]; };
+      if (wP) up(W, dp, 1); if (lP) up(L, -dp, 0);
+      const pks = Object.keys(pl); if (pks.length > 900) pks.sort((p, q) => pl[q][0] - pl[p][0]).slice(800).forEach(k => delete pl[k]);
+      await st.put(pk, pl);
+    }
     await st.put(lk, lb); x.done = 1; await st.put("dqx:" + code, x);
     return J({ ...view(a, now, CC), d: x.d[a.id] | 0 });
   }
@@ -742,6 +758,7 @@ export async function ssAcct(obj, req, h, action, now) {
     if (a.xsDay === day) return J({ err: "done", ...view(a, now, CC) }, 409);
     a.xsDay = day; a.gem = (a.gem | 0) + 5; return put();
   }
+  if (action === "drrok") { if (a.drrew) { delete a.drrew; return put(); } return J(view(a, now, CC)); }
   if (action === "rrok") { if (a.rrew) { delete a.rrew; return put(); } return J(view(a, now, CC)); }
   if (action === "rate") {
     const m = String(b.m || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 24), op = String(b.op || "").slice(0, 20), win = !!b.win;
@@ -785,8 +802,13 @@ export async function ssAcct(obj, req, h, action, now) {
     await st.put("a:" + o.id, o); await st.put("a:" + a.id, a);
     return J({ ...view(a, now, CC), d: win ? d : -d, cap: pn >= PAIR_MAX ? 1 : 0 });
   }
+  if (action === "lb" && b.k === "p") {
+    const pl = (await st.get("lbp:" + seaN(now))) || {}, all = Object.entries(pl).sort((p, q) => q[1][0] - p[1][0]);
+    const i = all.findIndex(x => x[0].split("+").includes(a.id)), off = Math.max(0, Math.min(all.length, b.off | 0));
+    return J({ off, top: all.slice(off, off + 100).map(([id, v]) => ({ me: id.split("+").includes(a.id) ? 1 : 0, rt: v[0], nm: ngSafe(v[1] || ""), nm2: ngSafe(v[2] || ""), ch: v[3], ch2: v[4], w: v[5], l: v[6] })), my: i < 0 ? 0 : i + 1, n: all.length, band: [], ...view(a, now, CC) });
+  }
   if (action === "lb") {
-    const lb = (await st.get("lb:" + seaN(now))) || {};
+    const lb = (await st.get((b.k === "d" ? "lbd:" : "lb:") + seaN(now))) || {};
     const all = Object.entries(lb).sort((p, q) => q[1][0] - p[1][0]);
     const i = all.findIndex(x => x[0] === a.id);
     const off = Math.max(0, Math.min(all.length, b.off | 0));
