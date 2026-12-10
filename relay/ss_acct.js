@@ -94,6 +94,7 @@ function ngSafe(s,d){return ngBad(s)?(d||"ソーセージ"):s;}
 const SS_VER = 2;
 const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
+const SQ = new Map(), SQM = new Map(), SQT = new Map();   // シングルスのランダムマッチの列：待っている人、決まった組み合わせ、待ち始めた時刻（メモリだけ）
 const DQ = new Map(), DQM = new Map();   // ダブルスのランダムマッチ：待っている人と、決まった組み合わせ（メモリだけ）   // オンライン表示・預かりの有無（メモリだけ）
 const jstDay = now => new Date(now * 1000 + 9 * 3600e3).toISOString().slice(0, 10);
 // Xキャンペーンのコード（アカウントごとに決まる）
@@ -618,6 +619,26 @@ export async function ssAcct(obj, req, h, action, now) {
     return J({ err: "bad" }, 400);
   }
   // ---- ダブルスのランダムマッチ：1人でも2人組でも並べる。4人そろったら、レートの近い2チームで組む ----
+  // ---- シングルスのランダムマッチ：サーバーの列に並び、サーバーが2人を組ませる（1.8秒ごとに呼ぶ） ----
+  // レートの近い人を優先し、待つほど幅を広げる（12秒待ったら誰とでも）。組まれたら2人だけの部屋の番号を返す。先に知った側が部屋を作る
+  if (action === "sq") {
+    if (b.x) { SQ.delete(a.id); SQM.delete(a.id); return J({ ok: 1 }); }
+    for (const [k, v] of SQM) if (now - v.t > 60) SQM.delete(k);
+    for (const [k, v] of SQT) if (now - v.t > 40) SQT.delete(k);
+    const got = SQM.get(a.id); if (got) { SQM.delete(a.id); return J({ m: { code: got.code, host: got.host } }); }
+    for (const [k, v] of SQ) if (now - v.t > 8) SQ.delete(k);
+    const t0 = (SQT.get(a.id) || {}).t0 || now; SQT.set(a.id, { t0, t: now });
+    const me = { id: a.id, rt: a.rt || RT0, t: now, t0 }; SQ.set(a.id, me);
+    let best = null;
+    for (const v of SQ.values()) { if (v.id === a.id) continue; const w = Math.max(now - me.t0, now - v.t0), d = Math.abs(v.rt - me.rt); if (w < 12 && d > 120 + 80 * w) continue; if (!best || d < best[0]) best = [d, v]; }
+    if (best) {
+      const o = best[1], code = "s" + rnd(9, ID_A).toLowerCase();
+      SQ.delete(a.id); SQ.delete(o.id); SQT.delete(a.id); SQT.delete(o.id);
+      SQM.set(o.id, { code, host: 0, t: now });
+      return J({ m: { code, host: 1 } });
+    }
+    return J({ w: SQ.size });
+  }
   if (action === "dq") {
     const g = String(b.g || a.id).replace(/[^A-Za-z0-9]/g, "").slice(0, 20) || a.id, gn = b.gn === 2 ? 2 : 1;
     const nmq = ngSafe(String(b.nm || "").replace(/[<>&"'\n\r]/g, "").slice(0, 12)) || "NONAME";
