@@ -194,7 +194,7 @@ function view(a, now, cc = "") {
     daily: a.dDay === day ? 1 : 0, streak: a.streak | 0, mission: a.mDay === day ? 1 : 0, rank: a.rank | 0,
     code: a.code ? 1 : 0, of: offers(day), p: a.p || null, pt: a.pt | 0, links: Object.keys(SS_LINKS).length && !NO_SELL.includes(cc) ? 1 : 0,
     xc: xCode(a.id), xg: a.xg ? 1 : 0, xs: a.xsDay === day ? 1 : 0,
-    rt: a.rt || RT0, rw: a.rw | 0, rl: a.rl | 0, rs: seaN(now), rend: seaEnd(seaN(now)), bpu: a.bpu === seaN(now) ? 1 : 0, cht: a.cht | 0, bpc: a.bpc && a.bpc.s === seaN(now) ? a.bpc : null, rrew: a.rrew || null, drt: a.drt || RT0, drw: a.drw | 0, drl: a.drl | 0, drrew: a.drrew || null,
+    rt: a.rt || RT0, rw: a.rw | 0, rl: a.rl | 0, rs: seaN(now), rend: seaEnd(seaN(now)), bpu: a.bpu === seaN(now) ? 1 : 0, cht: a.cht | 0, gtk: a.gtk | 0, bpc: a.bpc && a.bpc.s === seaN(now) ? a.bpc : null, rrew: a.rrew || null, drt: a.drt || RT0, drw: a.drw | 0, drl: a.drl | 0, drrew: a.drrew || null,
     rg: seaOn(cc) ? "sea" : "", cc, rfn: a.rfn | 0,
   };
 }
@@ -790,13 +790,14 @@ export async function ssAcct(obj, req, h, action, now) {
   if (action === "gacha") {
     const kind = String(b.kind || ""), n = b.n === 10 ? 10 : 1, cost = n === 10 ? 400 : 40, T = SS_GEAR[kind];
     if (!T) return J({ err: "bad" }, 400);
-    if ((a.gem | 0) < cost) return J({ err: "gem", need: cost - (a.gem | 0) }, 402);
+    const useT = n === 1 && b.tk && (a.gtk | 0) > 0;   // ガチャチケット（1回分）
+    if (!useT && (a.gem | 0) < cost) return J({ err: b.tk ? "tk" : "gem", need: cost - (a.gem | 0) }, 402);
     const by = { N: [], R: [], SR: [] }; for (const [id, r] of Object.entries(T)) if (by[r]) by[r].push(id);
     const rnd01 = () => crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296;
     const roll = () => { const x = rnd01() * 100; return x < 75 ? "N" : x < 96 ? "R" : "SR"; };
     const got = [];
     for (let i = 0; i < n; i++) { let r = roll(); if (n === 10 && i === 9 && !got.some(g => g[1] !== "N") && r === "N") r = "R"; const L = by[r]; got.push([L[Math.floor(rnd01() * L.length)], r]); }
-    a.gem -= cost; a.gear = a.gear || {}; const have = new Set(a.gear[kind] || []);
+    if (useT) a.gtk--; else a.gem -= cost; a.gear = a.gear || {}; const have = new Set(a.gear[kind] || []);
     for (const [id] of got) have.add(id); a.gear[kind] = [...have];
     (a.glog = a.glog || []).push({ t: now, kind, n }); a.glog = a.glog.slice(-50);
     const v = await put(); const o = await v.json(); return J({ ...o, got });
@@ -940,15 +941,24 @@ export async function ssAcct(obj, req, h, action, now) {
     const off = Math.max(0, Math.min(all.length, b.off | 0));
     return J({ off, top: all.slice(off, off + 100).map(([id, v]) => ({ me: id === a.id ? 1 : 0, rt: v[0], nm: ngSafe(v[1] || ""), ch: v[2], w: v[3], l: v[4] })), my: i < 0 ? 0 : i + 1, n: all.length, band: RBAND, ...view(a, now, CC) });
   }
-  if (action === "bpc") {   // バトルパス：段のジェムを受け取る（1段1回。有料の列はアップグレードしたシーズンだけ）。コインはゲーム側
+  if (action === "bpc") {   // バトルパス：段のジェム・チケット・シューズ／ガットを受け取る（1段1回。有料の列はアップグレードしたシーズンだけ）。コインと経験値はゲーム側
     const t = b.t | 0, row = b.row === "p" ? "p" : "f", sn = seaN(now);
     const g = row === "f" ? ([10, 20, 30, 40].includes(t) ? 5 : t === 50 ? 50 : 0) : (t === 50 ? 390 : t >= 5 && t < 50 && t % 5 === 0 ? 40 : 0);
     const tk = row === "p" && t === 42 ? 1 : 0;   // キャラ引換券
-    if (t < 1 || t > 50 || (!g && !tk)) return J({ err: "bad" }, 400);
+    const gt = (row === "p" ? [3, 8, 13, 23, 28, 38, 43, 48] : [20, 40]).includes(t) ? 1 : 0;   // ガチャチケット
+    const GR = row === "p" ? { 12: ["sh", "R"], 37: ["sh", "R"], 22: ["gt", "R"], 47: ["gt", "R"], 30: ["sh", "SR"] }[t] : null;   // シューズ・ガット
+    if (t < 1 || t > 50 || (!g && !tk && !gt && !GR)) return J({ err: "bad" }, 400);
     if (row === "p" && a.bpu !== sn) return J({ err: "locked" }, 403);
     if (!a.bpc || a.bpc.s !== sn) a.bpc = { s: sn, f: [], p: [] };
     if (a.bpc[row].includes(t)) return J({ ...view(a, now, CC), err: "have" }, 409);
-    a.bpc[row].push(t); a.gem = (a.gem | 0) + g; if (tk) a.cht = (a.cht | 0) + 1; return put();
+    a.bpc[row].push(t); a.gem = (a.gem | 0) + g; if (tk) a.cht = (a.cht | 0) + 1; if (gt) a.gtk = (a.gtk | 0) + 1;
+    let gg = null, gc = 0;
+    if (GR) {   // まだ持っていない物から1つ。全部持っていればコイン
+      const [k, r] = GR; a.gear = a.gear || {}; const have = new Set(a.gear[k] || []);
+      const L = Object.entries(SS_GEAR[k] || {}).filter(([id, x]) => x === r && !have.has(id)).map(([id]) => id);
+      if (L.length) { const id = L[crypto.getRandomValues(new Uint32Array(1))[0] % L.length]; have.add(id); a.gear[k] = [...have]; gg = [k, id, r]; } else gc = r === "SR" ? 800 : 400;
+    }
+    const v = await put(); const o = await v.json(); return J({ ...o, gg, gc });
   }
   if (action === "srack") { if (a.spent >= SR_LINE) a.srGot = 1; return put(); }
   return J({ err: "not found" }, 404);
