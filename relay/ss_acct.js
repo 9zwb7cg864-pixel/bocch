@@ -274,7 +274,7 @@ export async function ssAcct(obj, req, h, action, now) {
     const c = String(b.code || "").trim().toLowerCase(), d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ss-owner:" + c));
     if (!c || [...new Uint8Array(d)].map(x => x.toString(16).padStart(2, "0")).join("") !== MAIL_OWNH) { await new Promise(r => setTimeout(r, 300)); return J({ err: "auth" }, 401); }
     const d0 = jstDay(now), d1 = jstDay(now - 86400), f = m => Object.entries(m || {}).map(([k, v]) => ({ k, ...v })).sort((x, y) => y.n - x.n);
-    return J({ today: f(await st.get("sus:" + d0)), yday: f(await st.get("sus:" + d1)) });
+    return J({ today: f(await st.get("sus:" + d0)), yday: f(await st.get("sus:" + d1)), ff: { today: (await st.get("ffs:" + d0)) || {}, yday: (await st.get("ffs:" + d1)) || {} } });
   }
   if (action === "msend" || action === "mlist" || action === "mdel") {
     const c = String(b.code || "").trim().toLowerCase(), d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ss-owner:" + c));
@@ -833,12 +833,16 @@ export async function ssAcct(obj, req, h, action, now) {
     // どちらが抜けたかは、申し出の早さではなく「サーバーへの合図（rhb、5秒おき）が途切れていたか」で決める。
     // 回線を切った側は、その間サーバーにも合図を送れない。切られた側は送り続けている
     const hb = RHB.get(m) || {}, bad = x => !x || now - x.t > 12 || (x.g > 0 && now - x.g < 45), oid = r.a === a.id ? r.b : r.a;
-    if (bad(hb[a.id])) return J({ ...view(a, now, CC), void: 1, self: 1 });   // 自分の合図が途切れていた：勝ちは付かない（相手が申し出れば相手の勝ち）
-    if (!bad(hb[oid])) {   // どちらもサーバーとはつながっている：相手の合図が途切れるか少し待つ。16秒たっても元気なら、端末どうしの通信だけの不調として無効
+    // 何が起きたかの集計（日ごと）：あとで「切っていないのに負け」が出ていないかを数字で確かめるため
+    const ffc = async w => { try { const fk = "ffs:" + day, f = (await st.get(fk)) || {}; f[w] = (f[w] | 0) + 1; await st.put(fk, f); } catch (e) {} };
+    if (bad(hb[a.id])) { await ffc(!hb[a.id] ? "self_nohb" : "self"); return J({ ...view(a, now, CC), void: 1, self: 1 }); }   // 自分の合図が途切れていた：勝ちは付かない（相手が申し出れば相手の勝ち）
+    // 相手の合図の記録が1つも無い時（相手が合図を送らない古い版のまま／サーバーが入れ替わって記録が消えた直後）は、切ったとは決めつけない。少し待って無効にする
+    if (!hb[oid] || !bad(hb[oid])) {   // どちらもサーバーとはつながっている：相手の合図が途切れるか少し待つ。16秒たっても元気なら、端末どうしの通信だけの不調として無効
       if (!r.c || r.c.id !== a.id) { if (!r.c) { r.c = { id: a.id, t: now }; await st.put(k, r); } return J({ wait: 1 }); }
       if (now - r.c.t < 16) return J({ wait: 1 });
-      r.v = 1; await st.put(k, r); return J({ ...view(a, now, CC), void: 1 });
+      r.v = 1; await st.put(k, r); await ffc(!hb[oid] ? "void_nohb" : "void_both"); return J({ ...view(a, now, CC), void: 1 });
     }
+    await ffc(now - hb[oid].t > 12 ? "win_stopped" : "win_gap");
     const wid = a.id, lid = oid, o = await st.get("a:" + oid);
     if (!o) return J({ err: "no op" }, 404);
     season(o, now);
