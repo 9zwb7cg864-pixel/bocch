@@ -882,7 +882,7 @@ export async function ssAcct(obj, req, h, action, now) {
     const m = String(b.m || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 24), k = "rf:" + m, r = await st.get(k);
     if (!r || !r.b || (r.a !== a.id && r.b !== a.id) || now - r.t > 3600) return J({ err: "no" }, 404);
     if (r.v) return J({ ...view(a, now, CC), void: 1 });
-    if (r.w) return J({ ...view(a, now, CC), d: r.w === a.id ? r.d : -r.d, cap: r.d ? 0 : 1 });
+    if (r.w) return J({ ...view(a, now, CC), d: r.w === a.id ? r.d : r.p === a.id ? 0 : -r.d, prot: r.p === a.id ? 1 : 0, cap: r.d ? 0 : 1 });
     // どちらが抜けたかは、申し出の早さではなく「サーバーへの合図（rhb、5秒おき）が途切れていたか」で決める。
     // 回線を切った側は、その間サーバーにも合図を送れない。切られた側は送り続けている
     const hb = RHB.get(m) || {}, bad = x => !x || now - x.t > 12 || (x.g > 0 && now - x.g < 45), oid = r.a === a.id ? r.b : r.a;
@@ -891,7 +891,7 @@ export async function ssAcct(obj, req, h, action, now) {
     if (bad(hb[a.id])) { await ffc(!hb[a.id] ? "self_nohb" : "self"); return J({ ...view(a, now, CC), void: 1, self: 1 }); }   // 自分の合図が途切れていた：勝ちは付かない（相手が申し出れば相手の勝ち）
     // どちらが切ったか分からない時（両方ともサーバーとはつながっている／記録が無い）は、無効にせず、その時の点数で決める。
     // 少し待って（相手の合図が途切れれば、ふつうに相手の負け）、16秒たっても分からなければ：点数が上の側の勝ち、同点ならサーブ権を持っていた側の勝ち
-    let wid = a.id, lid = oid;
+    let wid = a.id, lid = oid, prot = 0;
     if (!hb[oid] || !bad(hb[oid])) {
       if (!r.c || r.c.id !== a.id) { if (!r.c) { r.c = { id: a.id, t: now }; await st.put(k, r); } return J({ wait: 1 }); }
       if (now - r.c.t < 16) return J({ wait: 1 });
@@ -900,7 +900,7 @@ export async function ssAcct(obj, req, h, action, now) {
       const sc = ma && mo ? (ma.my + ma.op >= mo.my + mo.op ? ma : mo) : ma || mo || mc;   // 両方の合図にあれば進んでいる方、無ければ申し出に付いてきた点数
       if (!sc) { r.v = 1; await st.put(k, r); await ffc("void_noinfo"); return J({ ...view(a, now, CC), void: 1 }); }   // 点数がどこにも無い（まず起きない）
       const aw = sc.my > sc.op || (sc.my === sc.op && sc.sv);
-      if (!aw) { wid = oid; lid = a.id; }
+      if (!aw) { wid = oid; lid = a.id; } prot = 1;   // どちらが切ったか分からない時は、点数が下だった側もレートは減らさない（残った側を守る。他の対戦ゲームと同じ）
       await ffc(sc.my === sc.op ? "score_serve" : "score");
     } else await ffc(now - hb[oid].t > 12 ? "win_stopped" : "win_gap");
     const o = await st.get("a:" + oid);
@@ -910,16 +910,16 @@ export async function ssAcct(obj, req, h, action, now) {
     await st.put(fpk, fpn + 1);
     const W_ = wid === a.id ? a : o, L_ = wid === a.id ? o : a, rw = W_.rt || RT0, rl = L_.rt || RT0;
     const d = Math.max(1, Math.round(RK * (1 - 1 / (1 + Math.pow(10, (rl - rw) / 400)))));
-    W_.rt = rw + d; L_.rt = Math.max(0, rl - d); W_.rw = (W_.rw | 0) + 1; L_.rl = (L_.rl | 0) + 1;
+    W_.rt = rw + d; if (!prot) { L_.rt = Math.max(0, rl - d); L_.rl = (L_.rl | 0) + 1; } W_.rw = (W_.rw | 0) + 1;
     await cwWin(st, W_, now);
     const lk = "lb:" + seaN(now), lb = (await st.get(lk)) || {};
     for (const x of [a, o]) lb[x.id] = [x.rt, x.nm || "", x.ch || "", x.rw | 0, x.rl | 0];
     const ks = Object.keys(lb); if (ks.length > 1600) { ks.sort((p, q) => lb[q][0] - lb[p][0]).slice(1500).forEach(kk => delete lb[kk]); }
     await st.put(lk, lb);
     await susNote(st, day, W_, L_, fpn + 1, now);
-    r.w = wid; r.d = d; await st.put(k, r);
+    r.w = wid; r.d = d; if (prot) r.p = lid; await st.put(k, r);
     await st.put("a:" + o.id, o); await st.put("a:" + a.id, a);
-    return J({ ...view(a, now, CC), d: wid === a.id ? d : -d });
+    return J({ ...view(a, now, CC), d: wid === a.id ? d : prot ? 0 : -d, prot });
   }
   if (action === "rate") {
     const m = String(b.m || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 24), op = String(b.op || "").slice(0, 20), win = !!b.win;
