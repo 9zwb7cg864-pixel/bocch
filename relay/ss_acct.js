@@ -73,7 +73,7 @@ function offers(day) {
   const r = () => { h ^= h << 13; h >>>= 0; h ^= h >>> 17; h ^= h << 5; h >>>= 0; return h / 4294967296; };
   const pick = (kinds, rar) => { const k = kinds[Math.floor(r() * kinds.length)], L = Object.keys(SS_GEAR[k]).filter(id => SS_GEAR[k][id] === rar); return { kind: k, id: L[Math.floor(r() * L.length)], r: rar }; };
   const a = pick(["rk"], "SR"), b = pick(["rk"], "R"), c = pick(["sh", "gt", "hd"], "R"), d = pick(["rk", "sh", "gt", "hd"], "N");
-  return [{ ...a, cur: "gem", base: GEAR_GEM.SR }, { ...b, cur: "gem", base: GEAR_GEM.R }, { ...c, cur: "coin", base: COIN.R }, { ...d, cur: "coin", base: COIN.N }].map(o => ({ ...o, price: Math.round(o.base * OFF) }));
+  return [{ ...a, cur: "gem", base: GEAR_GEM.SR }, { ...b, cur: "coin", base: 1250 }, { ...c, cur: "coin", base: COIN.R }, { ...d, cur: "coin", base: COIN.N }].map(o => ({ ...o, price: Math.round(o.base * OFF) }));
 }
 const enc = new TextEncoder();
 async function sha(s) { const b = new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(s))); return [...b].map(x => x.toString(16).padStart(2, "0")).join(""); }
