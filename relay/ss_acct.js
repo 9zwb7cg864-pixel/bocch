@@ -21,6 +21,10 @@
 //   POST srack {id,sec}                    … スーパーレアのラケットを受け取った印
 //   POST credit（中継の中からだけ）         … Stripe の知らせを受けてジェム・月パスを付ける
 
+// メールの言語ごとの版：{ en: {ti, bo}, ko: {...}, ... }
+const MTR_L = ["ja", "en", "id", "zh-TW", "ko", "th", "vi"];
+function mtrClean(v) { if (!v || typeof v !== "object") return null; const cl = (x, n) => String(x || "").replace(/[\u0000-\u0008\u000b-\u001f<>]/g, "").trim().slice(0, n); const o = {};
+  for (const l of MTR_L) { const t = v[l]; if (!t) continue; const ti = cl(t.ti, 60), bo = cl(t.bo, 900); if (ti && bo) o[l] = { ti, bo }; } return Object.keys(o).length ? o : null; }
 export const SS_PACKS = {          // 値段（円）→ ジェム
   p120: { yen: 120, gem: 60 }, p610: { yen: 610, gem: 320 }, p1220: { yen: 1220, gem: 680 },
   p3060: { yen: 3060, gem: 1800 }, p6100: { yen: 6100, gem: 3800 }, pass: { yen: 480, gem: 0, sub: 1 }, bp960: { yen: 960, gem: 0, bpu: 1 },
@@ -335,7 +339,7 @@ export async function ssAcct(obj, req, h, action, now) {
     }
     return J({ n, hit });
   }
-  if (action === "msend" || action === "mlist" || action === "mdel") {
+  if (action === "msend" || action === "mlist" || action === "mdel" || action === "mtr") {
     const c = String(b.code || "").trim().toLowerCase(), d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ss-owner:" + c));
     if (!c || [...new Uint8Array(d)].map(x => x.toString(16).padStart(2, "0")).join("") !== MAIL_OWNH) { await new Promise(r => setTimeout(r, 300)); return J({ err: "auth" }, 401); }
     let ms = (await st.get("mails")) || [];
@@ -345,9 +349,11 @@ export async function ssAcct(obj, req, h, action, now) {
       const to = (Array.isArray(b.to) ? b.to : []).map(x => String(x).replace(/[^A-Za-z0-9]/g, "").slice(0, 20)).filter(Boolean).slice(0, 200);
       const m = { id: "m" + now.toString(36) + rnd(4, ID_A), t: now, ti, bo, g: Math.max(0, Math.min(1000, b.gem | 0)), bf: b.before ? 1 : 0 };
       if (to.length) m.to = to;
+      const tr = mtrClean(b.tr); if (tr) m.tr = tr;
       ms.push(m); if (ms.length > 60) ms = ms.slice(-60); await st.put("mails", ms); MAILC.v = null;
       return J({ ok: 1, mail: m });
     }
+    if (action === "mtr") { const m = ms.find(x => x.id === String(b.mid || "")); if (!m) return J({ err: "none" }, 404); const tr = mtrClean(b.tr); if (tr) m.tr = tr; else delete m.tr; await st.put("mails", ms); MAILC.v = null; return J({ ok: 1, mail: m }); }
     if (action === "mdel") { ms = ms.filter(m => m.id !== String(b.mid || "")); await st.put("mails", ms); MAILC.v = null; }
     return J({ mails: ms });
   }
@@ -499,7 +505,10 @@ export async function ssAcct(obj, req, h, action, now) {
       a.mc[m.id] = 1; a.gem = (a.gem | 0) + m.g; await st.put("a:" + a.id, a);
       return J({ ok: 1, got: m.g, ...view(a, now, CC) });
     }
-    return J({ mails: mine.slice(-30).reverse().map(m => ({ id: m.id, t: m.t, ti: m.ti, bo: m.bo, g: m.g | 0, got: (a.mc && a.mc[m.id]) ? 1 : 0 })) });
+    // 言語ごとの版があればそれを返す（その言語がなければ、日本語以外の人には英語版）
+    const ln = String(b.ln || "ja").replace(/[^A-Za-z-]/g, "").slice(0, 8);
+    const pk = m => { const t = m.tr && (m.tr[ln] || (ln !== "ja" && m.tr.en)); return t ? [t.ti, t.bo] : [m.ti, m.bo]; };
+    return J({ mails: mine.slice(-30).reverse().map(m => { const [ti, bo] = pk(m); return { id: m.id, t: m.t, ti, bo, g: m.g | 0, got: (a.mc && a.mc[m.id]) ? 1 : 0 }; }) });
   }
   if (action === "save") {
     const p = b.p; if (!p || typeof p !== "object") return J({ err: "bad" }, 400);
