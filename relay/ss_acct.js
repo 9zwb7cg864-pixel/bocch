@@ -60,6 +60,7 @@ async function fxGet(st, now) {
 }
 const WEL = 60;   // はじめましてのジェム（アカウントごとに1回）
 const CHAR_GEM = 300, GEAR_GEM = { N: 60, R: 180, SR: 480 }, SR_LINE = 1220;
+const GEAR_DIRECT_END = Date.UTC(2027, 1, 1) / 1000 - 9 * 3600;   // ギアを一覧から直接買えるのは今シーズン（2027年1月31日）まで。2月1日0時（日本時間）から受け付けない。「今日のおすすめ」は続く
 const CHARS = ["chorizo", "frank", "wiener", "bologna"];
 const CH_SOON = ["bologna"];   // 近日公開（まだ買えない）
 const LIMIT = { u16: 5000, u20: 10000, adult: Infinity };
@@ -743,7 +744,7 @@ export async function ssAcct(obj, req, h, action, now) {
       if ((a.gem | 0) < o.price) return J({ err: "gem", need: o.price - (a.gem | 0) }, 402);
       a.gem -= o.price; a.gear = a.gear || {}; (a.gear[o.kind] = a.gear[o.kind] || []).push(o.id); return put(); }
     if (kind === "ch") { if (!CHARS.includes(k)) return J({ err: "bad" }, 400); if (CH_SOON.includes(k)) return J({ err: "soon" }, 403); if ((a.chars || []).includes(k)) return J({ err: "have" }, 409); cost = CHAR_GEM; }
-    else if (SS_GEAR[kind]) { const r = SS_GEAR[kind][k]; if (!r) return J({ err: "bad" }, 400); if (a.gear && a.gear[kind] && a.gear[kind].includes(k)) return J({ err: "have" }, 409); cost = GEAR_GEM[r]; }
+    else if (SS_GEAR[kind]) { if (now >= GEAR_DIRECT_END) return J({ err: "ended" }, 410); const r = SS_GEAR[kind][k]; if (!r) return J({ err: "bad" }, 400); if (a.gear && a.gear[kind] && a.gear[kind].includes(k)) return J({ err: "have" }, 409); cost = GEAR_GEM[r]; }
     else return J({ err: "bad" }, 400);
     if ((a.gem | 0) < cost) return J({ err: "gem", need: cost - (a.gem | 0) }, 402);
     a.gem -= cost;
