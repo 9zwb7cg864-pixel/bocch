@@ -768,6 +768,40 @@ export async function ssAcct(obj, req, h, action, now) {
   }
   if (action === "drrok") { if (a.drrew) { delete a.drrew; return put(); } return J(view(a, now, CC)); }
   if (action === "rrok") { if (a.rrew) { delete a.rrew; return put(); } return J(view(a, now, CC)); }
+  // ---- 途中で抜けた相手に負けを付ける（シングルスのランダムマッチ） ----
+  // 試合の始めに両方が rstart で同じ番号を届ける（本当にこの2人で試合していた証拠）。途中で相手が切れたら、残った側が rff で申し出る。
+  // 12秒以内に両方から申し出が来たら、どちらも生きている＝通信の不調なので無効。片方だけなら、申し出た側の勝ち・抜けた側の負け
+  if (action === "rstart") {
+    const m = String(b.m || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 24), op = String(b.op || "").slice(0, 20);
+    if (m.length < 8 || !op || op === a.id) return J({ err: "bad" }, 400);
+    const k = "rf:" + m, r = await st.get(k);
+    if (!r) await st.put(k, { a: a.id, op, t: now });
+    else if (r.a === op && r.op === a.id && !r.b) { r.b = a.id; r.t = now; await st.put(k, r); }
+    return J({ ok: 1 });
+  }
+  if (action === "rff") {
+    const m = String(b.m || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 24), k = "rf:" + m, r = await st.get(k);
+    if (!r || !r.b || (r.a !== a.id && r.b !== a.id) || now - r.t > 3600) return J({ err: "no" }, 404);
+    if (r.v) return J({ ...view(a, now, CC), void: 1 });
+    if (r.w) return J({ ...view(a, now, CC), d: r.w === a.id ? r.d : -r.d });
+    if (!r.c) { r.c = { id: a.id, t: now }; await st.put(k, r); return J({ wait: 1 }); }
+    if (r.c.id !== a.id && now - r.c.t <= 12) { r.v = 1; await st.put(k, r); return J({ ...view(a, now, CC), void: 1 }); }
+    if (r.c.id === a.id && now - r.c.t < 8) return J({ wait: 1 });
+    const wid = r.c.id, lid = wid === r.a ? r.b : r.a, o = await st.get("a:" + (wid === a.id ? lid : wid));
+    if (!o) return J({ err: "no op" }, 404);
+    season(o, now);
+    const W_ = wid === a.id ? a : o, L_ = wid === a.id ? o : a, rw = W_.rt || RT0, rl = L_.rt || RT0;
+    const d = Math.max(1, Math.round(RK * (1 - 1 / (1 + Math.pow(10, (rl - rw) / 400)))));
+    W_.rt = rw + d; L_.rt = Math.max(0, rl - d); W_.rw = (W_.rw | 0) + 1; L_.rl = (L_.rl | 0) + 1;
+    await cwWin(st, W_, now);
+    const lk = "lb:" + seaN(now), lb = (await st.get(lk)) || {};
+    for (const x of [a, o]) lb[x.id] = [x.rt, x.nm || "", x.ch || "", x.rw | 0, x.rl | 0];
+    const ks = Object.keys(lb); if (ks.length > 1600) { ks.sort((p, q) => lb[q][0] - lb[p][0]).slice(1500).forEach(kk => delete lb[kk]); }
+    await st.put(lk, lb);
+    r.w = wid; r.d = d; await st.put(k, r);
+    await st.put("a:" + o.id, o); await st.put("a:" + a.id, a);
+    return J({ ...view(a, now, CC), d: wid === a.id ? d : -d });
+  }
   if (action === "rate") {
     const m = String(b.m || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 24), op = String(b.op || "").slice(0, 20), win = !!b.win;
     a.nm = ngSafe(String(b.nm || "").replace(/[<>&"'\n\r]/g, "").slice(0, 12)); if (/^[a-z]{2,10}$/.test(String(b.ch || ""))) a.ch = String(b.ch);
@@ -789,7 +823,7 @@ export async function ssAcct(obj, req, h, action, now) {
     if (m.length < 8 || !op || op === a.id) return J({ err: "bad" }, 400);
     const mk = "rm:" + m, r = await st.get(mk);
     if (!r || now - r.t > 900) { await st.put(mk, { id: a.id, op, win, t: now }); await st.put("a:" + a.id, a); return J({ ...view(a, now, CC), wait: 1 }); }
-    await st.delete(mk);
+    await st.delete(mk); await st.delete("rf:" + m);   // ふつうに終わった試合は、途中抜けの申し出を受け付けない
     if (r.id === a.id) return J({ ...view(a, now, CC), wait: 1 });
     if (r.id !== op || r.op !== a.id || r.win === win) return J({ err: "mismatch", ...view(a, now, CC) }, 409);
     const o = await st.get("a:" + op); if (!o) return J({ err: "no op" }, 404);
