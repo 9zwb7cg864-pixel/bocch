@@ -153,7 +153,7 @@ async function cwClaim(st, a, now) {
   if (cwRes(await cwTally(st, c.wk, c.cid), await cwTally(st, c.wk, op[0])) < 0) return 0;
   a.gem = (a.gem | 0) + CW_GEM; return CW_GEM;
 }
-const RT0 = 1000, RK = 32, PAIR_MAX = Infinity;   // 同じ相手と1日に何回までレートが動くか（今は制限なし）
+const RT0 = 1000, RK = 32, PAIR_MAX = 3;   // 同じ相手と1日に何回までレートが動くか（サブ端末と当たり続けてレートを上げるのを防ぐ）
 const RBAND = [[1600, 100], [1400, 50], [1200, 20], [1100, 10]];
 function season(a, now) {
   const s = seaN(now); if (a.rs === s) return false;
@@ -629,8 +629,11 @@ export async function ssAcct(obj, req, h, action, now) {
     for (const [k, v] of SQ) if (now - v.t > 8) SQ.delete(k);
     const t0 = (SQT.get(a.id) || {}).t0 || now; SQT.set(a.id, { t0, t: now });
     const me = { id: a.id, rt: a.rt || RT0, t: now, t0 }; SQ.set(a.id, me);
-    let best = null;
-    for (const v of SQ.values()) { if (v.id === a.id) continue; const w = Math.max(now - me.t0, now - v.t0), d = Math.abs(v.rt - me.rt); if (w < 12 && d > 120 + 80 * w) continue; if (!best || d < best[0]) best = [d, v]; }
+    const cand = [];
+    for (const v of SQ.values()) { if (v.id === a.id) continue; const w = Math.max(now - me.t0, now - v.t0), d = Math.abs(v.rt - me.rt); if (w < 12 && d > 120 + 80 * w) continue; cand.push([d, v]); }
+    cand.sort((x, y) => x[0] - y[0]);
+    let best = null;   // レートの近い順に見て、今日もう上限まで当たった相手は飛ばす
+    for (const c of cand.slice(0, 5)) { if (((await st.get("rp:" + day + ":" + [a.id, c[1].id].sort().join(":"))) | 0) < PAIR_MAX) { best = c; break; } }
     if (best) {
       const o = best[1], code = "s" + rnd(9, ID_A).toLowerCase();
       SQ.delete(a.id); SQ.delete(o.id); SQT.delete(a.id); SQT.delete(o.id);
@@ -804,13 +807,16 @@ export async function ssAcct(obj, req, h, action, now) {
     const m = String(b.m || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 24), k = "rf:" + m, r = await st.get(k);
     if (!r || !r.b || (r.a !== a.id && r.b !== a.id) || now - r.t > 3600) return J({ err: "no" }, 404);
     if (r.v) return J({ ...view(a, now, CC), void: 1 });
-    if (r.w) return J({ ...view(a, now, CC), d: r.w === a.id ? r.d : -r.d });
+    if (r.w) return J({ ...view(a, now, CC), d: r.w === a.id ? r.d : -r.d, cap: r.d ? 0 : 1 });
     if (!r.c) { r.c = { id: a.id, t: now }; await st.put(k, r); return J({ wait: 1 }); }
     if (r.c.id !== a.id && now - r.c.t <= 12) { r.v = 1; await st.put(k, r); return J({ ...view(a, now, CC), void: 1 }); }
     if (r.c.id === a.id && now - r.c.t < 8) return J({ wait: 1 });
     const wid = r.c.id, lid = wid === r.a ? r.b : r.a, o = await st.get("a:" + (wid === a.id ? lid : wid));
     if (!o) return J({ err: "no op" }, 404);
     season(o, now);
+    const fpk = "rp:" + day + ":" + [a.id, o.id].sort().join(":"), fpn = (await st.get(fpk)) | 0;
+    if (fpn >= PAIR_MAX) { r.w = wid; r.d = 0; await st.put(k, r); return J({ ...view(a, now, CC), d: 0, cap: 1 }); }   // 同じ相手とは1日の上限まで
+    await st.put(fpk, fpn + 1);
     const W_ = wid === a.id ? a : o, L_ = wid === a.id ? o : a, rw = W_.rt || RT0, rl = L_.rt || RT0;
     const d = Math.max(1, Math.round(RK * (1 - 1 / (1 + Math.pow(10, (rl - rw) / 400)))));
     W_.rt = rw + d; L_.rt = Math.max(0, rl - d); W_.rw = (W_.rw | 0) + 1; L_.rl = (L_.rl | 0) + 1;
