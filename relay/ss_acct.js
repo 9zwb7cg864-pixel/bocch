@@ -725,7 +725,7 @@ export async function ssAcct(obj, req, h, action, now) {
     const n = Math.min(lv - a.rank, 3); a.gem = (a.gem | 0) + 10 * n; a.rank = lv; return put();
   }
   if (action === "gacha") {
-    const kind = String(b.kind || ""), n = b.n === 10 ? 10 : 1, cost = n === 10 ? 200 : 20, T = SS_GEAR[kind];
+    const kind = String(b.kind || ""), n = b.n === 10 ? 10 : 1, cost = n === 10 ? 400 : 40, T = SS_GEAR[kind];
     if (!T) return J({ err: "bad" }, 400);
     if ((a.gem | 0) < cost) return J({ err: "gem", need: cost - (a.gem | 0) }, 402);
     const by = { N: [], R: [], SR: [] }; for (const [id, r] of Object.entries(T)) if (by[r]) by[r].push(id);
