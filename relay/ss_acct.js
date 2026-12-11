@@ -136,6 +136,7 @@ const cwCnt = T => Object.values(T).filter(x => (x | 0) > 0).length;   // 1勝�
 const cwRes = (T, O) => Math.sign(cwSum(T) - cwSum(O)) || Math.sign(cwCnt(T) - cwCnt(O));   // 1 勝ち／0 引き分け／-1 負け
 // ランダム対戦で勝った人を数える（最初に勝ったときのクランに、1人10勝まで）
 // ---- 名前の名簿：pn:<そろえた名前>\u0001<アカウント> → {id,nm,fid}。名前で人をさがす・同じ名前を作らせない ----
+const fzN = s => String(s || "").normalize("NFKC").toLowerCase().replace(/\s+/g, "").replace(/[\u30a1-\u30f6]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60));
 const pnNorm = s => String(s || "").normalize("NFKC").toLowerCase().replace(/\s+/g, "").slice(0, 12);
 const PN_NO = new Set(["", "noname", "ソーセージ", "sausage", "フレンド"]);   // 名簿にのせない名前（最初の名前のまま）
 async function pnTaken(st, a, nm) { const n = pnNorm(nm); if (PN_NO.has(n)) return n !== ""; const m = await st.list({ prefix: "pn:" + n + "\u0001", limit: 3 }); for (const v of m.values()) if (v.id !== a.id) return true; return false; }
@@ -234,7 +235,7 @@ export async function ssAcct(obj, req, h, action, now) {
 <script>const A=location.pathname.replace(/orest$/,''),$=i=>document.getElementById(i);try{$('pw').value=localStorage.getItem('orpw')||'';}catch(e){}
 const post=async(b)=>{const r=await fetch(A+'obk',{method:'POST',body:JSON.stringify(Object.assign({code:$('pw').value},b))});const j=await r.json().catch(()=>({}));j._s=r.status;return j;};
 const ft=t=>t?new Date(t*1000).toLocaleString('ja-JP'):'—';const card=(k,x)=>x?'<div class=c><b>'+k+'</b><br>Lv '+x.lv+'・コイン '+x.coin+'・ギア '+x.gear+'個<br><span class=s>保存 '+ft(x.t||x.pt)+(x.why?'（'+x.why+'）':'')+'</span>'+(k!=='今のデータ'?'<button data-r="'+(k==='控えA（読み込み前の手元）'?'bk':'pv')+'">これに戻す</button>':'')+'</div>':'<div class=c><b>'+k+'</b><br>なし</div>';
-async function show(id){const j=await post(id?{id}:{fid:$('fid').value});if(j._s===401){$('out').textContent='合言葉がちがいます';return;}if(j.cands){$('out').innerHTML=j.cands.length?j.cands.map(c=>'<div class=c>'+c.nm+'（'+c.fid+'）<button data-id="'+c.id+'">これを見る</button></div>').join(''):'見つかりません';return;}if(!j.id){const v=$('fid').value.trim(),dg=v.replace(/\\s/g,''),k=/^\\d{8}$/.test(dg)?'fwho':'ofind';$('out').textContent='全部のアカウントから探しています…（少しかかります）';const r=await fetch(A+k,{method:'POST',body:JSON.stringify(k==='fwho'?{code:$('pw').value,fid:dg}:{code:$('pw').value,q:v})});const h=await r.json().catch(()=>({}));const L=h.hit||[];$('out').innerHTML=L.length?L.map(c=>'<div class=c>'+(c.nm||c.pnm||'')+'（'+(c.fid||dg)+'）'+(c.lv?' Lv '+c.lv:'')+'<button data-id="'+c.id+'">これを見る</button></div>').join(''):'見つかりません';return;}try{localStorage.setItem('orpw',$('pw').value);}catch(e){}$('out').innerHTML='<p>'+(j.nm||'')+'</p>'+card('今のデータ',j.cur)+card('控えA（読み込み前の手元）',j.bk)+card('控えB（上書き前）',j.pv);$('out').dataset.id=j.id;}
+async function show(id){const j=await post(id?{id}:{fid:$('fid').value});if(j._s===401){$('out').textContent='合言葉がちがいます';return;}if(j.cands){$('out').innerHTML=j.cands.length?j.cands.map(c=>'<div class=c>'+c.nm+'（'+c.fid+'）<button data-id="'+c.id+'">これを見る</button></div>').join(''):'見つかりません';return;}if(!j.id){const v=$('fid').value.trim(),dg=v.replace(/\\s/g,''),k=/^\\d{8}$/.test(dg)?'fwho':'ofind';let L=[],nx='',tot=0,er='';for(let i=0;i<400;i++){$('out').textContent='全部のアカウントから探しています…（'+tot+'件見た）';let h={};try{const r=await fetch(A+k,{method:'POST',body:JSON.stringify(Object.assign(k==='fwho'?{code:$('pw').value,fid:dg}:{code:$('pw').value,q:v},{start:nx}))});h=await r.json();}catch(e){er='通信がとぎれました（'+tot+'件まで見た）';break;}if(h.err){er='エラー：'+h.err;break;}tot+=h.n|0;L=L.concat(h.hit||[]);nx=h.next||'';if(!nx||L.length>=40)break;}$('out').innerHTML=er&&!L.length?er:L.length?L.map(c=>'<div class=c>'+(c.nm||c.pnm||'')+'（'+(c.fid||dg)+'）'+(c.lv?' Lv '+c.lv:'')+'<button data-id="'+c.id+'">これを見る</button></div>').join(''):'見つかりません（'+tot+'件を全部見ました）';return;}try{localStorage.setItem('orpw',$('pw').value);}catch(e){}$('out').innerHTML='<p>'+(j.nm||'')+'</p>'+card('今のデータ',j.cur)+card('控えA（読み込み前の手元）',j.bk)+card('控えB（上書き前）',j.pv);$('out').dataset.id=j.id;}
 $('go').onclick=()=>show();$('out').onclick=async e=>{const B=e.target,r=B.dataset.r;if(B.dataset.id){show(B.dataset.id);return;}if(!r)return;if(B.dataset.k!=='1'){B.dataset.k='1';B.textContent='もう一度押すと戻します（今のデータは控えBに残ります）';return;}B.disabled=true;const id0=$('out').dataset.id,j=await post({id:id0,restore:r});await show(id0);$('msg').textContent=j.ok?'戻しました。本人が次に開いたときに読み込まれます':'失敗しました';};</script>`;
     return new Response(html, { status: 200, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Robots-Tag": "noindex" } });
   }
@@ -400,30 +401,30 @@ $('go').onclick=()=>show();$('out').onclick=async e=>{const B=e.target,r=B.datas
           top.push([y, String(v.nm || ""), v.id]); } }
       top.sort((x, y) => y[0] - x[0]); return J({ n, payers, sum, tiers, by, top: top.slice(0, 10) });
     }
-    const q = String(b.q || "").trim().toLowerCase(); if (!q) return J({ err: "bad" }, 400);
-    const hit = []; let start = "", n = 0;
-    for (let g = 0; g < 200; g++) {
-      const m = await st.list({ prefix: "a:", startAfter: g ? start : undefined, limit: 500 }); if (!m.size) break;
+    const q = fzN(b.q); if (!q) return J({ err: "bad" }, 400);
+    const hit = []; let start = String(b.start || ""), n = 0, more = 0;
+    for (let g = 0; g < 4; g++) {   // 1回で読むのは2000件まで。続きは next で
+      const m = await st.list({ prefix: "a:", startAfter: start || undefined, limit: 500 }); if (!m.size) break;
       for (const [k, v] of m) { start = k; n++; try {
         const pr = v && v.p && v.p["ss-prof"] ? JSON.parse(v.p["ss-prof"]) : null, nm = String(v.nm || ""), pn = String(pr && pr.name || "");
-        if (nm.toLowerCase().includes(q) || pn.toLowerCase().includes(q)) hit.push({ id: v.id, nm, pnm: pn, fid: pr && pr.fid || "", lv: pr && pr.lv || 0, coin: pr && pr.coin || 0, rt: v.rt, rw: v.rw | 0, rl: v.rl | 0, gem: v.gem | 0, spent: v.spent | 0, buys: (v.log || []).map(x => [x.t, x.pack, x.yen]), made: v.t || 0, pt: v.pt | 0, devs: (v.shs || []).length, cl: v.cl || "" });
+        if (fzN(nm).includes(q) || fzN(pn).includes(q)) hit.push({ id: v.id, nm, pnm: pn, fid: pr && pr.fid || "", lv: pr && pr.lv || 0, coin: pr && pr.coin || 0, rt: v.rt, rw: v.rw | 0, rl: v.rl | 0, gem: v.gem | 0, spent: v.spent | 0, buys: (v.log || []).map(x => [x.t, x.pack, x.yen]), made: v.t || 0, pt: v.pt | 0, devs: (v.shs || []).length, cl: v.cl || "" });
       } catch (e) {} }
-      if (m.size < 500) break;
+      more = m.size === 500 ? 1 : 0; if (!more) break;
     }
     for (const h of hit.slice(0, 40)) if (h.cl) { const t = await st.get("cl:" + h.cl); h.cln = t ? t.n : ""; }   // 本人確認に使うクラン名
-    return J({ n, hit: hit.slice(0, 40) });
+    return J({ n, hit: hit.slice(0, 40), next: more ? start : "" });
   }
   if (action === "fwho") {   // 持ち主：フレンドID（8けた）から、そのアカウントを探す（預けたプロフィールの中のIDで探す）
     const c = String(b.code || "").trim().toLowerCase(), d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ss-owner:" + c));
     if (!c || [...new Uint8Array(d)].map(x => x.toString(16).padStart(2, "0")).join("") !== MAIL_OWNH) { await new Promise(r => setTimeout(r, 300)); return J({ err: "auth" }, 401); }
     const f = String(b.fid || "").replace(/\D/g, ""); if (f.length !== 8) return J({ err: "bad" }, 400);
-    const hit = []; let start = "a:", n = 0;
-    for (let g = 0; g < 200; g++) {
-      const m = await st.list({ prefix: "a:", startAfter: g ? start : undefined, limit: 500 }); if (!m.size) break;
+    const hit = []; let start = String(b.start || ""), n = 0, more = 0;
+    for (let g = 0; g < 4; g++) {
+      const m = await st.list({ prefix: "a:", startAfter: start || undefined, limit: 500 }); if (!m.size) break;
       for (const [k, v] of m) { start = k; n++; try { const pr = v && v.p && v.p["ss-prof"] ? JSON.parse(v.p["ss-prof"]) : null; if (pr && String(pr.fid) === f) hit.push({ id: v.id, nm: v.nm || pr.name || "", pnm: pr.name || "", rt: v.rt, rw: v.rw | 0, rl: v.rl | 0, ch: v.ch || "" }); } catch (e) {} }
-      if (m.size < 500) break;
+      more = m.size === 500 ? 1 : 0; if (!more) break;
     }
-    return J({ n, hit });
+    return J({ n, hit, next: more ? start : "" });
   }
   if (action === "msend" || action === "mlist" || action === "mdel" || action === "mtr") {
     const c = String(b.code || "").trim().toLowerCase(), d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ss-owner:" + c));
