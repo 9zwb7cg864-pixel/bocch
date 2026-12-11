@@ -361,10 +361,11 @@ export async function ssAcct(obj, req, h, action, now) {
       const m = await st.list({ prefix: "a:", startAfter: g ? start : undefined, limit: 500 }); if (!m.size) break;
       for (const [k, v] of m) { start = k; n++; try {
         const pr = v && v.p && v.p["ss-prof"] ? JSON.parse(v.p["ss-prof"]) : null, nm = String(v.nm || ""), pn = String(pr && pr.name || "");
-        if (nm.toLowerCase().includes(q) || pn.toLowerCase().includes(q)) hit.push({ id: v.id, nm, pnm: pn, fid: pr && pr.fid || "", lv: pr && pr.lv || 0, coin: pr && pr.coin || 0, rt: v.rt, rw: v.rw | 0, rl: v.rl | 0, gem: v.gem | 0, spent: v.spent | 0, buys: (v.log || []).map(x => [x.t, x.pack, x.yen]), made: v.t || 0, pt: v.pt | 0, devs: (v.shs || []).length });
+        if (nm.toLowerCase().includes(q) || pn.toLowerCase().includes(q)) hit.push({ id: v.id, nm, pnm: pn, fid: pr && pr.fid || "", lv: pr && pr.lv || 0, coin: pr && pr.coin || 0, rt: v.rt, rw: v.rw | 0, rl: v.rl | 0, gem: v.gem | 0, spent: v.spent | 0, buys: (v.log || []).map(x => [x.t, x.pack, x.yen]), made: v.t || 0, pt: v.pt | 0, devs: (v.shs || []).length, cl: v.cl || "" });
       } catch (e) {} }
       if (m.size < 500) break;
     }
+    for (const h of hit.slice(0, 40)) if (h.cl) { const t = await st.get("cl:" + h.cl); h.cln = t ? t.n : ""; }   // 本人確認に使うクラン名
     return J({ n, hit: hit.slice(0, 40) });
   }
   if (action === "fwho") {   // 持ち主：フレンドID（8けた）から、そのアカウントを探す（預けたプロフィールの中のIDで探す）
