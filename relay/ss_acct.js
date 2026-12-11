@@ -229,8 +229,8 @@ function season(a, now) {
 // Google でのログイン：ID トークン（JWT）を Google の公開鍵で確かめて、Google アカウントの番号（sub）だけを取り出す。メールや名前は使わない
 const OMAIL_TI = "データが前の状態に戻る不具合について";
 const OMAIL_BO = "いつもSausage Smashで遊んでいただき、ありがとうございます。\n\n複数の端末（スマホとパソコンなど）で同じアカウントを使っているとき、古い端末のデータで新しいデータが上書きされ、コインや装備が前の状態に戻ってしまう不具合がありました。ご迷惑をおかけして申し訳ありません。\n\n【直したこと】\n・古い端末のデータで上書きされないように修正しました\n・「Googleでログイン」を追加しました。「引き継ぎ・連携」から押すだけで、どの端末でも同じデータで遊べます\n\nデータが戻ってしまった方は、公式DiscordかInstagramのDMで、フレンド番号を教えてください。元のデータに戻します。";
-// 調整の投票（5つまとめて賛成・反対）。締め切り：2026-12-12 17:40（日本時間）
-const VT_START = Date.UTC(2026, 11, 11, 8, 40) / 1000, VT_END = Date.UTC(2026, 11, 12, 8, 40) / 1000;
+// 調整の投票（5つまとめて賛成・反対）。締め切り：2026-12-31 23:59（日本時間）
+const VT_START = Date.UTC(2026, 11, 11, 8, 40) / 1000, VT_END = Date.UTC(2026, 11, 31, 14, 59) / 1000;
 const GCID = "468117021162-36727fupsucv55kqbqg986pcr9pr3u37.apps.googleusercontent.com"; let GJWK = null, GJWKT = 0;
 const b64u = s => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4)), c => c.charCodeAt(0));
 async function gSub(cred) {
