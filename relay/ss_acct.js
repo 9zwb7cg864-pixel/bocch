@@ -284,9 +284,12 @@ export async function ssAcct(obj, req, h, action, now) {
     const d0 = jstDay(now), d1 = jstDay(now - 86400), f = m => Object.entries(m || {}).map(([k, v]) => ({ k, ...v })).sort((x, y) => y.n - x.n);
     return J({ today: f(await st.get("sus:" + d0)), yday: f(await st.get("sus:" + d1)), ff: { today: (await st.get("ffs:" + d0)) || {}, yday: (await st.get("ffs:" + d1)) || {} } });
   }
-  if (action === "ofind" || action === "ocode" || action === "oadj" || action === "ogear" || action === "obk") {   // 持ち主：アカウントを名前で探す／そのアカウントの引き継ぎコードを作る（本人確認はDMで持ち主がする）
+  if (action === "ofind" || action === "ocode" || action === "oadj" || action === "ogear" || action === "obk" || action === "rpl" || action === "rpimg" || action === "rpst") {   // 持ち主：アカウントを名前で探す／そのアカウントの引き継ぎコードを作る（本人確認はDMで持ち主がする）
     const c = String(b.code || "").trim().toLowerCase(), d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ss-owner:" + c));
     if (!c || [...new Uint8Array(d)].map(x => x.toString(16).padStart(2, "0")).join("") !== MAIL_OWNH) { await new Promise(r => setTimeout(r, 300)); return J({ err: "auth" }, 401); }
+    if (action === "rpl") { const m = await st.list({ prefix: "rp:", reverse: true, limit: 200 }); return J({ list: [...m.values()].sort((x, y) => y.t - x.t) }); }   // 持ち主：不具合の報告の一覧
+    if (action === "rpimg") return J({ img: (await st.get("rpi:" + String(b.rid || ""))) || "" });
+    if (action === "rpst") { const k = "rp:" + String(b.rid || ""), r = await st.get(k); if (!r) return J({ err: "none" }, 404); if (b.del) { await st.delete(k); await st.delete("rpi:" + r.id); return J({ ok: 1 }); } r.s = String(b.s || "new").slice(0, 10); r.memo = String(b.memo || r.memo || "").slice(0, 300); await st.put(k, r); return J({ ok: 1, r }); }
     if (action === "obk") {   // 持ち主：残しておいた控え（bk：読み込み前の手元／pv：上書き前）を見る。restore を付けると、その控えに戻す
       const id = String(b.id || ""), t = await st.get("a:" + id); if (!t) return J({ err: "none" }, 404);
       const bk = await st.get("bk:" + id), pv = await st.get("pv:" + id), sum = x => x && x.p ? { t: x.t, pt: x.pt, dv: x.dv || x.pd, coin: x.p["ss-prof"] ? (JSON.parse(x.p["ss-prof"] || "{}").coin | 0) : null, n: JSON.stringify(x.p).length } : null;
@@ -526,6 +529,16 @@ export async function ssAcct(obj, req, h, action, now) {
     // 別の端末のデータで上書きする時は、1つ前を残す（戻せるように）
     if (a.p && a.pd !== dv) await st.put("pv:" + a.id, { p: a.p, pt: a.pt, pd: a.pd || "", t: now });
     a.p = p; a.pt = now; a.pd = dv; await st.put("a:" + a.id, a); return J({ ok: 1, pt: now });   // pd：どの端末が保存したか（自分の保存を読み込み直さないため）
+  }
+  if (action === "rpt") {   // 不具合の報告（ゲームの設定から）：アカウント・端末・版などを自動で付ける。1人1日3回まで
+    const d = jstDay(now); if (!a.rpd || a.rpd.d !== d) a.rpd = { d, n: 0 }; if (a.rpd.n >= 3) return J({ err: "limit" }, 429);
+    const txt = String(b.txt || "").replace(/[\u0000-\u0008\u000b-\u001f]/g, "").trim().slice(0, 1000); if (txt.length < 2) return J({ err: "empty" }, 400);
+    const inf = b.info && typeof b.info === "object" ? JSON.stringify(b.info).slice(0, 4000) : "";
+    const img = typeof b.img === "string" && /^data:image\/(jpeg|png|webp);base64,/.test(b.img) && b.img.length < 120000 ? b.img : "";
+    const id = now.toString(36) + Math.random().toString(36).slice(2, 6);
+    if (img) await st.put("rpi:" + id, img);
+    await st.put("rp:" + id, { id, t: now, acc: a.id, nm: a.nm || "", fid: String(b.fid || "").replace(/\D/g, "").slice(0, 8), txt, inf, img: img ? 1 : 0, s: "new" });
+    a.rpd.n++; await st.put("a:" + a.id, a); return J({ ok: 1, left: 3 - a.rpd.n });
   }
   if (action === "bk") {   // ほかの端末のデータを読み込む前に、手元のデータを控えとして残す（あとで戻せるように）
     const p = b.p; if (!p || typeof p !== "object" || JSON.stringify(p).length > 32000) return J({ err: "bad" }, 400);
