@@ -204,6 +204,8 @@ function view(a, now, cc = "") {
   };
 }
 
+// 不具合の報告の一覧：bug:<id>。はじめ rp:<id> に入れていた分も読む（rp:<日付>:… はレートの対戦回数の記録なので除く）
+async function bugList(st) { const a = [...(await st.list({ prefix: "bug:", limit: 500 })).values()], b = [...(await st.list({ start: "rp:a", end: "rp:{", limit: 500 })).values()].filter(r => r && typeof r === "object" && r.txt); return a.concat(b).sort((x, y) => y.t - x.t); }
 export async function ssAcct(obj, req, h, action, now) {
   const st = obj.ctx.storage, env = obj.env;
   const CC = String(req.headers.get("X-CC") || "").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 2);
@@ -214,7 +216,7 @@ export async function ssAcct(obj, req, h, action, now) {
     const T = (t, s = 200) => new Response(t, { status: s, headers: { ...h, "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
     if (!k || [...new Uint8Array(d)].map(x => x.toString(16).padStart(2, "0")).join("") !== "8dfd6bd9dea13f3e3efac59939d166b8d1fb455a634300131d3db10fc5cd8c5c") { await new Promise(r => setTimeout(r, 300)); return T("auth\n", 401); }
     const hr = Math.max(0.1, Math.min(72, +u.searchParams.get("h") || 1.1)), since = now - hr * 3600;
-    const m = await st.list({ prefix: "rp:", reverse: true, limit: 300 }), all = [...m.values()].sort((x, y) => y.t - x.t), nw = all.filter(r => r.t >= since);
+    const all = await bugList(st), nw = all.filter(r => r.t >= since);
     const fmt = r => { let i = {}; try { i = JSON.parse(r.inf || "{}"); } catch (e) {} return "- " + new Date(r.t * 1000 + 9 * 3600e3).toISOString().slice(5, 16).replace("T", " ") + " ［" + (r.nm || "名前なし") + "］ " + (i.pc ? "PC" : "スマホ") + "・" + (i.lang || "") + (r.img ? "・スクショあり" : "") + "\n  " + String(r.txt || "").replace(/\s+/g, " ").slice(0, 300); };
     return T("直近" + hr + "時間の新しい報告：" + nw.length + "件／まだ対応していない報告：" + all.filter(r => r.s !== "done").length + "件\n" + nw.map(fmt).join("\n") + "\n");
   }
@@ -297,9 +299,9 @@ export async function ssAcct(obj, req, h, action, now) {
   if (action === "ofind" || action === "ocode" || action === "oadj" || action === "ogear" || action === "obk" || action === "rpl" || action === "rpimg" || action === "rpst") {   // 持ち主：アカウントを名前で探す／そのアカウントの引き継ぎコードを作る（本人確認はDMで持ち主がする）
     const c = String(b.code || "").trim().toLowerCase(), d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ss-owner:" + c));
     if (!c || [...new Uint8Array(d)].map(x => x.toString(16).padStart(2, "0")).join("") !== MAIL_OWNH) { await new Promise(r => setTimeout(r, 300)); return J({ err: "auth" }, 401); }
-    if (action === "rpl") { const m = await st.list({ prefix: "rp:", reverse: true, limit: 200 }); return J({ list: [...m.values()].sort((x, y) => y.t - x.t) }); }   // 持ち主：不具合の報告の一覧
-    if (action === "rpimg") return J({ img: (await st.get("rpi:" + String(b.rid || ""))) || "" });
-    if (action === "rpst") { const k = "rp:" + String(b.rid || ""), r = await st.get(k); if (!r) return J({ err: "none" }, 404); if (b.del) { await st.delete(k); await st.delete("rpi:" + r.id); return J({ ok: 1 }); } r.s = String(b.s || "new").slice(0, 10); r.memo = String(b.memo || r.memo || "").slice(0, 300); await st.put(k, r); return J({ ok: 1, r }); }
+    if (action === "rpl") return J({ list: (await bugList(st)).slice(0, 300) });   // 持ち主：不具合の報告の一覧
+    if (action === "rpimg") { const rid = String(b.rid || ""); return J({ img: (await st.get("bugi:" + rid)) || (await st.get("rpi:" + rid)) || "" }); }
+    if (action === "rpst") { const rid = String(b.rid || ""); let k = "bug:" + rid, r = await st.get(k); if (!r || typeof r !== "object" || !r.txt) { k = "rp:" + rid; r = await st.get(k); } if (!r || typeof r !== "object" || !r.txt) return J({ err: "none" }, 404); if (b.del) { await st.delete(k); await st.delete("bugi:" + r.id); await st.delete("rpi:" + r.id); return J({ ok: 1 }); } r.s = String(b.s || "new").slice(0, 10); r.memo = String(b.memo || r.memo || "").slice(0, 300); await st.put(k, r); return J({ ok: 1, r }); }
     if (action === "obk") {   // 持ち主：残しておいた控え（bk：読み込み前の手元／pv：上書き前）を見る。restore を付けると、その控えに戻す
       const id = String(b.id || ""), t = await st.get("a:" + id); if (!t) return J({ err: "none" }, 404);
       const bk = await st.get("bk:" + id), pv = await st.get("pv:" + id), sum = x => x && x.p ? { t: x.t, pt: x.pt, dv: x.dv || x.pd, coin: x.p["ss-prof"] ? (JSON.parse(x.p["ss-prof"] || "{}").coin | 0) : null, n: JSON.stringify(x.p).length } : null;
@@ -546,8 +548,8 @@ export async function ssAcct(obj, req, h, action, now) {
     const inf = b.info && typeof b.info === "object" ? JSON.stringify(b.info).slice(0, 4000) : "";
     const img = typeof b.img === "string" && /^data:image\/(jpeg|png|webp);base64,/.test(b.img) && b.img.length < 120000 ? b.img : "";
     const id = now.toString(36) + Math.random().toString(36).slice(2, 6);
-    if (img) await st.put("rpi:" + id, img);
-    await st.put("rp:" + id, { id, t: now, acc: a.id, nm: a.nm || "", fid: String(b.fid || "").replace(/\D/g, "").slice(0, 8), txt, inf, img: img ? 1 : 0, s: "new" });
+    if (img) await st.put("bugi:" + id, img);
+    await st.put("bug:" + id, { id, t: now, acc: a.id, nm: a.nm || "", fid: String(b.fid || "").replace(/\D/g, "").slice(0, 8), txt, inf, img: img ? 1 : 0, s: "new" });
     a.rpd.n++; await st.put("a:" + a.id, a); return J({ ok: 1, left: 3 - a.rpd.n });
   }
   if (action === "bk") {   // ほかの端末のデータを読み込む前に、手元のデータを控えとして残す（あとで戻せるように）
