@@ -208,6 +208,16 @@ export async function ssAcct(obj, req, h, action, now) {
   const st = obj.ctx.storage, env = obj.env;
   const CC = String(req.headers.get("X-CC") || "").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 2);
   const J = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { ...h, "Content-Type": "application/json", "Cache-Control": "no-store" } });
+  // 不具合の報告を読むだけの鍵（見回り用）：GET ?k=鍵&h=何時間前から。書きかえはできない。合言葉とは別
+  if (req.method === "GET" && action === "rpread") {
+    const u = new URL(req.url), k = String(u.searchParams.get("k") || ""), d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ss-rpread:" + k));
+    const T = (t, s = 200) => new Response(t, { status: s, headers: { ...h, "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
+    if (!k || [...new Uint8Array(d)].map(x => x.toString(16).padStart(2, "0")).join("") !== "8dfd6bd9dea13f3e3efac59939d166b8d1fb455a634300131d3db10fc5cd8c5c") { await new Promise(r => setTimeout(r, 300)); return T("auth\n", 401); }
+    const hr = Math.max(0.1, Math.min(72, +u.searchParams.get("h") || 1.1)), since = now - hr * 3600;
+    const m = await st.list({ prefix: "rp:", reverse: true, limit: 300 }), all = [...m.values()].sort((x, y) => y.t - x.t), nw = all.filter(r => r.t >= since);
+    const fmt = r => { let i = {}; try { i = JSON.parse(r.inf || "{}"); } catch (e) {} return "- " + new Date(r.t * 1000 + 9 * 3600e3).toISOString().slice(5, 16).replace("T", " ") + " ［" + (r.nm || "名前なし") + "］ " + (i.pc ? "PC" : "スマホ") + "・" + (i.lang || "") + (r.img ? "・スクショあり" : "") + "\n  " + String(r.txt || "").replace(/\s+/g, " ").slice(0, 300); };
+    return T("直近" + hr + "時間の新しい報告：" + nw.length + "件／まだ対応していない報告：" + all.filter(r => r.s !== "done").length + "件\n" + nw.map(fmt).join("\n") + "\n");
+  }
   if (req.method !== "POST") return J({ err: "method" }, 405);
   const txt = await req.text();
   if (txt.length > 40000) return J({ err: "too large" }, 413);
