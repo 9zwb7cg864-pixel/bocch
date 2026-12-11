@@ -284,9 +284,15 @@ export async function ssAcct(obj, req, h, action, now) {
     const d0 = jstDay(now), d1 = jstDay(now - 86400), f = m => Object.entries(m || {}).map(([k, v]) => ({ k, ...v })).sort((x, y) => y.n - x.n);
     return J({ today: f(await st.get("sus:" + d0)), yday: f(await st.get("sus:" + d1)), ff: { today: (await st.get("ffs:" + d0)) || {}, yday: (await st.get("ffs:" + d1)) || {} } });
   }
-  if (action === "ofind" || action === "ocode" || action === "oadj" || action === "ogear") {   // 持ち主：アカウントを名前で探す／そのアカウントの引き継ぎコードを作る（本人確認はDMで持ち主がする）
+  if (action === "ofind" || action === "ocode" || action === "oadj" || action === "ogear" || action === "obk") {   // 持ち主：アカウントを名前で探す／そのアカウントの引き継ぎコードを作る（本人確認はDMで持ち主がする）
     const c = String(b.code || "").trim().toLowerCase(), d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ss-owner:" + c));
     if (!c || [...new Uint8Array(d)].map(x => x.toString(16).padStart(2, "0")).join("") !== MAIL_OWNH) { await new Promise(r => setTimeout(r, 300)); return J({ err: "auth" }, 401); }
+    if (action === "obk") {   // 持ち主：残しておいた控え（bk：読み込み前の手元／pv：上書き前）を見る。restore を付けると、その控えに戻す
+      const id = String(b.id || ""), t = await st.get("a:" + id); if (!t) return J({ err: "none" }, 404);
+      const bk = await st.get("bk:" + id), pv = await st.get("pv:" + id), sum = x => x && x.p ? { t: x.t, pt: x.pt, dv: x.dv || x.pd, coin: x.p["ss-prof"] ? (JSON.parse(x.p["ss-prof"] || "{}").coin | 0) : null, n: JSON.stringify(x.p).length } : null;
+      if (b.restore === "bk" || b.restore === "pv") { const x = b.restore === "bk" ? bk : pv; if (!x || !x.p) return J({ err: "none" }, 404); await st.put("pv:" + id, { p: t.p, pt: t.pt, pd: t.pd || "", t: now }); t.p = x.p; t.pt = now; t.pd = "srv"; await st.put("a:" + id, t); return J({ ok: 1, restored: b.restore }); }
+      return J({ id, nm: t.nm || "", pt: t.pt, pd: t.pd || "", cur: sum({ p: t.p, pt: t.pt, pd: t.pd }), bk: sum(bk), pv: sum(pv) });
+    }
     if (action === "ogear") {   // 持ち主：1つのアカウントのギアを全部なくし（キャラはそのまま）、ジェムを決めた数にする。端末の写しも書きかえて、次に開いたときに読み込ませる
       const t = await st.get("a:" + String(b.id || "")); if (!t) return J({ err: "none" }, 404);
       const before = { gem: t.gem | 0, gear: Object.fromEntries(Object.entries(t.gear || {}).map(([k, v]) => [k, (v || []).length])) };
@@ -380,6 +386,7 @@ export async function ssAcct(obj, req, h, action, now) {
       if (!nm || !look || !ab) return J({ err: "empty" }, 400);
       const ac = await st.get("a:" + String(b.id || "").slice(0, 20));
       if (!ac || ac.sh !== await sha(String(b.sec || ""))) return J({ err: "auth" }, 401);
+      if (ac.il && ac.il.nm === nm && now - ac.il.t < 300000) return J({ ok: 1, left: Math.max(0, 2 - (ac.idn | 0)) });   // 同じ案の送り直し（返事が遅れて再送された）は1回分として扱う
       if ((ac.idn | 0) >= 2) return J({ err: "max" }, 409);
       const ip = req.headers.get("CF-Connecting-IP") || "x", hk = "ir:" + ip + ":" + Math.floor(now / 3600), hn = (await st.get(hk)) | 0;
       if (hn >= 5) return J({ err: "limit" }, 429);
@@ -387,7 +394,7 @@ export async function ssAcct(obj, req, h, action, now) {
       const id = (now.toString(36) + Math.random().toString(36).slice(2, 6));
       const fid = String(b.fid || "").replace(/\D/g, "").slice(0, 8); if (fid.length === 8) ac.ifid = fid;
       await st.put("idea:" + id, { id, t: now, nm, look, ab, by: ac.id, fid: ac.ifid || "" }); await st.put("ideaN", n + 1); await st.put(hk, hn + 1);
-      ac.idn = (ac.idn | 0) + 1; await st.put("a:" + ac.id, ac);
+      ac.idn = (ac.idn | 0) + 1; ac.il = { nm, t: now }; await st.put("a:" + ac.id, ac);
       return J({ ok: 1, left: 2 - ac.idn });
     }
     if (!(await own(b.own))) return J({ err: "forbidden" }, 403);
@@ -513,7 +520,16 @@ export async function ssAcct(obj, req, h, action, now) {
   if (action === "save") {
     const p = b.p; if (!p || typeof p !== "object") return J({ err: "bad" }, 400);
     if (JSON.stringify(p).length > 32000) return J({ err: "too large" }, 413);
-    a.p = p; a.pt = now; a.pd = String(b.dv || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 16); await st.put("a:" + a.id, a); return J({ ok: 1, pt: now });   // pd：どの端末が保存したか（自分の保存を読み込み直さないため）
+    const dv = String(b.dv || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 16), bpt = +b.bpt || 0;
+    // ほかの端末が、この端末が最後に読み書きした後に保存していたら、古いデータでの上書きを断る（開きっぱなしのページが新しいデータを消していた）
+    if (bpt && dv && a.pt && a.pt > bpt && a.pd && a.pd !== dv && !b.force) return J({ err: "stale", pt: a.pt }, 409);
+    // 別の端末のデータで上書きする時は、1つ前を残す（戻せるように）
+    if (a.p && a.pd !== dv) await st.put("pv:" + a.id, { p: a.p, pt: a.pt, pd: a.pd || "", t: now });
+    a.p = p; a.pt = now; a.pd = dv; await st.put("a:" + a.id, a); return J({ ok: 1, pt: now });   // pd：どの端末が保存したか（自分の保存を読み込み直さないため）
+  }
+  if (action === "bk") {   // ほかの端末のデータを読み込む前に、手元のデータを控えとして残す（あとで戻せるように）
+    const p = b.p; if (!p || typeof p !== "object" || JSON.stringify(p).length > 32000) return J({ err: "bad" }, 400);
+    await st.put("bk:" + a.id, { p, t: now, dv: String(b.dv || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 16), why: String(b.why || "").slice(0, 20) }); return J({ ok: 1 });
   }
   if (action === "code") {
     const pw = String(b.pw || ""); if (pw.length < 4 || pw.length > 32) return J({ err: "pw" }, 400);
