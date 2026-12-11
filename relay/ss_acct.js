@@ -580,6 +580,18 @@ export async function ssAcct(obj, req, h, action, now) {
     await st.put("bug:" + id, { id, t: now, acc: a.id, nm: a.nm || "", fid: String(b.fid || "").replace(/\D/g, "").slice(0, 8), txt, inf, img: img ? 1 : 0, s: "new" });
     a.rpd.n++; await st.put("a:" + a.id, a); return J({ ok: 1, left: 3 - a.rpd.n });
   }
+  if (action === "adel") {   // 本人がアカウントを削除する（App Storeの決まり）。クラン・ランキングからも外す。買った記録だけは帳簿のために残す
+    if (a.cl) { const c = await st.get("cl:" + a.cl); if (c && Array.isArray(c.mem)) { const me = c.mem.find(m => m.id === a.id); c.mem = c.mem.filter(m => m.id !== a.id);
+      const I = (await st.get("clidx")) || {};
+      if (!c.mem.length) { await st.delete("cl:" + c.id); await st.delete("clc:" + c.id); delete I[c.id]; }
+      else { if (me && me.r === 2) { const nx = c.mem.filter(m => m.r === 1).sort((x, y) => x.t - y.t)[0] || c.mem.slice().sort((x, y) => x.t - y.t)[0]; nx.r = 2; } await st.put("cl:" + c.id, c); if (I[c.id]) I[c.id][1] = c.mem.length; }
+      await st.put("clidx", I); } }
+    for (const k of ["lb:", "lbd:"]) { const lk = k + seaN(now), lb = await st.get(lk); if (lb && lb[a.id]) { delete lb[a.id]; await st.put(lk, lb); } }
+    if (a.code) await st.delete("c:" + a.code);
+    if ((a.spent | 0) > 0 || (a.log || []).length) await st.put("del:" + a.id, { t: now, made: a.t || 0, spent: a.spent | 0, log: a.log || [] });
+    for (const k of ["bk:", "pv:", "svy:", "a:"]) await st.delete(k + a.id);
+    return J({ ok: 1 });
+  }
   if (action === "bk") {   // ほかの端末のデータを読み込む前に、手元のデータを控えとして残す（あとで戻せるように）
     const p = b.p; if (!p || typeof p !== "object" || JSON.stringify(p).length > 32000) return J({ err: "bad" }, 400);
     await st.put("bk:" + a.id, { p, t: now, dv: String(b.dv || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 16), why: String(b.why || "").slice(0, 20) }); return J({ ok: 1 });
