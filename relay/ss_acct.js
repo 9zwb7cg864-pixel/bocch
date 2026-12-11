@@ -193,6 +193,8 @@ function season(a, now) {
 }
 
 // Google でのログイン：ID トークン（JWT）を Google の公開鍵で確かめて、Google アカウントの番号（sub）だけを取り出す。メールや名前は使わない
+// 調整の投票（5つまとめて賛成・反対）。締め切り：2026-12-12 17:40（日本時間）
+const VT_START = Date.UTC(2026, 11, 11, 8, 40) / 1000, VT_END = Date.UTC(2026, 11, 12, 8, 40) / 1000;
 const GCID = "468117021162-36727fupsucv55kqbqg986pcr9pr3u37.apps.googleusercontent.com"; let GJWK = null, GJWKT = 0;
 const b64u = s => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4)), c => c.charCodeAt(0));
 async function gSub(cred) {
@@ -217,7 +219,7 @@ function view(a, now, cc = "") {
     daily: a.dDay === day ? 1 : 0, streak: a.streak | 0, mission: a.mDay === day ? 1 : 0, rank: a.rank | 0,
     code: a.code ? 1 : 0, of: offers(day), p: a.p || null, pt: a.pt | 0, pd: a.pd || "", links: Object.keys(SS_LINKS).length && !NO_SELL.includes(cc) ? 1 : 0,
     xc: xCode(a.id), xg: a.xg ? 1 : 0, xs: a.xsDay === day ? 1 : 0,
-    svy: 1, g: a.g ? 1 : 0, rt: a.rt || RT0, rw: a.rw | 0, rl: a.rl | 0, rs: seaN(now), rend: seaEnd(seaN(now)), bpu: a.bpu === seaN(now) ? 1 : 0, cht: a.cht | 0, gtk: a.gtk | 0, bpc: a.bpc && a.bpc.s === seaN(now) ? a.bpc : null, rrew: a.rrew || null, drt: a.drt || RT0, drw: a.drw | 0, drl: a.drl | 0, drrew: a.drrew || null,
+    svy: 1, g: a.g ? 1 : 0, vt: a.vt == null ? -1 : a.vt, vte: VT_END, rt: a.rt || RT0, rw: a.rw | 0, rl: a.rl | 0, rs: seaN(now), rend: seaEnd(seaN(now)), bpu: a.bpu === seaN(now) ? 1 : 0, cht: a.cht | 0, gtk: a.gtk | 0, bpc: a.bpc && a.bpc.s === seaN(now) ? a.bpc : null, rrew: a.rrew || null, drt: a.drt || RT0, drw: a.drw | 0, drl: a.drl | 0, drrew: a.drrew || null,
     rg: seaOn(cc) ? "sea" : "", cc, rfn: a.rfn | 0,
   };
 }
@@ -510,6 +512,7 @@ $('go').onclick=()=>show();$('out').onclick=async e=>{const B=e.target,r=B.datas
     let pr = null; try { pr = t.p && t.p["ss-prof"] ? JSON.parse(t.p["ss-prof"]) : null; } catch (e) {}
     return J({ id: t.id, nm: t.nm || (pr && pr.name) || "", lv: (pr && pr.lv) | 0, rt: t.rt || 0, gem: t.gem | 0, pt: t.pt | 0 });
   }
+  if (action === "vtres") { const c = (await st.get("vtc")) || { y: 0, n: 0 }; return J({ y: c.y, n: c.n, end: VT_END, done: now > VT_END ? 1 : 0 }); }
   if (action === "glogin") {
     const sub = await gSub(b.cred); if (!sub) return J({ err: "gbad" }, 401);
     const id = await st.get("g:" + sub); if (!id) return J({ err: "none" }, 404);
@@ -605,6 +608,16 @@ $('go').onclick=()=>show();$('out').onclick=async e=>{const B=e.target,r=B.datas
     const ln = String(b.ln || "ja").replace(/[^A-Za-z-]/g, "").slice(0, 8);
     const pk = m => { const t = m.tr && (m.tr[ln] || (ln !== "ja" && m.tr.en)); return t ? [t.ti, t.bo] : [m.ti, m.bo]; };
     return J({ mails: mine.slice(-30).reverse().map(m => { const [ti, bo] = pk(m); return { id: m.id, t: m.t, ti, bo, g: m.g | 0, got: (a.mc && a.mc[m.id]) ? 1 : 0 }; }) });
+  }
+  if (action === "vote") {
+    if (now > VT_END) return J({ err: "done" }, 409);
+    const games = (a.rw | 0) + (a.rl | 0) + (a.drw | 0) + (a.drl | 0), pr = (() => { try { return JSON.parse((a.p || {})["ss-prof"] || "{}"); } catch (e) { return {}; } })();
+    if (!((a.t || now) < VT_START || games >= 5 || (pr.lv | 0) >= 5)) return J({ err: "new" }, 403);
+    const v = b.v ? 1 : 0, c = (await st.get("vtc")) || { y: 0, n: 0 };
+    if (a.vt === 1) c.y--; else if (a.vt === 0) c.n--;
+    if (v) c.y++; else c.n++;
+    a.vt = v; await st.put("vtc", c); await st.put("a:" + a.id, a);
+    return J({ ok: 1, y: c.y, n: c.n, vt: v });
   }
   if (action === "glink") {
     const sub = await gSub(b.cred); if (!sub) return J({ err: "gbad" }, 401);
