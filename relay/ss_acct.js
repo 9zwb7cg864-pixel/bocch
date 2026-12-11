@@ -619,6 +619,19 @@ $('go').onclick=()=>show();$('out').onclick=async e=>{const B=e.target,r=B.datas
     a.vt = v; await st.put("vtc", c); await st.put("a:" + a.id, a);
     return J({ ok: 1, y: c.y, n: c.n, vt: v });
   }
+  if (action === "gauth") {   // Googleでログイン（1つのボタン）：まだなら今のデータをつなぐ／ほかのデータがつながっていれば、それを渡す（force で今のデータにつなぎ直す）
+    const sub = await gSub(b.cred); if (!sub) return J({ err: "gbad" }, 401);
+    const cur = await st.get("g:" + sub);
+    if (!cur || cur === a.id || b.force) {
+      if (cur && cur !== a.id) { const o = await st.get("a:" + cur); if (o && o.g === sub) { delete o.g; await st.put("a:" + o.id, o); } }
+      if (a.g && a.g !== sub) await st.delete("g:" + a.g);
+      await st.put("g:" + sub, a.id); a.g = sub; await st.put("a:" + a.id, a); return J({ linked: 1, same: cur === a.id ? 1 : 0, ...view(a, now, CC) });
+    }
+    const o = await st.get("a:" + cur); if (!o) { await st.put("g:" + sub, a.id); a.g = sub; await st.put("a:" + a.id, a); return J({ linked: 1, ...view(a, now, CC) }); }
+    const sec = rnd(24, ID_A + "ABCDEFGHJKLMNPQRSTUVWXYZ");
+    o.shs = [...(o.shs || []), await sha(sec)].slice(-8); await st.put("a:" + o.id, o);
+    return J({ load: 1, id: o.id, sec, ...view(o, now, CC) });
+  }
   if (action === "glink") {
     const sub = await gSub(b.cred); if (!sub) return J({ err: "gbad" }, 401);
     const cur = await st.get("g:" + sub); if (cur && cur !== a.id) return J({ err: "taken" }, 409);   // その Google アカウントは、ほかのデータにひもづいている
