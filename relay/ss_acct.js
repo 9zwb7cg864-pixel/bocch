@@ -112,6 +112,40 @@ const jstDay = now => new Date(now * 1000 + 9 * 3600e3).toISOString().slice(0, 1
 const xCode = id => { let h = 2166136261; for (const c of "ssx:" + id) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; } let o = ""; for (let i = 0; i < 5; i++) { o += CODE_A[h % 32]; h = (Math.floor(h / 32) ^ Math.imul(h, 2654435761)) >>> 0; } return "SS" + o; };
 const jstMon = now => jstDay(now).slice(0, 7);
 // ランキング（レート）。シーズン＝日本時間で2か月（2026年12月からシーズン1）。
+// ---- 保存のまとめ（根絶の第1段階）：届いた保存が古くても、進み（レベル・試合数・持ち物・フレンド・バトルパス）は減らさない ----
+// 古いかどうかは試合数（増えるだけ）で決める。古ければ今のサーバーの中身を土台に、届いた側にしか無い持ち物とフレンドだけ足す
+function ssMerge(oldP, incP) {
+  const P_ = (v, d) => { try { const x = JSON.parse(v); return x == null ? d : x; } catch (e) { return d; } };
+  if (!oldP || typeof oldP !== "object") return { p: incP, older: 0 };
+  const o = P_(oldP["ss-prof"], null), n = P_(incP["ss-prof"], null);
+  const lvx = x => (x.lv | 0) * 1e7 + (x.xp | 0);
+  const older = !!(o && n && ((n.games | 0) < (o.games | 0) || ((n.games | 0) === (o.games | 0) && lvx(n) < lvx(o))));
+  const out = older ? Object.assign({}, incP, oldP) : Object.assign({}, incP);
+  if (o && n) {
+    const B = JSON.parse(JSON.stringify(older ? o : n)), X = older ? n : o;
+    if (lvx(X) > lvx(B)) { B.lv = X.lv; B.xp = X.xp; }
+    for (const k of ["games", "wins", "msN"]) if ((X[k] | 0) > (B[k] | 0)) B[k] = X[k];
+    if (/^\d{8}$/.test(String(o.fid || ""))) B.fid = o.fid;   // フレンドIDは変えない
+    const un = (b, x) => { if (!x || typeof x !== "object" || !x.own || typeof x.own !== "object") return b; if (!b || typeof b !== "object" || !b.own) return JSON.parse(JSON.stringify(x)); b.own = Object.assign({}, x.own, b.own); return b; };
+    B.rk = un(B.rk, X.rk); B.ch = un(B.ch, X.ch);
+    if (X.gr && typeof X.gr === "object") { if (!B.gr || typeof B.gr !== "object") B.gr = {}; for (const k of Object.keys(X.gr)) if (k !== "st") B.gr[k] = un(B.gr[k], X.gr[k]); }
+    if (X.bp && typeof X.bp === "object") {
+      if (B.bp && typeof B.bp === "object" && X.bp.s === B.bp.s) { if ((X.bp.p | 0) > (B.bp.p | 0)) B.bp.p = X.bp.p; B.bp.cf = Object.assign({}, X.bp.cf || {}, B.bp.cf || {}); B.bp.cp = Object.assign({}, X.bp.cp || {}, B.bp.cp || {}); }
+      else if (!B.bp || (X.bp.s | 0) > (B.bp.s | 0)) B.bp = X.bp;
+    }
+    out["ss-prof"] = JSON.stringify(B);
+  }
+  // フレンド：両方を合わせる（外した人 ss-frdel は除く）。申請中の印は、どちらかで承認ずみなら承認ずみ
+  const arr = v => { const x = P_(v, []); return Array.isArray(x) ? x : []; };
+  const del = new Set([...arr(oldP["ss-frdel"]), ...arr(incP["ss-frdel"])].map(String));
+  if (del.size) out["ss-frdel"] = JSON.stringify([...del].slice(-300));
+  const F = new Map();
+  for (const f of [...arr(oldP["ss-friends"]), ...arr(incP["ss-friends"])]) { if (!f || !/^\d{8}$/.test(String(f.id)) || del.has(String(f.id))) continue; const g = F.get(f.id); if (!g) F.set(f.id, Object.assign({}, f)); else if (g.p && !f.p) { delete g.p; if (f.n) g.n = f.n; } }
+  if (F.size || oldP["ss-friends"] != null || incP["ss-friends"] != null) out["ss-friends"] = JSON.stringify([...F.values()].slice(0, 300));
+  const Q = new Map(); for (const q of [...arr(oldP["ss-frq"]), ...arr(incP["ss-frq"])]) if (q && /^\d{8}$/.test(String(q.id)) && !F.has(q.id) && !del.has(String(q.id))) Q.set(q.id, q);
+  if (Q.size || oldP["ss-frq"] != null || incP["ss-frq"] != null) out["ss-frq"] = JSON.stringify([...Q.values()].slice(-30));
+  return { p: out, older: older ? 1 : 0 };
+}
 const seaN = now => { const m = jstMon(now); return Math.floor(((+m.slice(0, 4) - 2026) * 12 + (+m.slice(5, 7) - 12)) / 2) + 1; };
 const seaEnd = n => { const k = 12 + n * 2, y = 2026 + Math.floor((k - 1) / 12), mo = ((k - 1) % 12) + 1; return Date.UTC(y, mo - 1, 1) / 1000 - 9 * 3600; };
 //変わり目に 1000 との差を半分にし、レート帯でジェム
@@ -688,7 +722,9 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     // 別の端末のデータで上書きする時は、1つ前を残す（戻せるように）
     if (a.p && a.pd !== dv) await st.put("pv:" + a.id, { p: a.p, pt: a.pt, pd: a.pd || "", t: now });
     try { const pr = JSON.parse(p["ss-prof"] || "{}"), fid = String(pr.fid || ""); if (/^\d{8}$/.test(fid) && a.fidx !== fid) { await st.put("fx:" + fid, a.id); a.fidx = fid; } } catch (e) {}   // フレンドIDからプロフィールを開けるように
-    a.p = p; a.pt = now; a.pd = dv; await st.put("a:" + a.id, a); return J({ ok: 1, pt: now });   // pd：どの端末が保存したか（自分の保存を読み込み直さないため）
+    let mg = { p, older: 0 }; try { mg = ssMerge(a.p, p); if (JSON.stringify(mg.p).length > 32000) mg = { p, older: 0 }; } catch (e) { mg = { p, older: 0 }; }   // 根絶の第1段階：古い保存でも進みは減らさない
+    if (mg.older) { try { const fk = "mgs:" + jstDay(now), f = (await st.get(fk)) || {}; f.older = (f.older | 0) + 1; await st.put(fk, f); } catch (e) {} }   // 古い保存が来て守った回数（日ごと）
+    a.p = mg.p; a.pt = now; a.pd = dv; await st.put("a:" + a.id, a); return J({ ok: 1, pt: now, mg: mg.p !== p ? 1 : 0 });   // pd：どの端末が保存したか（自分の保存を読み込み直さないため）
   }
   if (action === "svy") {   // ゲーム内アンケート（現実のバドミントンとの違い）：1人1回
     return J({ err: "done" }, 409);   // 締め切り（2026-12-11）
