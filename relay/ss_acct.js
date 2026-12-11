@@ -137,13 +137,13 @@ function ssMerge(oldP, incP) {
   }
   // フレンド：両方を合わせる（外した人 ss-frdel は除く）。申請中の印は、どちらかで承認ずみなら承認ずみ
   const arr = v => { const x = P_(v, []); return Array.isArray(x) ? x : []; };
-  const del = new Set([...arr(oldP["ss-frdel"]), ...arr(incP["ss-frdel"])].map(String));
+  const del = new Set([...arr(incP["ss-frdel"]), ...arr(oldP["ss-frdel"])].map(String));
   if (del.size) out["ss-frdel"] = JSON.stringify([...del].slice(-300));
   const F = new Map();
-  for (const f of [...arr(oldP["ss-friends"]), ...arr(incP["ss-friends"])]) { if (!f || !/^\d{8}$/.test(String(f.id)) || del.has(String(f.id))) continue; const g = F.get(f.id); if (!g) F.set(f.id, Object.assign({}, f)); else if (g.p && !f.p) { delete g.p; if (f.n) g.n = f.n; } }
-  if (F.size || oldP["ss-friends"] != null || incP["ss-friends"] != null) out["ss-friends"] = JSON.stringify([...F.values()].slice(0, 300));
-  const Q = new Map(); for (const q of [...arr(oldP["ss-frq"]), ...arr(incP["ss-frq"])]) if (q && /^\d{8}$/.test(String(q.id)) && !F.has(q.id) && !del.has(String(q.id))) Q.set(q.id, q);
-  if (Q.size || oldP["ss-frq"] != null || incP["ss-frq"] != null) out["ss-frq"] = JSON.stringify([...Q.values()].slice(-30));
+  for (const f of [...arr(incP["ss-friends"]), ...arr(oldP["ss-friends"])]) { if (!f || !/^\d{8}$/.test(String(f.id)) || del.has(String(f.id))) continue; const g = F.get(f.id); if (!g) F.set(f.id, Object.assign({}, f)); else if (g.p && !f.p) { delete g.p; if (f.n) g.n = f.n; } }
+  if (F.size || incP["ss-friends"] != null) out["ss-friends"] = JSON.stringify([...F.values()].slice(0, 300));
+  const Q = new Map(); for (const q of [...arr(incP["ss-frq"]), ...arr(oldP["ss-frq"])]) if (q && /^\d{8}$/.test(String(q.id)) && !F.has(q.id) && !del.has(String(q.id))) Q.set(q.id, q);
+  if (Q.size || incP["ss-frq"] != null) out["ss-frq"] = JSON.stringify([...Q.values()].slice(-30));
   return { p: out, older: older ? 1 : 0 };
 }
 const seaN = now => { const m = jstMon(now); return Math.floor(((+m.slice(0, 4) - 2026) * 12 + (+m.slice(5, 7) - 12)) / 2) + 1; };
@@ -724,7 +724,8 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     try { const pr = JSON.parse(p["ss-prof"] || "{}"), fid = String(pr.fid || ""); if (/^\d{8}$/.test(fid) && a.fidx !== fid) { await st.put("fx:" + fid, a.id); a.fidx = fid; } } catch (e) {}   // フレンドIDからプロフィールを開けるように
     let mg = { p, older: 0 }; try { mg = ssMerge(a.p, p); if (JSON.stringify(mg.p).length > 32000) mg = { p, older: 0 }; } catch (e) { mg = { p, older: 0 }; }   // 根絶の第1段階：古い保存でも進みは減らさない
     if (mg.older) { try { const fk = "mgs:" + jstDay(now), f = (await st.get(fk)) || {}; f.older = (f.older | 0) + 1; await st.put(fk, f); } catch (e) {} }   // 古い保存が来て守った回数（日ごと）
-    a.p = mg.p; a.pt = now; a.pd = dv; await st.put("a:" + a.id, a); return J({ ok: 1, pt: now, mg: mg.p !== p ? 1 : 0 });   // pd：どの端末が保存したか（自分の保存を読み込み直さないため）
+    a.p = mg.p; a.pt = now; a.pd = dv; await st.put("a:" + a.id, a); const nz = v => { try { return JSON.stringify(JSON.parse(v)); } catch (e) { return v; } };   // 書き方のちがい（空白など）は同じとみなす
+    return J({ ok: 1, pt: now, mg: Object.keys(mg.p).some(k => mg.p[k] !== p[k] && nz(mg.p[k]) !== nz(p[k])) ? 1 : 0 });   // pd：どの端末が保存したか（自分の保存を読み込み直さないため）
   }
   if (action === "svy") {   // ゲーム内アンケート（現実のバドミントンとの違い）：1人1回
     return J({ err: "done" }, 409);   // 締め切り（2026-12-11）
