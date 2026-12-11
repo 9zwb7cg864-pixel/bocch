@@ -587,6 +587,14 @@ export async function ssAcct(obj, req, h, action, now) {
     await st.put("bug:" + id, { id, t: now, acc: a.id, nm: a.nm || "", fid: String(b.fid || "").replace(/\D/g, "").slice(0, 8), txt, inf, img: img ? 1 : 0, s: "new" });
     a.rpd.n++; await st.put("a:" + a.id, a); return J({ ok: 1, left: 3 - a.rpd.n });
   }
+  if (action === "urpt") {   // 対戦相手を通報する（試合の結果から）。1人1日10回まで。管理ページの「不具合の報告」に出す
+    const d = jstDay(now); if (!a.urd || a.urd.d !== d) a.urd = { d, n: 0 }; if (a.urd.n >= 10) return J({ err: "limit" }, 429);
+    const onm = String(b.onm || "").replace(/[\u0000-\u001f<>]/g, "").slice(0, 20), oid = String(b.oid || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 20), why = String(b.why || "").replace(/[\u0000-\u0008\u000b-\u001f]/g, "").trim().slice(0, 300);
+    if (!onm && !oid) return J({ err: "bad" }, 400);
+    const rid = now.toString(36) + Math.random().toString(36).slice(2, 6);
+    await st.put("bug:" + rid, { id: rid, t: now, acc: a.id, nm: a.nm || "", fid: "", txt: "【通報：対戦相手】「" + onm + "」" + (oid ? "（" + oid + "）" : "") + (why ? "：" + why : ""), inf: JSON.stringify({ kind: "op", oid, onm }), img: 0, s: "new" });
+    a.urd.n++; await st.put("a:" + a.id, a); return J({ ok: 1 });
+  }
   if (action === "adel") {   // 本人がアカウントを削除する（App Storeの決まり）。クラン・ランキングからも外す。買った記録だけは帳簿のために残す
     if (a.cl) { const c = await st.get("cl:" + a.cl); if (c && Array.isArray(c.mem)) { const me = c.mem.find(m => m.id === a.id); c.mem = c.mem.filter(m => m.id !== a.id);
       const I = (await st.get("clidx")) || {};
@@ -800,10 +808,14 @@ export async function ssAcct(obj, req, h, action, now) {
       }
       if (action === "cl_rep") {
         const x = L.find(v => v.i === (b.i | 0)); if (!x) return J({ err: "none" }, 404);
-        const R = (await st.get("clrep")) || []; R.push({ t: now, cid: c.id, cn: c.n, by: a.id, k: x.k, nm: x.nm, m: x.m, mt: x.t }); await st.put("clrep", R.slice(-300)); return J({ ok: 1 });
+        const R = (await st.get("clrep")) || []; R.push({ t: now, cid: c.id, cn: c.n, by: a.id, k: x.k, nm: x.nm, m: x.m, mt: x.t }); await st.put("clrep", R.slice(-300));
+        const rid = now.toString(36) + Math.random().toString(36).slice(2, 6);   // 管理ページの「不具合の報告」にも出す（見回りで気づけるように）
+        await st.put("bug:" + rid, { id: rid, t: now, acc: a.id, nm: a.nm || "", fid: "", txt: "【通報：クランのチャット】クラン「" + c.n + "」で「" + (x.nm || "") + "」が書いた：" + String(x.m || "（定型文・札）").slice(0, 200), inf: JSON.stringify({ kind: "chat", cid: c.id, k: x.k, i: x.i }), img: 0, s: "new" });
+        return J({ ok: 1 });
       }
       const since = b.since | 0, DL = ((await st.get("clcd:" + c.id)) || []).filter(v => now - v[1] < 1800).map(v => v[0]);
-      return J({ now, chat: L.filter(x => x.i > since).map(x => ({ i: x.i, t: x.t, nm: x.nm, m: x.m, me: x.k === me.k ? 1 : 0, ...(x.c ? { c: x.c } : {}) })), cx: L.filter(x => x.c && x.c.x && x.i <= since && now - x.t < 1200).map(x => [x.i, x.c.x]), del: DL });
+      const NL = L.filter(x => x.i > since), UH = await Promise.all(NL.map(x => sha("u:" + x.k)));   // u＝書いた人の印（ブロック用。元の値は出さない）
+      return J({ now, chat: NL.map((x, n) => ({ i: x.i, t: x.t, nm: x.nm, m: x.m, me: x.k === me.k ? 1 : 0, u: UH[n].slice(0, 12), ...(x.c ? { c: x.c } : {}) })), cx: L.filter(x => x.c && x.c.x && x.i <= since && now - x.t < 1200).map(x => [x.i, x.c.x]), del: DL });
     }
     return J({ err: "bad" }, 400);
   }
