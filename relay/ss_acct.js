@@ -212,6 +212,17 @@ export async function ssAcct(obj, req, h, action, now) {
   const st = obj.ctx.storage, env = obj.env;
   const CC = String(req.headers.get("X-CC") || "").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 2);
   const J = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { ...h, "Content-Type": "application/json", "Cache-Control": "no-store" } });
+  // 持ち主：スマホからデータを控えに戻す画面（合言葉はこのページで入れ、サーバーで確かめる）
+  if (req.method === "GET" && action === "orest") {
+    const html = `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>データを戻す</title><style>body{font:16px system-ui;margin:16px;background:#151022;color:#fff}input,button{font:16px system-ui;padding:10px;border-radius:8px;border:1px solid #666;margin:4px 0;width:100%;box-sizing:border-box}button{background:#ffd23f;color:#222;font-weight:700;border:0}.c{background:#241a3a;border-radius:10px;padding:10px;margin:10px 0}.s{opacity:.75;font-size:13px}</style>
+<h2>データを控えに戻す</h2><input id=pw type=password placeholder="合言葉" autocomplete=current-password><input id=fid inputmode=numeric placeholder="フレンド番号（8けた）"><button id=go>見る</button><div id=out></div>
+<script>const A=location.pathname.replace(/orest$/,''),$=i=>document.getElementById(i);try{$('pw').value=localStorage.getItem('orpw')||'';}catch(e){}
+const post=async(b)=>{const r=await fetch(A+'obk',{method:'POST',body:JSON.stringify(Object.assign({code:$('pw').value},b))});const j=await r.json().catch(()=>({}));j._s=r.status;return j;};
+const ft=t=>t?new Date(t*1000).toLocaleString('ja-JP'):'—';const card=(k,x)=>x?'<div class=c><b>'+k+'</b><br>Lv '+x.lv+'・コイン '+x.coin+'・ギア '+x.gear+'個<br><span class=s>保存 '+ft(x.t||x.pt)+(x.why?'（'+x.why+'）':'')+'</span>'+(k!=='今のデータ'?'<button data-r="'+(k==='控えA（読み込み前の手元）'?'bk':'pv')+'">これに戻す</button>':'')+'</div>':'<div class=c><b>'+k+'</b><br>なし</div>';
+async function show(){const j=await post({fid:$('fid').value});if(j._s===401){$('out').textContent='合言葉がちがいます';return;}if(!j.id){$('out').textContent='見つかりません';return;}try{localStorage.setItem('orpw',$('pw').value);}catch(e){}$('out').innerHTML='<p>'+(j.nm||'')+'</p>'+card('今のデータ',j.cur)+card('控えA（読み込み前の手元）',j.bk)+card('控えB（上書き前）',j.pv);$('out').dataset.id=j.id;}
+$('go').onclick=show;$('out').onclick=async e=>{const r=e.target.dataset.r;if(!r)return;if(!confirm('この控えに戻します。今のデータは控えBに残ります。よろしいですか？'))return;const j=await post({id:$('out').dataset.id,restore:r});alert(j.ok?'戻しました。本人が次に開いたときに読み込まれます':'失敗しました');show();};</script>`;
+    return new Response(html, { status: 200, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Robots-Tag": "noindex" } });
+  }
   // 公開してよい合計の数だけを返す（クランの数・クランの人数・𝕏感想キャンペーンの投稿数）。中身は一切返さない
   if (req.method === "GET" && action === "pubcnt") {
     const I = (await st.get("clidx")) || {}, V = Object.values(I);
@@ -312,8 +323,10 @@ export async function ssAcct(obj, req, h, action, now) {
     if (action === "rpimg") { const rid = String(b.rid || ""); return J({ img: (await st.get("bugi:" + rid)) || (await st.get("rpi:" + rid)) || "" }); }
     if (action === "rpst") { const rid = String(b.rid || ""); let k = "bug:" + rid, r = await st.get(k); if (!r || typeof r !== "object" || !r.txt) { k = "rp:" + rid; r = await st.get(k); } if (!r || typeof r !== "object" || !r.txt) return J({ err: "none" }, 404); if (b.del) { await st.delete(k); await st.delete("bugi:" + r.id); await st.delete("rpi:" + r.id); return J({ ok: 1 }); } r.s = String(b.s || "new").slice(0, 10); r.memo = String(b.memo || r.memo || "").slice(0, 300); await st.put(k, r); return J({ ok: 1, r }); }
     if (action === "obk") {   // 持ち主：残しておいた控え（bk：読み込み前の手元／pv：上書き前）を見る。restore を付けると、その控えに戻す
-      const id = String(b.id || ""), t = await st.get("a:" + id); if (!t) return J({ err: "none" }, 404);
-      const bk = await st.get("bk:" + id), pv = await st.get("pv:" + id), sum = x => x && x.p ? { t: x.t, pt: x.pt, dv: x.dv || x.pd, coin: x.p["ss-prof"] ? (JSON.parse(x.p["ss-prof"] || "{}").coin | 0) : null, n: JSON.stringify(x.p).length } : null;
+      let id = String(b.id || ""); const fq = String(b.fid || "").replace(/\D/g, ""); if (!id && fq.length === 8) id = (await st.get("fx:" + fq)) || "";   // フレンド番号からも探せる
+      const t = await st.get("a:" + id); if (!t) return J({ err: "none" }, 404);
+      const pf_ = x => { try { return JSON.parse((x.p || {})["ss-prof"] || "{}"); } catch (e) { return {}; } };
+      const bk = await st.get("bk:" + id), pv = await st.get("pv:" + id), sum = x => { if (!x || !x.p) return null; const f = pf_(x), g = f.gr || {}; return { t: x.t, pt: x.pt, dv: x.dv || x.pd, coin: f.coin != null ? (f.coin | 0) : null, lv: f.lv | 0, nm: f.name || "", gear: ["sh", "gt", "hd"].reduce((s, k) => s + Object.keys((g[k] && g[k].own) || {}).length, 0), why: x.why || "", n: JSON.stringify(x.p).length }; };
       if (b.restore === "bk" || b.restore === "pv") { const x = b.restore === "bk" ? bk : pv; if (!x || !x.p) return J({ err: "none" }, 404); await st.put("pv:" + id, { p: t.p, pt: t.pt, pd: t.pd || "", t: now }); t.p = x.p; t.pt = now; t.pd = "srv"; await st.put("a:" + id, t); return J({ ok: 1, restored: b.restore }); }
       if (b.addGear && /^(rk|sh|gt|hd)$/.test(b.addGear.k || "") && /^\d{1,4}$/.test(String(b.addGear.id))) {   // 持ち主：ギアを1つ足す（サーバーの記録に入れるので、次に開いた時に手元にも入る）
         const k = b.addGear.k, gid = String(b.addGear.id); t.gear = t.gear || {}; const L = t.gear[k] = t.gear[k] || []; const had = L.includes(gid); if (!had) L.push(gid);
