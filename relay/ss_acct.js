@@ -306,6 +306,10 @@ export async function ssAcct(obj, req, h, action, now) {
       const id = String(b.id || ""), t = await st.get("a:" + id); if (!t) return J({ err: "none" }, 404);
       const bk = await st.get("bk:" + id), pv = await st.get("pv:" + id), sum = x => x && x.p ? { t: x.t, pt: x.pt, dv: x.dv || x.pd, coin: x.p["ss-prof"] ? (JSON.parse(x.p["ss-prof"] || "{}").coin | 0) : null, n: JSON.stringify(x.p).length } : null;
       if (b.restore === "bk" || b.restore === "pv") { const x = b.restore === "bk" ? bk : pv; if (!x || !x.p) return J({ err: "none" }, 404); await st.put("pv:" + id, { p: t.p, pt: t.pt, pd: t.pd || "", t: now }); t.p = x.p; t.pt = now; t.pd = "srv"; await st.put("a:" + id, t); return J({ ok: 1, restored: b.restore }); }
+      if (b.addGear && /^(rk|sh|gt|hd)$/.test(b.addGear.k || "") && /^\d{1,4}$/.test(String(b.addGear.id))) {   // 持ち主：ギアを1つ足す（サーバーの記録に入れるので、次に開いた時に手元にも入る）
+        const k = b.addGear.k, gid = String(b.addGear.id); t.gear = t.gear || {}; const L = t.gear[k] = t.gear[k] || []; const had = L.includes(gid); if (!had) L.push(gid);
+        if (!b.addCoin) { await st.put("a:" + id, t); return J({ ok: 1, gear: { k, id: gid, had } }); }
+      }
       if (b.addCoin) {   // 持ち主：端末の写しのコインを足す（なくなった分の補填）。次に開いた時に読み込ませる
         const n = Math.max(-100000, Math.min(100000, b.addCoin | 0)); let pf = {}; try { pf = JSON.parse((t.p || {})["ss-prof"] || "{}"); } catch (e) {}
         const before = pf.coin | 0; pf.coin = Math.max(0, before + n); t.p = Object.assign({}, t.p || {}, { "ss-prof": JSON.stringify(pf) }); t.pt = now; t.pd = "srv"; await st.put("a:" + id, t); return J({ ok: 1, coin: [before, pf.coin] });
