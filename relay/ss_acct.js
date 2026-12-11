@@ -194,6 +194,7 @@ async function susNote(st, day, W_, L_, n, now) {
 async function cwWin(st, x, now) {
   await clWk(st, x, now);
   const W = cwInfo(now); if (!W.on || !x.cl) return;
+  if (x.cww && x.cww.wk !== W.wk) await cwClaim(st, x, now);   // 前の週の報酬をまだ受け取っていなければ、記録が今週の分で置きかわる前に渡す（開きっぱなしの人が取りそこねないように）
   if (!x.cww || x.cww.wk !== W.wk) { const P = await cwPair(st, W.wk, now, 1); if (!P[x.cl]) return; x.cww = { wk: W.wk, cid: x.cl, n: 0 }; }
   if (x.cww.cid !== x.cl || x.cww.n >= CW_CAP) return;
   x.cww.n++; const k = "cws:" + W.wk + ":" + x.cl, T = (await st.get(k)) || {}; T[x.id] = x.cww.n; await st.put(k, T);
@@ -1304,7 +1305,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       const my = a.rt || RT0, e = 1 / (1 + Math.pow(10, (RT0 - my) / 400));
       let d = Math.round((RK / 2) * ((win ? 1 : 0) - e)); if (win && d < 1) d = 1; if (!win && d > -1) d = -1;
       a.rt = Math.max(0, my + d); if (win) a.rw = (a.rw | 0) + 1; else a.rl = (a.rl | 0) + 1;
-      if (win) await cwWin(st, a, now);
+      if (win) await clWk(st, a, now);   // 自分の申告だけの勝ちは、クラン戦の勝ち数には入れない（相手の確認が無いので、試合をせずに勝ち数を足せてしまう）。週の勝ち数の表示には入れる
       await st.put(sk, sn + 1);
       const lk = "lb:" + seaN(now), lb = (await st.get(lk)) || {}; lb[a.id] = [a.rt, a.nm || "", a.ch || "", a.rw | 0, a.rl | 0];
       const ks = Object.keys(lb); if (ks.length > 1600) { ks.sort((p, q) => lb[q][0] - lb[p][0]).slice(1500).forEach(k => delete lb[k]); }
