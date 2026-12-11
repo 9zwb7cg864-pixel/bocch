@@ -193,6 +193,8 @@ function season(a, now) {
 }
 
 // Google でのログイン：ID トークン（JWT）を Google の公開鍵で確かめて、Google アカウントの番号（sub）だけを取り出す。メールや名前は使わない
+const OMAIL_TI = "データが前の状態に戻る不具合について";
+const OMAIL_BO = "いつもSausage Smashで遊んでいただき、ありがとうございます。\n\n複数の端末（スマホとパソコンなど）で同じアカウントを使っているとき、古い端末のデータで新しいデータが上書きされ、コインや装備が前の状態に戻ってしまう不具合がありました。ご迷惑をおかけして申し訳ありません。\n\n【直したこと】\n・古い端末のデータで上書きされないように修正しました\n・「Googleでログイン」を追加しました。「引き継ぎ・連携」から押すだけで、どの端末でも同じデータで遊べます\n\nデータが戻ってしまった方は、公式DiscordかInstagramのDMで、フレンド番号を教えてください。元のデータに戻します。";
 // 調整の投票（5つまとめて賛成・反対）。締め切り：2026-12-12 17:40（日本時間）
 const VT_START = Date.UTC(2026, 11, 11, 8, 40) / 1000, VT_END = Date.UTC(2026, 11, 12, 8, 40) / 1000;
 const GCID = "468117021162-36727fupsucv55kqbqg986pcr9pr3u37.apps.googleusercontent.com"; let GJWK = null, GJWKT = 0;
@@ -231,6 +233,15 @@ export async function ssAcct(obj, req, h, action, now) {
   const CC = String(req.headers.get("X-CC") || "").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 2);
   const J = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { ...h, "Content-Type": "application/json", "Cache-Control": "no-store" } });
   // 持ち主：スマホからデータを控えに戻す画面（合言葉はこのページで入れ、サーバーで確かめる）
+  if (req.method === "GET" && action === "omail") {   // 持ち主：ゲーム内のお知らせメールを全員に送るページ
+    const html = `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>お知らせを送る</title><style>body{font:16px system-ui;margin:16px;background:#151022;color:#fff}input,textarea,button{font:16px system-ui;padding:10px;border-radius:8px;border:1px solid #666;margin:4px 0;width:100%;box-sizing:border-box}textarea{height:330px}button{background:#ffd23f;color:#222;font-weight:700;border:0}</style>
+<h2>お知らせメールを全員に送る</h2><input id=pw type=password placeholder="合言葉" autocomplete=current-password><input id=ti maxlength=40><textarea id=bo maxlength=600></textarea><button id=go>送る</button><p id=msg></p>
+<script>const $=i=>document.getElementById(i),A=location.pathname.replace(/omail$/,'');
+$('ti').value=${JSON.stringify(OMAIL_TI)};$('bo').value=${JSON.stringify(OMAIL_BO)};
+let ok=0;$('go').onclick=async()=>{if(!ok){ok=1;$('go').textContent='もう一度押すと全員に送ります';setTimeout(()=>{ok=0;$('go').textContent='送る';},5000);return;}
+$('go').disabled=true;$('msg').textContent='送っています…';try{const r=await fetch(A+'msend',{method:'POST',body:JSON.stringify({code:$('pw').value,title:$('ti').value,body:$('bo').value})});const j=await r.json();$('msg').textContent=j.ok?'送りました':j.err==='auth'?'合言葉がちがいます':'送れませんでした（'+(j.err||r.status)+'）';}catch(e){$('msg').textContent='送れませんでした';}$('go').disabled=false;};</script>`;
+    return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+  }
   if (req.method === "GET" && action === "orest") {
     const html = `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>データを戻す</title><style>body{font:16px system-ui;margin:16px;background:#151022;color:#fff}input,button{font:16px system-ui;padding:10px;border-radius:8px;border:1px solid #666;margin:4px 0;width:100%;box-sizing:border-box}button{background:#ffd23f;color:#222;font-weight:700;border:0}.c{background:#241a3a;border-radius:10px;padding:10px;margin:10px 0}.s{opacity:.75;font-size:13px}</style>
 <h2>データを控えに戻す</h2><input id=pw type=password placeholder="合言葉" autocomplete=current-password><input id=fid placeholder="フレンド番号（8けた）か名前"><button id=go>見る</button><p id=msg></p><div id=out></div>
