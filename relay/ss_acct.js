@@ -212,6 +212,12 @@ export async function ssAcct(obj, req, h, action, now) {
   const st = obj.ctx.storage, env = obj.env;
   const CC = String(req.headers.get("X-CC") || "").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 2);
   const J = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { ...h, "Content-Type": "application/json", "Cache-Control": "no-store" } });
+  // 公開してよい合計の数だけを返す（クランの数・クランの人数・𝕏感想キャンペーンの投稿数）。中身は一切返さない
+  if (req.method === "GET" && action === "pubcnt") {
+    const I = (await st.get("clidx")) || {}, V = Object.values(I);
+    let xs = 0, start; for (let g = 0; g < 40; g++) { const m = await st.list({ prefix: "xs:", startAfter: start, limit: 1000 }); if (!m.size) break; xs += m.size; start = [...m.keys()].pop(); if (m.size < 1000) break; }
+    return J({ clans: V.length, clanMembers: V.reduce((s, v) => s + (v[1] | 0), 0), xPosts: xs, t: now });
+  }
   // 不具合の報告を読むだけの鍵（見回り用）：GET ?k=鍵&h=何時間前から。書きかえはできない。合言葉とは別
   if (req.method === "GET" && action === "rpread") {
     const u = new URL(req.url), k = String(u.searchParams.get("k") || ""), d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ss-rpread:" + k));
