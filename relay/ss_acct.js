@@ -197,6 +197,8 @@ async function cwWin(st, x, now) {
   if (x.cww && x.cww.wk !== W.wk) await cwClaim(st, x, now);   // 前の週の報酬をまだ受け取っていなければ、記録が今週の分で置きかわる前に渡す（開きっぱなしの人が取りそこねないように）
   if (!x.cww || x.cww.wk !== W.wk) { const P = await cwPair(st, W.wk, now, 1); if (!P[x.cl]) return; x.cww = { wk: W.wk, cid: x.cl, n: 0 }; }
   if (x.cww.cid !== x.cl || x.cww.n >= CW_CAP) return;
+  // クラン戦の期間中に入った人の勝ちは数えない（10勝した人を外して別の人を入れ、勝ち数をいくらでも積めた）
+  { const c = await st.get("cl:" + x.cl), m = c && c.mem.find(v => v.id === x.id); if (!m || (m.t | 0) >= W.st) return; }
   x.cww.n++; const k = "cws:" + W.wk + ":" + x.cl, T = (await st.get(k)) || {}; T[x.id] = x.cww.n; await st.put(k, T);
 }
 // 終わったクラン戦の報酬：勝った（引き分けを含む）クランで1勝以上した人にジェム
@@ -905,6 +907,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
           war.op = { n: oc ? oc.n : op[1], em: oc ? oc.em : op[2], rs: oc ? oc.rs | 0 : op[3] }; war.s = cwSum(T); war.os = cwSum(O); war.p = cwCnt(T); war.op2 = cwCnt(O); war.w = cwRes(T, O);
           wm = {}; for (const m of c.mem) if (T[m.id]) wm[m.k] = T[m.id];
           war.my = a.cww && a.cww.wk === W.wk ? (a.cww.cid === c.id ? a.cww.n : -1) : 0;
+          if (me && (me.t | 0) >= W.st) war.late = 1;   // 期間中に入ったので、今回の勝ちは数えられない（画面で知らせるための印）
         }
       }
       return out(c, { q: a.clq || "", war, wm, wk, cwg: got, inv: (await invGet(myFid)).filter(x => !c || x.cid !== c.id).map(x => ({ cid: x.cid, n: x.n, em: x.em, by: x.by, msg: x.msg || "" })) });
