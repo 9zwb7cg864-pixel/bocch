@@ -573,6 +573,8 @@ export async function ssAcct(obj, req, h, action, now) {
     const dv = String(b.dv || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 16), bpt = +b.bpt || 0;
     // ほかの端末が、この端末が最後に読み書きした後に保存していたら、古いデータでの上書きを断る（開きっぱなしのページが新しいデータを消していた）
     if (bpt && dv && a.pt && a.pt > bpt && a.pd && a.pd !== dv && !b.force) return J({ err: "stale", pt: a.pt }, 409);
+    // 画面を閉じた瞬間の保存（古い版は bpt を送らない）が、別の端末の新しい保存を古いデータで上書きしていた：bpt なしで別の端末からの上書きは断る
+    if (!bpt && a.pt && a.pd && a.pd !== dv && !b.force) return J({ err: "stale", pt: a.pt }, 409);
     // 別の端末のデータで上書きする時は、1つ前を残す（戻せるように）
     if (a.p && a.pd !== dv) await st.put("pv:" + a.id, { p: a.p, pt: a.pt, pd: a.pd || "", t: now });
     try { const pr = JSON.parse(p["ss-prof"] || "{}"), fid = String(pr.fid || ""); if (/^\d{8}$/.test(fid) && a.fidx !== fid) { await st.put("fx:" + fid, a.id); a.fidx = fid; } } catch (e) {}   // フレンドIDからプロフィールを開けるように
