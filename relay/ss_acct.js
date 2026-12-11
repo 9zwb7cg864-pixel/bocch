@@ -482,12 +482,12 @@ $('go').onclick=()=>show();$('out').onclick=async e=>{const B=e.target,r=B.datas
     const clean = (v, n) => String(v || "").replace(/[\u0000-\u0008\u000b-\u001f<>]/g, "").trim().slice(0, n);
     if (action === "ileft") {
       const ac = await st.get("a:" + String(b.id || "").slice(0, 20));
-      if (!ac || ac.sh !== await sha(String(b.sec || ""))) return J({ err: "auth" }, 401);
+      { const hh = await sha(String(b.sec || "")); if (!ac || (ac.sh !== hh && !(ac.shs || []).includes(hh))) return J({ err: "auth" }, 401); }   // 引き継ぎ・Googleログインで足した鍵も通す
       return J({ left: Math.max(0, 2 - (ac.idn | 0)), fid: ac.ifid || "" });
     }
     if (action === "ifid") {   // 案を送った人のフレンドID（採用のプレゼントを届ける先）。あとからでも登録・変更できる
       const ac = await st.get("a:" + String(b.id || "").slice(0, 20));
-      if (!ac || ac.sh !== await sha(String(b.sec || ""))) return J({ err: "auth" }, 401);
+      { const hh = await sha(String(b.sec || "")); if (!ac || (ac.sh !== hh && !(ac.shs || []).includes(hh))) return J({ err: "auth" }, 401); }   // 引き継ぎ・Googleログインで足した鍵も通す
       const fid = String(b.fid || "").replace(/\D/g, ""); if (fid.length !== 8) return J({ err: "fid" }, 400);
       ac.ifid = fid; await st.put("a:" + ac.id, ac);
       if (ac.idn | 0) { const m = await st.list({ prefix: "idea:" }); for (const [k, v] of m) if (v.by === ac.id && v.fid !== fid) { v.fid = fid; await st.put(k, v); } }
@@ -497,7 +497,7 @@ $('go').onclick=()=>show();$('out').onclick=async e=>{const B=e.target,r=B.datas
       const nm = clean(b.nm, 20), look = clean(b.look, 200), ab = clean(b.ab, 900);
       if (!nm || !look || !ab) return J({ err: "empty" }, 400);
       const ac = await st.get("a:" + String(b.id || "").slice(0, 20));
-      if (!ac || ac.sh !== await sha(String(b.sec || ""))) return J({ err: "auth" }, 401);
+      { const hh = await sha(String(b.sec || "")); if (!ac || (ac.sh !== hh && !(ac.shs || []).includes(hh))) return J({ err: "auth" }, 401); }   // 引き継ぎ・Googleログインで足した鍵も通す
       if (ac.il && ac.il.nm === nm && now - ac.il.t < 300000) return J({ ok: 1, left: Math.max(0, 2 - (ac.idn | 0)) });   // 同じ案の送り直し（返事が遅れて再送された）は1回分として扱う
       if ((ac.idn | 0) >= 2) return J({ err: "max" }, 409);
       const ip = req.headers.get("CF-Connecting-IP") || "x", hk = "ir:" + ip + ":" + Math.floor(now / 3600), hn = (await st.get(hk)) | 0;
