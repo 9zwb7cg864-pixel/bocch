@@ -306,7 +306,12 @@ export async function ssAcct(obj, req, h, action, now) {
       const id = String(b.id || ""), t = await st.get("a:" + id); if (!t) return J({ err: "none" }, 404);
       const bk = await st.get("bk:" + id), pv = await st.get("pv:" + id), sum = x => x && x.p ? { t: x.t, pt: x.pt, dv: x.dv || x.pd, coin: x.p["ss-prof"] ? (JSON.parse(x.p["ss-prof"] || "{}").coin | 0) : null, n: JSON.stringify(x.p).length } : null;
       if (b.restore === "bk" || b.restore === "pv") { const x = b.restore === "bk" ? bk : pv; if (!x || !x.p) return J({ err: "none" }, 404); await st.put("pv:" + id, { p: t.p, pt: t.pt, pd: t.pd || "", t: now }); t.p = x.p; t.pt = now; t.pd = "srv"; await st.put("a:" + id, t); return J({ ok: 1, restored: b.restore }); }
-      return J({ id, nm: t.nm || "", pt: t.pt, pd: t.pd || "", cur: sum({ p: t.p, pt: t.pt, pd: t.pd }), bk: sum(bk), pv: sum(pv) });
+      if (b.addCoin) {   // 持ち主：端末の写しのコインを足す（なくなった分の補填）。次に開いた時に読み込ませる
+        const n = Math.max(-100000, Math.min(100000, b.addCoin | 0)); let pf = {}; try { pf = JSON.parse((t.p || {})["ss-prof"] || "{}"); } catch (e) {}
+        const before = pf.coin | 0; pf.coin = Math.max(0, before + n); t.p = Object.assign({}, t.p || {}, { "ss-prof": JSON.stringify(pf) }); t.pt = now; t.pd = "srv"; await st.put("a:" + id, t); return J({ ok: 1, coin: [before, pf.coin] });
+      }
+      let gOwn = {}; try { const pf = JSON.parse((t.p || {})["ss-prof"] || "{}"); for (const k of ["sh", "gt", "hd"]) gOwn[k] = Object.keys((pf.gr && pf.gr[k] && pf.gr[k].own) || {}).map(Number); } catch (e) {}
+      return J({ id, nm: t.nm || "", pt: t.pt, pd: t.pd || "", gear: t.gear || {}, gOwn, cur: sum({ p: t.p, pt: t.pt, pd: t.pd }), bk: sum(bk), pv: sum(pv) });
     }
     if (action === "ogear") {   // 持ち主：1つのアカウントのギアを全部なくし（キャラはそのまま）、ジェムを決めた数にする。端末の写しも書きかえて、次に開いたときに読み込ませる
       const t = await st.get("a:" + String(b.id || "")); if (!t) return J({ err: "none" }, 404);
