@@ -191,6 +191,21 @@ function season(a, now) {
   a.rs = s; a.rw = 0; a.rl = 0; a.drw = 0; a.drl = 0; return true;
 }
 
+// Google でのログイン：ID トークン（JWT）を Google の公開鍵で確かめて、Google アカウントの番号（sub）だけを取り出す。メールや名前は使わない
+const GCID = "468117021162-36727fupsucv55kqbqg986pcr9pr3u37.apps.googleusercontent.com"; let GJWK = null, GJWKT = 0;
+const b64u = s => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4)), c => c.charCodeAt(0));
+async function gSub(cred) {
+  try {
+    const [h, p, sg] = String(cred || "").split("."); if (!h || !p || !sg) return null;
+    const hd = JSON.parse(new TextDecoder().decode(b64u(h))), pl = JSON.parse(new TextDecoder().decode(b64u(p)));
+    if (hd.alg !== "RS256" || pl.aud !== GCID || !["accounts.google.com", "https://accounts.google.com"].includes(pl.iss) || !(pl.exp > Date.now() / 1000) || !pl.sub) return null;
+    if (!GJWK || Date.now() - GJWKT > 3600e3) { GJWK = (await (await fetch("https://www.googleapis.com/oauth2/v3/certs")).json()).keys || []; GJWKT = Date.now(); }
+    const k = GJWK.find(x => x.kid === hd.kid); if (!k) return null;
+    const key = await crypto.subtle.importKey("jwk", k, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
+    const ok = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, b64u(sg), new TextEncoder().encode(h + "." + p));
+    return ok ? String(pl.sub) : null;
+  } catch (e) { return null; }
+}
 function view(a, now, cc = "") {
   const pass = !!(a.pass && a.pass.end > now && ["active", "trialing", "past_due"].includes(a.pass.st || "active"));
   const day = jstDay(now);
@@ -201,7 +216,7 @@ function view(a, now, cc = "") {
     daily: a.dDay === day ? 1 : 0, streak: a.streak | 0, mission: a.mDay === day ? 1 : 0, rank: a.rank | 0,
     code: a.code ? 1 : 0, of: offers(day), p: a.p || null, pt: a.pt | 0, pd: a.pd || "", links: Object.keys(SS_LINKS).length && !NO_SELL.includes(cc) ? 1 : 0,
     xc: xCode(a.id), xg: a.xg ? 1 : 0, xs: a.xsDay === day ? 1 : 0,
-    svy: 1, rt: a.rt || RT0, rw: a.rw | 0, rl: a.rl | 0, rs: seaN(now), rend: seaEnd(seaN(now)), bpu: a.bpu === seaN(now) ? 1 : 0, cht: a.cht | 0, gtk: a.gtk | 0, bpc: a.bpc && a.bpc.s === seaN(now) ? a.bpc : null, rrew: a.rrew || null, drt: a.drt || RT0, drw: a.drw | 0, drl: a.drl | 0, drrew: a.drrew || null,
+    svy: 1, g: a.g ? 1 : 0, rt: a.rt || RT0, rw: a.rw | 0, rl: a.rl | 0, rs: seaN(now), rend: seaEnd(seaN(now)), bpu: a.bpu === seaN(now) ? 1 : 0, cht: a.cht | 0, gtk: a.gtk | 0, bpc: a.bpc && a.bpc.s === seaN(now) ? a.bpc : null, rrew: a.rrew || null, drt: a.drt || RT0, drw: a.drw | 0, drl: a.drl | 0, drrew: a.drrew || null,
     rg: seaOn(cc) ? "sea" : "", cc, rfn: a.rfn | 0,
   };
 }
@@ -494,6 +509,14 @@ $('go').onclick=()=>show();$('out').onclick=async e=>{const B=e.target,r=B.datas
     let pr = null; try { pr = t.p && t.p["ss-prof"] ? JSON.parse(t.p["ss-prof"]) : null; } catch (e) {}
     return J({ id: t.id, nm: t.nm || (pr && pr.name) || "", lv: (pr && pr.lv) | 0, rt: t.rt || 0, gem: t.gem | 0, pt: t.pt | 0 });
   }
+  if (action === "glogin") {
+    const sub = await gSub(b.cred); if (!sub) return J({ err: "gbad" }, 401);
+    const id = await st.get("g:" + sub); if (!id) return J({ err: "none" }, 404);
+    const a = await st.get("a:" + id); if (!a) return J({ err: "gone" }, 404);
+    const sec = rnd(24, ID_A + "ABCDEFGHJKLMNPQRSTUVWXYZ");
+    a.shs = [...(a.shs || []), await sha(sec)].slice(-8); await st.put("a:" + a.id, a);
+    return J({ id: a.id, sec, ...view(a, now, CC) });
+  }
   if (action === "take") {
     const code = String(b.code || "").toUpperCase().replace(/[^A-Z0-9]/g, ""), pw = String(b.pw || "");
     const ck = "c:" + code, c = await st.get(ck);
@@ -582,6 +605,12 @@ $('go').onclick=()=>show();$('out').onclick=async e=>{const B=e.target,r=B.datas
     const pk = m => { const t = m.tr && (m.tr[ln] || (ln !== "ja" && m.tr.en)); return t ? [t.ti, t.bo] : [m.ti, m.bo]; };
     return J({ mails: mine.slice(-30).reverse().map(m => { const [ti, bo] = pk(m); return { id: m.id, t: m.t, ti, bo, g: m.g | 0, got: (a.mc && a.mc[m.id]) ? 1 : 0 }; }) });
   }
+  if (action === "glink") {
+    const sub = await gSub(b.cred); if (!sub) return J({ err: "gbad" }, 401);
+    const cur = await st.get("g:" + sub); if (cur && cur !== a.id) return J({ err: "taken" }, 409);   // その Google アカウントは、ほかのデータにひもづいている
+    if (a.g && a.g !== sub) await st.delete("g:" + a.g);
+    await st.put("g:" + sub, a.id); a.g = sub; await st.put("a:" + a.id, a); return J(view(a, now, CC));
+  }
   if (action === "save") {
     const p = b.p; if (!p || typeof p !== "object") return J({ err: "bad" }, 400);
     if (JSON.stringify(p).length > 32000) return J({ err: "too large" }, 413);
@@ -642,6 +671,7 @@ $('go').onclick=()=>show();$('out').onclick=async e=>{const B=e.target,r=B.datas
     for (const k of ["lb:", "lbd:"]) { const lk = k + seaN(now), lb = await st.get(lk); if (lb && lb[a.id]) { delete lb[a.id]; await st.put(lk, lb); } }
     if (a.code) await st.delete("c:" + a.code);
     if ((a.spent | 0) > 0 || (a.log || []).length) await st.put("del:" + a.id, { t: now, made: a.t || 0, spent: a.spent | 0, log: a.log || [] });
+    if (a.g) await st.delete("g:" + a.g);   // Google とのひもづけも消す
     for (const k of ["bk:", "pv:", "svy:", "a:"]) await st.delete(k + a.id);
     return J({ ok: 1 });
   }
