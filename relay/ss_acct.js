@@ -201,7 +201,7 @@ function view(a, now, cc = "") {
     daily: a.dDay === day ? 1 : 0, streak: a.streak | 0, mission: a.mDay === day ? 1 : 0, rank: a.rank | 0,
     code: a.code ? 1 : 0, of: offers(day), p: a.p || null, pt: a.pt | 0, pd: a.pd || "", links: Object.keys(SS_LINKS).length && !NO_SELL.includes(cc) ? 1 : 0,
     xc: xCode(a.id), xg: a.xg ? 1 : 0, xs: a.xsDay === day ? 1 : 0,
-    svy: a.svy ? 1 : 0, rt: a.rt || RT0, rw: a.rw | 0, rl: a.rl | 0, rs: seaN(now), rend: seaEnd(seaN(now)), bpu: a.bpu === seaN(now) ? 1 : 0, cht: a.cht | 0, gtk: a.gtk | 0, bpc: a.bpc && a.bpc.s === seaN(now) ? a.bpc : null, rrew: a.rrew || null, drt: a.drt || RT0, drw: a.drw | 0, drl: a.drl | 0, drrew: a.drrew || null,
+    svy: 1, rt: a.rt || RT0, rw: a.rw | 0, rl: a.rl | 0, rs: seaN(now), rend: seaEnd(seaN(now)), bpu: a.bpu === seaN(now) ? 1 : 0, cht: a.cht | 0, gtk: a.gtk | 0, bpc: a.bpc && a.bpc.s === seaN(now) ? a.bpc : null, rrew: a.rrew || null, drt: a.drt || RT0, drw: a.drw | 0, drl: a.drl | 0, drrew: a.drrew || null,
     rg: seaOn(cc) ? "sea" : "", cc, rfn: a.rfn | 0,
   };
 }
@@ -594,6 +594,7 @@ $('go').onclick=show;$('out').onclick=async e=>{const r=e.target.dataset.r;if(!r
     a.p = p; a.pt = now; a.pd = dv; await st.put("a:" + a.id, a); return J({ ok: 1, pt: now });   // pd：どの端末が保存したか（自分の保存を読み込み直さないため）
   }
   if (action === "svy") {   // ゲーム内アンケート（現実のバドミントンとの違い）：1人1回
+    return J({ err: "done" }, 409);   // 締め切り（2026-12-11）
     if (a.svy) return J({ err: "done" }, 409);
     const n5 = v => Math.max(0, Math.min(5, v | 0)), cl = (v, n) => String(v || "").replace(/[\u0000-\u0008\u000b-\u001f]/g, "").trim().slice(0, n);
     const DIFF = ["front", "back", "recv", "foot", "shot", "reach", "serve", "none"];
