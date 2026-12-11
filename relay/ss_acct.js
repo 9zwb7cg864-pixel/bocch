@@ -341,6 +341,15 @@ export async function ssAcct(obj, req, h, action, now) {
       t.code = code; await st.put("a:" + t.id, t);
       return J({ code, id: t.id });
     }
+    if (b.pay) {   // 持ち主：課金している人の数・合計・何を買ったか（全アカウントを一度だけ見る）
+      let start = "", n = 0, payers = 0, sum = 0; const by = {}, tiers = { "~500": 0, "~1000": 0, "~3000": 0, "~10000": 0, "10000~": 0 }, top = [];
+      for (let g = 0; g < 200; g++) { const m = await st.list({ prefix: "a:", startAfter: g ? start : undefined, limit: 500 }); if (!m.size) break;
+        for (const [k, v] of m) { start = k; n++; const y = (v && v.spent) | 0; if (!y) continue; payers++; sum += y;
+          tiers[y <= 500 ? "~500" : y <= 1000 ? "~1000" : y <= 3000 ? "~3000" : y <= 10000 ? "~10000" : "10000~"]++;
+          for (const x of (v.buys || [])) { const kk = String(x[1] || "?"); by[kk] = by[kk] || { n: 0, yen: 0 }; by[kk].n++; by[kk].yen += x[2] | 0; }
+          top.push([y, String(v.nm || ""), v.id]); } }
+      top.sort((x, y) => y[0] - x[0]); return J({ n, payers, sum, tiers, by, top: top.slice(0, 10) });
+    }
     const q = String(b.q || "").trim().toLowerCase(); if (!q) return J({ err: "bad" }, 400);
     const hit = []; let start = "", n = 0;
     for (let g = 0; g < 200; g++) {
