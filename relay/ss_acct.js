@@ -346,6 +346,13 @@ export async function ssAcct(obj, req, h, action, now) {
       t.code = code; await st.put("a:" + t.id, t);
       return J({ code, id: t.id });
     }
+    if (b.newd) {   // 持ち主：日ごと（日本時間）に作られたアカウントの数＝新しく来た人の数
+      let start = "", n = 0; const by = {};
+      for (let g = 0; g < 400; g++) { const m = await st.list({ prefix: "a:", startAfter: g ? start : undefined, limit: 500 }); if (!m.size) break;
+        for (const [k, v] of m) { start = k; n++; const t = (v && v.t) | 0; if (!t) continue; const d = new Date((t + 9 * 3600) * 1000).toISOString().slice(0, 10); const x = by[d] = by[d] || [0, 0]; x[0]++; if ((v.rw | 0) + (v.rl | 0) > 0 || v.p) x[1]++; }
+        if (m.size < 500) break; }
+      return J({ n, by });
+    }
     if (b.pay) {   // 持ち主：課金している人の数・合計・何を買ったか（全アカウントを一度だけ見る）
       let start = "", n = 0, payers = 0, sum = 0; const by = {}, tiers = { "~500": 0, "~1000": 0, "~3000": 0, "~10000": 0, "10000~": 0 }, top = [];
       for (let g = 0; g < 200; g++) { const m = await st.list({ prefix: "a:", startAfter: g ? start : undefined, limit: 500 }); if (!m.size) break;
