@@ -718,8 +718,8 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   }
 
   // ここから下は本人（id と sec が合う）だけ
+  const hh = await sha(String(b.sec || ""));   // 鍵の計算を先にする（アカウントを読んだ後に待ちが入ると、その間に別の処理が書いたレートなどを古い中身で上書きしてしまう）
   const a = await st.get("a:" + String(b.id || "").slice(0, 20));
-  const hh = await sha(String(b.sec || ""));
   if (!a || (a.sh !== hh && !(a.shs || []).includes(hh))) { await new Promise(r => setTimeout(r, 300)); return J({ err: "auth" }, 401); }
   const put = async () => { await st.put("a:" + a.id, a); return J(view(a, now, CC)); };
   const day = jstDay(now);
