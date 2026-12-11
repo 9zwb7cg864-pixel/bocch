@@ -84,6 +84,8 @@ function offers(day) {
   return [{ ...a, cur: "gem", base: GEAR_GEM.SR }, { ...b, cur: "coin", base: 1250 }, { ...c, cur: "coin", base: COIN.R }, { ...d, cur: "coin", base: COIN.N }].map(o => ({ ...o, price: Math.round(o.base * OFF) }));
 }
 const enc = new TextEncoder();
+const PKC = new Set();   // この入れ物の中で、もう索引を書いたプロフィールの鍵
+async function pkOf(st, id) { const pk = (await sha("pf:" + id)).slice(0, 16); if (!PKC.has(pk)) { PKC.add(pk); await st.put("px:" + pk, id); } return pk; }   // プロフィールを開くための鍵（アカウントの番号そのものは出さない）
 async function sha(s) { const b = new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(s))); return [...b].map(x => x.toString(16).padStart(2, "0")).join(""); }
 function rnd(n, a) { const r = crypto.getRandomValues(new Uint8Array(n)); let s = ""; for (const x of r) s += a[x % a.length]; return s; }
 const ID_A = "abcdefghijkmnopqrstuvwxyz23456789", CODE_A = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -567,6 +569,7 @@ export async function ssAcct(obj, req, h, action, now) {
     if (bpt && dv && a.pt && a.pt > bpt && a.pd && a.pd !== dv && !b.force) return J({ err: "stale", pt: a.pt }, 409);
     // 別の端末のデータで上書きする時は、1つ前を残す（戻せるように）
     if (a.p && a.pd !== dv) await st.put("pv:" + a.id, { p: a.p, pt: a.pt, pd: a.pd || "", t: now });
+    try { const pr = JSON.parse(p["ss-prof"] || "{}"), fid = String(pr.fid || ""); if (/^\d{8}$/.test(fid) && a.fidx !== fid) { await st.put("fx:" + fid, a.id); a.fidx = fid; } } catch (e) {}   // フレンドIDからプロフィールを開けるように
     a.p = p; a.pt = now; a.pd = dv; await st.put("a:" + a.id, a); return J({ ok: 1, pt: now });   // pd：どの端末が保存したか（自分の保存を読み込み直さないため）
   }
   if (action === "svy") {   // ゲーム内アンケート（現実のバドミントンとの違い）：1人1回
@@ -586,6 +589,17 @@ export async function ssAcct(obj, req, h, action, now) {
     if (img) await st.put("bugi:" + id, img);
     await st.put("bug:" + id, { id, t: now, acc: a.id, nm: a.nm || "", fid: String(b.fid || "").replace(/\D/g, "").slice(0, 8), txt, inf, img: img ? 1 : 0, s: "new" });
     a.rpd.n++; await st.put("a:" + a.id, a); return J({ ok: 1, left: 3 - a.rpd.n });
+  }
+  if (action === "prof") {   // ほかの人のプロフィール（フレンドID か プロフィールの鍵で）：名前・レベル・リーグ・レート・勝敗・キャラ・ビルド・クラン
+    let id = "";
+    if (/^\d{8}$/.test(String(b.fid || ""))) id = (await st.get("fx:" + b.fid)) || "";
+    else if (/^[0-9a-f]{16}$/.test(String(b.pk || ""))) id = (await st.get("px:" + b.pk)) || "";
+    const t = id ? await st.get("a:" + id) : null; if (!t) return J({ err: "none" }, 404);
+    let pr = {}; try { pr = JSON.parse((t.p && t.p["ss-prof"]) || "{}"); } catch (e) {}
+    const eq = o => (o && o.eq != null) ? String(o.eq) : "0", gr = pr.gr || {};
+    let cl = null; if (t.cl) { const c = await st.get("cl:" + t.cl); if (c) cl = { n: c.n, em: c.em }; }
+    return J({ prof: { nm: ngSafe(t.nm || pr.name || ""), lv: pr.lv | 0, lp: pr.lp | 0, rt: t.rt || 0, rw: t.rw | 0, rl: t.rl | 0, ch: (pr.ch && pr.ch.eq) || "sausage",
+      rk: eq(pr.rk), sh: eq(gr.sh), gt: eq(gr.gt), hd: eq(gr.hd), tech: Array.isArray(pr.tech) ? String(pr.tech[0] || "") : "", cl, me: t.id === a.id ? 1 : 0 } });
   }
   if (action === "urpt") {   // 対戦相手を通報する（試合の結果から）。1人1日10回まで。管理ページの「不具合の報告」に出す
     const d = jstDay(now); if (!a.urd || a.urd.d !== d) a.urd = { d, n: 0 }; if (a.urd.n >= 10) return J({ err: "limit" }, 429);
@@ -682,7 +696,7 @@ export async function ssAcct(obj, req, h, action, now) {
       const t = await st.get("cl:" + String(b.cid || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 12)); if (!t) return J({ err: "none" }, 404);
       const I = (await st.get("clidx")) || {}, rk = Object.entries(I).sort((x, y) => (y[1][4] | 0) - (x[1][4] | 0) || (y[1][1] | 0) - (x[1][1] | 0)).findIndex(x => x[0] === t.id) + 1;
       return J({ info: { id: t.id, n: t.n, em: t.em, jm: t.jm, rs: t.rs | 0, ds: t.ds || "", rq: t.rq | 0, c: t.mem.length, rk, mine: c && c.id === t.id ? 1 : 0, t: t.t | 0,
-        mem: t.mem.map(m => ({ nm: m.nm, r: m.r, rt: m.rt | 0, ch: m.ch })).sort((x, y) => y.rt - x.rt) } });
+        mem: (await Promise.all(t.mem.map(async m => ({ nm: m.nm, r: m.r, rt: m.rt | 0, ch: m.ch, pk: m.id ? await pkOf(st, m.id) : "" })))).sort((x, y) => y.rt - x.rt) } });
     }
     if (action === "cl_new") {
       if (c) return J({ err: "in" }, 409);
@@ -1107,7 +1121,8 @@ export async function ssAcct(obj, req, h, action, now) {
     const all = Object.entries(lb).sort((p, q) => q[1][0] - p[1][0]);
     const i = all.findIndex(x => x[0] === a.id);
     const off = Math.max(0, Math.min(all.length, b.off | 0));
-    return J({ off, top: all.slice(off, off + 100).map(([id, v]) => ({ me: id === a.id ? 1 : 0, rt: v[0], nm: ngSafe(v[1] || ""), ch: v[2], w: v[3], l: v[4] })), my: i < 0 ? 0 : i + 1, n: all.length, band: RBAND, ...view(a, now, CC) });
+    const pg = all.slice(off, off + 100), pks = await Promise.all(pg.map(([id]) => pkOf(st, id)));
+    return J({ off, top: pg.map(([id, v], n) => ({ me: id === a.id ? 1 : 0, rt: v[0], nm: ngSafe(v[1] || ""), ch: v[2], w: v[3], l: v[4], pk: pks[n] })), my: i < 0 ? 0 : i + 1, n: all.length, band: RBAND, ...view(a, now, CC) });
   }
   if (action === "bpc") {   // バトルパス：段のジェム・チケット・シューズ／ガットを受け取る（1段1回。有料の列はアップグレードしたシーズンだけ）。コインと経験値はゲーム側
     const t = b.t | 0, row = b.row === "p" ? "p" : "f", sn = seaN(now);
