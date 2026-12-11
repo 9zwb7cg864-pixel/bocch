@@ -199,7 +199,7 @@ function view(a, now, cc = "") {
     daily: a.dDay === day ? 1 : 0, streak: a.streak | 0, mission: a.mDay === day ? 1 : 0, rank: a.rank | 0,
     code: a.code ? 1 : 0, of: offers(day), p: a.p || null, pt: a.pt | 0, pd: a.pd || "", links: Object.keys(SS_LINKS).length && !NO_SELL.includes(cc) ? 1 : 0,
     xc: xCode(a.id), xg: a.xg ? 1 : 0, xs: a.xsDay === day ? 1 : 0,
-    rt: a.rt || RT0, rw: a.rw | 0, rl: a.rl | 0, rs: seaN(now), rend: seaEnd(seaN(now)), bpu: a.bpu === seaN(now) ? 1 : 0, cht: a.cht | 0, gtk: a.gtk | 0, bpc: a.bpc && a.bpc.s === seaN(now) ? a.bpc : null, rrew: a.rrew || null, drt: a.drt || RT0, drw: a.drw | 0, drl: a.drl | 0, drrew: a.drrew || null,
+    svy: a.svy ? 1 : 0, rt: a.rt || RT0, rw: a.rw | 0, rl: a.rl | 0, rs: seaN(now), rend: seaEnd(seaN(now)), bpu: a.bpu === seaN(now) ? 1 : 0, cht: a.cht | 0, gtk: a.gtk | 0, bpc: a.bpc && a.bpc.s === seaN(now) ? a.bpc : null, rrew: a.rrew || null, drt: a.drt || RT0, drw: a.drw | 0, drl: a.drl | 0, drrew: a.drrew || null,
     rg: seaOn(cc) ? "sea" : "", cc, rfn: a.rfn | 0,
   };
 }
@@ -296,10 +296,11 @@ export async function ssAcct(obj, req, h, action, now) {
     const d0 = jstDay(now), d1 = jstDay(now - 86400), f = m => Object.entries(m || {}).map(([k, v]) => ({ k, ...v })).sort((x, y) => y.n - x.n);
     return J({ today: f(await st.get("sus:" + d0)), yday: f(await st.get("sus:" + d1)), ff: { today: (await st.get("ffs:" + d0)) || {}, yday: (await st.get("ffs:" + d1)) || {} } });
   }
-  if (action === "ofind" || action === "ocode" || action === "oadj" || action === "ogear" || action === "obk" || action === "rpl" || action === "rpimg" || action === "rpst") {   // 持ち主：アカウントを名前で探す／そのアカウントの引き継ぎコードを作る（本人確認はDMで持ち主がする）
+  if (action === "ofind" || action === "ocode" || action === "oadj" || action === "ogear" || action === "obk" || action === "rpl" || action === "rpimg" || action === "rpst" || action === "svyl") {   // 持ち主：アカウントを名前で探す／そのアカウントの引き継ぎコードを作る（本人確認はDMで持ち主がする）
     const c = String(b.code || "").trim().toLowerCase(), d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ss-owner:" + c));
     if (!c || [...new Uint8Array(d)].map(x => x.toString(16).padStart(2, "0")).join("") !== MAIL_OWNH) { await new Promise(r => setTimeout(r, 300)); return J({ err: "auth" }, 401); }
-    if (action === "rpl") return J({ list: (await bugList(st)).slice(0, 300) });   // 持ち主：不具合の報告の一覧
+    if (action === "rpl") return J({ list: (await bugList(st)).slice(0, 300) });
+    if (action === "svyl") { const m = await st.list({ prefix: "svy:", limit: 5000 }); return J({ list: [...m.values()].sort((x, y) => y.t - x.t) }); }   // 持ち主：アンケートの答え   // 持ち主：不具合の報告の一覧
     if (action === "rpimg") { const rid = String(b.rid || ""); return J({ img: (await st.get("bugi:" + rid)) || (await st.get("rpi:" + rid)) || "" }); }
     if (action === "rpst") { const rid = String(b.rid || ""); let k = "bug:" + rid, r = await st.get(k); if (!r || typeof r !== "object" || !r.txt) { k = "rp:" + rid; r = await st.get(k); } if (!r || typeof r !== "object" || !r.txt) return J({ err: "none" }, 404); if (b.del) { await st.delete(k); await st.delete("bugi:" + r.id); await st.delete("rpi:" + r.id); return J({ ok: 1 }); } r.s = String(b.s || "new").slice(0, 10); r.memo = String(b.memo || r.memo || "").slice(0, 300); await st.put(k, r); return J({ ok: 1, r }); }
     if (action === "obk") {   // 持ち主：残しておいた控え（bk：読み込み前の手元／pv：上書き前）を見る。restore を付けると、その控えに戻す
@@ -559,6 +560,14 @@ export async function ssAcct(obj, req, h, action, now) {
     // 別の端末のデータで上書きする時は、1つ前を残す（戻せるように）
     if (a.p && a.pd !== dv) await st.put("pv:" + a.id, { p: a.p, pt: a.pt, pd: a.pd || "", t: now });
     a.p = p; a.pt = now; a.pd = dv; await st.put("a:" + a.id, a); return J({ ok: 1, pt: now });   // pd：どの端末が保存したか（自分の保存を読み込み直さないため）
+  }
+  if (action === "svy") {   // ゲーム内アンケート（現実のバドミントンとの違い）：1人1回
+    if (a.svy) return J({ err: "done" }, 409);
+    const n5 = v => Math.max(0, Math.min(5, v | 0)), cl = (v, n) => String(v || "").replace(/[\u0000-\u0008\u000b-\u001f]/g, "").trim().slice(0, n);
+    const DIFF = ["front", "back", "recv", "foot", "shot", "reach", "serve", "none"];
+    const r = { t: now, acc: a.id, nm: a.nm || "", rt: a.rt || RT0, g: (a.rw | 0) + (a.rl | 0), exp: Math.max(0, Math.min(3, b.exp | 0)), diff: (Array.isArray(b.diff) ? b.diff : []).filter(x => DIFF.includes(x)).slice(0, 8),
+      rally: n5(b.rally), smash: n5(b.smash), front: n5(b.front), txt: cl(b.txt, 800), lang: cl(b.lang, 8), pc: b.pc ? 1 : 0 };
+    await st.put("svy:" + a.id, r); a.svy = now; await st.put("a:" + a.id, a); return J({ ok: 1 });
   }
   if (action === "rpt") {   // 不具合の報告（ゲームの設定から）：アカウント・端末・版などを自動で付ける。1人1日3回まで
     const d = jstDay(now); if (!a.rpd || a.rpd.d !== d) a.rpd = { d, n: 0 }; if (a.rpd.n >= 3) return J({ err: "limit" }, 429);
