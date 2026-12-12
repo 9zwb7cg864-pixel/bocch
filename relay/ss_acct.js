@@ -247,7 +247,8 @@ function season(a, now) {
 const OMAIL_TI = "データが前の状態に戻る不具合について";
 const OMAIL_BO = "いつもSausage Smashで遊んでいただき、ありがとうございます。\n\n複数の端末（スマホとパソコンなど）で同じアカウントを使っているとき、古い端末のデータで新しいデータが上書きされ、コインや装備が前の状態に戻ってしまう不具合がありました。ご迷惑をおかけして申し訳ありません。\n\n【直したこと】\n・古い端末のデータで上書きされないように修正しました\n・「Googleでログイン」を追加しました。「引き継ぎ・連携」から押すだけで、どの端末でも同じデータで遊べます\n\nデータが戻ってしまった方は、公式DiscordかInstagramのDMで、フレンド番号を教えてください。元のデータに戻します。";
 // 調整の投票（5つまとめて賛成・反対）。締め切り：2026-12-31 23:59（日本時間）
-const VT_START = Date.UTC(2026, 11, 11, 8, 40) / 1000, VT_END = Date.UTC(2026, 11, 31, 14, 59) / 1000;
+const VT_START = Date.UTC(2026, 11, 11, 8, 40) / 1000, VT_END = Date.UTC(2026, 11, 12, 14, 30) / 1000;   // 2026-12-12 賛成が9割をこえて結果がはっきりしたので、12月31日を待たずに締め切った
+const V2_END = Date.UTC(2026, 11, 15, 14, 59) / 1000;   // 2つ目の投票（いつ調整するか：1=なるべく早く／2=シーズンの終わりを待つ）。12月15日 23:59（日本時間）まで
 const GCID = "468117021162-36727fupsucv55kqbqg986pcr9pr3u37.apps.googleusercontent.com"; let GJWK = null, GJWKT = 0;
 const b64u = s => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4)), c => c.charCodeAt(0));
 async function gSub(cred) {
@@ -272,7 +273,7 @@ function view(a, now, cc = "") {
     daily: a.dDay === day ? 1 : 0, streak: a.streak | 0, mission: a.mDay === day ? 1 : 0, rank: a.rank | 0,
     code: a.code ? 1 : 0, of: offers(day), p: a.p || null, pt: a.pt | 0, pd: a.pd || "", links: Object.keys(SS_LINKS).length && !NO_SELL.includes(cc) ? 1 : 0,
     xc: xCode(a.id), xg: a.xg ? 1 : 0, xs: a.xsDay === day ? 1 : 0,
-    svy: 1, g: a.g ? 1 : 0, vt: a.vt == null ? -1 : a.vt, vte: VT_END, rt: a.rt || RT0, rw: a.rw | 0, rl: a.rl | 0, rs: seaN(now), rend: seaEnd(seaN(now)), bpu: a.bpu === seaN(now) ? 1 : 0, cht: a.cht | 0, gtk: a.gtk | 0, bpc: a.bpc && a.bpc.s === seaN(now) ? a.bpc : null, rrew: a.rrew || null, drt: a.drt || RT0, drw: a.drw | 0, drl: a.drl | 0, drrew: a.drrew || null,
+    svy: 1, g: a.g ? 1 : 0, vt: a.vt == null ? -1 : a.vt, vte: VT_END, v2: a.v2 | 0, v2e: V2_END, rt: a.rt || RT0, rw: a.rw | 0, rl: a.rl | 0, rs: seaN(now), rend: seaEnd(seaN(now)), bpu: a.bpu === seaN(now) ? 1 : 0, cht: a.cht | 0, gtk: a.gtk | 0, bpc: a.bpc && a.bpc.s === seaN(now) ? a.bpc : null, rrew: a.rrew || null, drt: a.drt || RT0, drw: a.drw | 0, drl: a.drl | 0, drrew: a.drrew || null,
     rg: seaOn(cc) ? "sea" : "", cc, rfn: a.rfn | 0,
   };
 }
@@ -283,7 +284,7 @@ async function bugList(st) { const a = [...(await st.list({ prefix: "bug:", limi
 // lg:<id> = { day, days:[日ごとの控えの日付], pw:上書き前の控えの通し番号, e:[{ t, a:受け口, ... }] }（直近 LG_MAX 件）
 // hd:<id>:<日付> = その日の最初の保存の直前の中身（LG_DAYS 日分）／ pw:<id>:<0〜4> = 別の端末・持ち主の操作で置きかわる直前の中身（5世代）
 const LG_MAX = 400, LG_DAYS = 7, LG_PW = 5;
-const LG_ACT = new Set(["credit", "rfn", "me", "mclaim", "gauth", "glink", "take", "save", "buy", "daily", "mission", "rank", "gacha", "xclaim", "xshare", "bpc", "srack", "link", "adel", "olv", "ogear", "oadj", "obk"]);
+const LG_ACT = new Set(["credit", "vote2", "rfn", "me", "mclaim", "gauth", "glink", "take", "save", "buy", "daily", "mission", "rank", "gacha", "xclaim", "xshare", "bpc", "srack", "link", "adel", "olv", "ogear", "oadj", "obk"]);
 const lgProf = p => { try { const x = JSON.parse((p || {})["ss-prof"] || "null"); return x && typeof x === "object" ? x : null; } catch (e) { return null; } };
 const lgOwn = f => { const o = []; if (!f) return o; const ad = (k, x) => { if (x && x.own && typeof x.own === "object") for (const i of Object.keys(x.own)) o.push(k + ":" + i); }; ad("rk", f.rk); ad("ch", f.ch); if (f.gr && typeof f.gr === "object") for (const k of Object.keys(f.gr)) if (k !== "st") ad(k, f.gr[k]); return o; };
 const lgSum = p => { const f = lgProf(p); if (!f) return null; let fr = 0; try { const L = JSON.parse((p || {})["ss-friends"] || "[]"); fr = Array.isArray(L) ? L.length : 0; } catch (e) {} return { g: f.games | 0, w: f.wins | 0, lv: f.lv | 0, c: f.coin | 0, lp: f.lp | 0, bp: (f.bp && f.bp.p) | 0, own: lgOwn(f).length, fr }; };
@@ -358,7 +359,7 @@ const ft=t=>t?new Date(t*1000).toLocaleString('ja-JP'):'—';const card=(k,x)=>x
 async function show(id){const j=await post(id?{id}:{fid:$('fid').value});if(j._s===401){$('out').textContent='合言葉がちがいます';return;}if(j.cands){$('out').innerHTML=j.cands.length?j.cands.map(c=>'<div class=c>'+c.nm+'（'+c.fid+'）<button data-id="'+c.id+'">これを見る</button></div>').join(''):'見つかりません';return;}if(!j.id){const v=$('fid').value.trim(),dg=v.replace(/\\s/g,''),k=/^\\d{8}$/.test(dg)?'fwho':'ofind';let L=[],nx='',tot=0,er='';for(let i=0;i<400;i++){$('out').textContent='全部のアカウントから探しています…（'+tot+'件見た）';let h={};try{const r=await fetch(A+k,{method:'POST',body:JSON.stringify(Object.assign(k==='fwho'?{code:$('pw').value,fid:dg}:{code:$('pw').value,q:v},{start:nx}))});h=await r.json();}catch(e){er='通信がとぎれました（'+tot+'件まで見た）';break;}if(h.err){er='エラー：'+h.err;break;}tot+=h.n|0;L=L.concat(h.hit||[]);nx=h.next||'';if(!nx||L.length>=40)break;}$('out').innerHTML=er&&!L.length?er:L.length?L.map(c=>'<div class=c>'+(c.nm||c.pnm||'')+'（'+(c.fid||dg)+'）'+(c.lv?' Lv '+c.lv:'')+'<button data-id="'+c.id+'">これを見る</button></div>').join(''):'見つかりません（'+tot+'件を全部見ました）';return;}try{localStorage.setItem('orpw',$('pw').value);}catch(e){}$('out').innerHTML='<p>'+(j.nm||'')+'</p>'+card('今のデータ',j.cur)+card('控えA（読み込み前の手元）',j.bk)+card('控えB（上書き前）',j.pv)+'<div class=c><b>レベルを直す・ジェムを送る</b><input id=lv2 type=number placeholder="直したいレベル（上げるときだけ）"><input id=gm2 type=number placeholder="送るジェムの数"><input id=gv2 placeholder="渡すアイテム（例 rk:65 sh:18 hd:7 ch:frank）"><input id=bp2 type=number placeholder="バトルパスの段（1〜50。今より上のときだけ上がる）"><input id=rt2 type=number placeholder="レートの足し引き（例 20、-15）"><button data-l="1">これで直す</button></div><div class=c><b>ほかのアカウントに分かれていないか探す</b><input id=q2 placeholder="名前の一部" value="'+(j.nm||'').replace(/"/g,'')+'"><button data-s="1">全部のアカウントから探す</button><div id=o2></div></div><div class=c><b>記録（いつ何が増減したか）</b><button data-g="1">記録を見る</button><div id=o3 class=s></div></div>';$('out').dataset.id=j.id;}
 async function scan(){const tg=$('out').dataset.id,v=$('q2').value.trim();if(!v)return;let L=[],nx='',tot=0,er='';for(let i=0;i<400;i++){$('o2').textContent='探しています…（'+tot+'件見た）';let h={};try{const r=await fetch(A+'ofind',{method:'POST',body:JSON.stringify({code:$('pw').value,q:v,start:nx})});h=await r.json();}catch(e){er='通信がとぎれました';break;}if(h.err){er='エラー：'+h.err;break;}tot+=h.n|0;L=L.concat(h.hit||[]);nx=h.next||'';if(!nx||L.length>=40)break;}
  L=L.filter(c=>c.id!==tg).sort((a,b)=>(b.lv|0)-(a.lv|0));$('o2').innerHTML=er||(L.length?L.map(c=>'<div class=c>'+(c.pnm||c.nm||'')+'（'+(c.fid||'')+'）Lv '+(c.lv|0)+'・コイン '+(c.coin|0)+'<br><span class=s>保存 '+ft(c.pt)+'</span><button data-m="'+c.id+'">このデータを移す</button></div>').join(''):'ほかには見つかりません（'+tot+'件を全部見ました）');}
-const LN={gem:'ジェム',gtk:'ガチャ券',cht:'キャラ券',spent:'課金額',rt:'レート',g:'試合数',w:'勝ち',lv:'Lv',c:'コイン',lp:'ポイント',bp:'パス',own:'持ち物',fr:'フレンド'},AN={credit:'購入',rfn:'返金',me:'起動',mclaim:'メール',gauth:'Google',glink:'Google',take:'引き継ぎ',save:'保存',buy:'ジェムで買う',daily:'ログボ',mission:'ミッション',rank:'ランク報酬',gacha:'ガチャ',xclaim:'X',xshare:'X',bpc:'パス受取',srack:'SR',link:'連携',olv:'持ち主：直す',ogear:'持ち主：ギア',oadj:'持ち主：レート',obk:'持ち主：戻す'};
+const LN={gem:'ジェム',gtk:'ガチャ券',cht:'キャラ券',spent:'課金額',rt:'レート',g:'試合数',w:'勝ち',lv:'Lv',c:'コイン',lp:'ポイント',bp:'パス',own:'持ち物',fr:'フレンド'},AN={credit:'購入',vote2:'投票',rfn:'返金',me:'起動',mclaim:'メール',gauth:'Google',glink:'Google',take:'引き継ぎ',save:'保存',buy:'ジェムで買う',daily:'ログボ',mission:'ミッション',rank:'ランク報酬',gacha:'ガチャ',xclaim:'X',xshare:'X',bpc:'パス受取',srack:'SR',link:'連携',olv:'持ち主：直す',ogear:'持ち主：ギア',oadj:'持ち主：レート',obk:'持ち主：戻す'};
 const he=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'),pr=(o)=>Object.keys(o||{}).filter(k=>LN[k]).map(k=>LN[k]+' '+(o[k][0]==null?'—':o[k][0])+'→'+o[k][1]).join('・');
 async function logs(){const id0=$('out').dataset.id;$('o3').textContent='読んでいます…';const r=await fetch(A+'olg',{method:'POST',body:JSON.stringify({code:$('pw').value,id:id0})}),j=await r.json().catch(()=>({}));if(!j.id){$('o3').textContent='読めませんでした（'+(j.err||r.status)+'）';return;}
  const sm=x=>x?('Lv '+x.lv+'・'+x.g+'試合・コイン '+x.c+'・持ち物 '+x.own+'・フレンド '+x.fr):'中身なし';
@@ -683,6 +684,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     let pr = null; try { pr = t.p && t.p["ss-prof"] ? JSON.parse(t.p["ss-prof"]) : null; } catch (e) {}
     return J({ id: t.id, nm: t.nm || (pr && pr.name) || "", lv: (pr && pr.lv) | 0, rt: t.rt || 0, gem: t.gem | 0, pt: t.pt | 0 });
   }
+  if (action === "v2res") { const c = (await st.get("v2c")) || { a: 0, b: 0 }; return J({ a: c.a, b: c.b, end: V2_END, done: now > V2_END ? 1 : 0 }); }
   if (action === "vtres") { const c = (await st.get("vtc")) || { y: 0, n: 0 }; return J({ y: c.y, n: c.n, end: VT_END, done: now > VT_END ? 1 : 0 }); }
   if (action === "glogin") {
     const sub = await gSub(b.cred); if (!sub) return J({ err: "gbad" }, 401);
@@ -782,6 +784,17 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const ln = String(b.ln || "ja").replace(/[^A-Za-z-]/g, "").slice(0, 8);
     const pk = m => { const t = m.tr && (m.tr[ln] || (ln !== "ja" && m.tr.en)); return t ? [t.ti, t.bo] : [m.ti, m.bo]; };
     return J({ mails: mine.slice(-30).reverse().map(m => { const [ti, bo] = pk(m); return { id: m.id, t: m.t, ti, bo, g: m.g | 0, got: (a.mc && a.mc[m.id]) ? 1 : 0 }; }) });
+  }
+  if (action === "vote2") {   // いつ調整するかの投票：1=なるべく早く、2=シーズンの終わりを待つ。締め切りまで変えられる
+    if (now > V2_END) return J({ err: "done" }, 409);
+    const games = (a.rw | 0) + (a.rl | 0) + (a.drw | 0) + (a.drl | 0), pr = (() => { try { return JSON.parse((a.p || {})["ss-prof"] || "{}"); } catch (e) { return {}; } })();
+    if (!((a.t || now) < VT_START || games >= 5 || (pr.lv | 0) >= 5)) return J({ err: "new" }, 403);
+    const v = (b.v | 0) === 2 ? 2 : 1, c = (await st.get("v2c")) || { a: 0, b: 0 };
+    if (a.v2 === 1) c.a--; else if (a.v2 === 2) c.b--;
+    if (v === 1) c.a++; else c.b++;
+    let gift = 0; if (!a.v2g) { a.v2g = now; a.gem = (a.gem | 0) + 10; gift = 10; }   // 初めて投票した人にジェム10個（1人1回。票を変えてもふえない）
+    a.v2 = v; await st.put("v2c", c); await st.put("a:" + a.id, a);
+    return J({ ok: 1, a: c.a, b: c.b, v2: v, gift, gem: a.gem | 0 });
   }
   if (action === "vote") {
     if (now > VT_END) return J({ err: "done" }, 409);
