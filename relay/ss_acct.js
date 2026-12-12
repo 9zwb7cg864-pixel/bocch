@@ -107,7 +107,7 @@ const SYSM = [
   { id: "s_ios1", t: 1797073133, g: 0, ti: "iOS版、近日公開！",
     bo: "Sausage SmashのiOS版（iPhoneアプリ）を、近日App Storeで公開します🍎\n\nアプリ版とブラウザ版は別のゲームではなく、中身は同じです。同じアカウントで遊べて、データもそのままつながります。ブラウザ版もこれまでどおり遊べるので、好きな方で遊んでください。\n\nアプリ版は動きが軽く、ホーム画面からすぐ遊べるのが良いところです。公開したらまたお知らせします！\n\nAndroid版も近日お知らせします🤖",
     tr: { en: { ti: "iOS version coming soon!", bo: "The iOS (iPhone app) version of Sausage Smash is coming to the App Store soon 🍎\n\nThe app and the browser version are the same game. You can play with the same account and your data carries over. The browser version stays, so play whichever you like.\n\nThe app runs lighter and opens right from your home screen. We'll let you know when it's out!\n\nAndroid is coming soon too 🤖" } } },
-  { id: "s_en1", t: 4102444800, g: 300, lst: "sysm_en1", ti: "エナジーについて",   // t：ゲームでエナジーを外したあとに、その時刻へ書き換える
+  { id: "s_en1", t: 1797073342, g: 300, lst: "sysm_en1", ti: "エナジーについて",   // t：ゲームでエナジーを外したあとに、その時刻へ書き換える
     bo: "エナジーへのご意見をたくさんいただき、ありがとうございます。\n\nエナジーは、このゲームをもっと小さな規模で考えていた頃に入れた仕組みです。ここ数日でたくさんの方に遊んでいただけるようになり、正直なところ、ここまで伸びるとは想定していませんでした。状況が大きく変わったので、エナジーはなくしました。\n\nなくすと決めていながらすぐに対応できず、そのあいだ不便な思いをさせてしまい、申し訳ありません。\n\n月パス、またはバトルパスのアップグレードをお持ちの方には、お詫びとして300ジェムをお送りします。" },
 ];
 async function sysmList(st, m, now) {   // 対象者の一覧（出した瞬間に1回だけ作る）
