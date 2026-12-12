@@ -1048,6 +1048,12 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     if (action === "cl_set") {
       if (role !== 2) return J({ err: "role" }, 403);
       if (b.ds != null) { const ds = cs(b.ds, 100); if (ngBad(ds)) return J({ err: "ds" }, 400); c.ds = ds; }
+      if (b.name != null && cs(b.name, 12) !== c.n) {   // クラン名を変える（リーダーだけ。名前の決まりは作るときと同じ。1日1回まで）
+        const n = cs(b.name, 12); if (n.length < 2 || ngBad(n)) return J({ err: "name" }, 400);
+        const I = (await st.get("clidx")) || {}; if (Object.entries(I).some(([k, v]) => k !== c.id && v[0].toLowerCase() === n.toLowerCase())) return J({ err: "taken" }, 409);
+        if (c.nt && now - c.nt < 86400) return J({ err: "nwait", left: 86400 - (now - c.nt) }, 429);
+        c.n = n; c.nt = now;
+      }
       if (b.jm != null) c.jm = Math.abs(b.jm | 0) % 3; if (b.em) c.em = emOk(b.em);
       if (b.rq != null) c.rq = Math.max(0, Math.min(3000, Math.round((b.rq | 0) / 50) * 50));
       await saveC(c); return out(c);
