@@ -433,7 +433,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     if (m.length < 8 || !id) return J({ err: "bad" }, 400);
     let h = RHB.get(m); if (!h) { if (RHB.size > 4000) { for (const [k, v] of RHB) if (now - (v._t || 0) > 600) RHB.delete(k); } h = {}; RHB.set(m, h); }
     h._t = now; const x = h[id] || (Object.keys(h).length <= 3 ? (h[id] = { t: now, g: 0 }) : null);
-    if (x) { if (now - x.t > 11) x.g = now; x.t = now; if (Array.isArray(b.s) && b.s.length === 2) { x.s = [Math.max(0, Math.min(99, b.s[0] | 0)), Math.max(0, Math.min(99, b.s[1] | 0))]; x.sv = b.sv ? 1 : 0; } }
+    if (x) { if (now - x.t > 11) x.g = now; x.t = now; if (Array.isArray(b.s) && b.s.length === 2) { x.s = [Math.max(0, Math.min(99, b.s[0] | 0)), Math.max(0, Math.min(99, b.s[1] | 0))]; x.sv = b.sv ? 1 : 0; } const aw = +b.aw || 0; if (aw >= 8000) x.aw = { t: now, d: Math.min(600000, aw) }; }   // aw：画面を離れている／画面が止まっている時間（ミリ秒）。8秒以上なら「いなかった」と記録する
     return J({ ok: 1 });
   }
   if (action === "online") { const c = { all: 0 }; for (const [, v] of PRES) if (now - v[0] < 75) { c.all++; c[v[1]] = (c[v[1]] | 0) + 1; } return J(c); }   // いまゲームを開いている人数（フレンドの見張りの知らせから数える）
@@ -1320,8 +1320,11 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     // どちらが切ったか分からない時（両方ともサーバーとはつながっている／記録が無い）は、無効にせず、その時の点数で決める。
     // 少し待って（相手の合図が途切れれば、ふつうに相手の負け）、16秒たっても分からなければ：点数が上の側の勝ち、同点ならサーブ権を持っていた側の勝ち
     let wid = a.id, lid = oid, prot = 0;
-    const opCut = stale(hb[oid]) || (!hb[oid] && hb[a.id] && r.c && r.c.id === a.id && now - r.c.t >= 16);   // 相手の合図が止まっている／16秒待っても相手の記録だけ無い
-    if (!opCut) {
+    // 画面を離れていた側（別のタブに移った・画面が止まっていた）は、サーバーへの合図が届いていても「切った側」にする。両方とも離れていた時は、これまでどおり点数で決める
+    const away = x => !!x && !!x.aw && now - x.aw.t <= 12, opAway = away(hb[oid]) && !away(hb[a.id]), meAway = away(hb[a.id]) && !away(hb[oid]) && !!hb[oid] && !stale(hb[oid]);
+    const opCut = stale(hb[oid]) || opAway || (!hb[oid] && hb[a.id] && r.c && r.c.id === a.id && now - r.c.t >= 16);   // 相手の合図が止まっている／16秒待っても相手の記録だけ無い
+    if (!opCut && meAway) { wid = oid; lid = a.id; await ffc("lose_away"); }
+    else if (!opCut) {
       if (!r.c || r.c.id !== a.id) { if (!r.c) { r.c = { id: a.id, t: now }; await st.put(k, r); } return J({ wait: 1 }); }
       if (now - r.c.t < 16) return J({ wait: 1 });
       const ma = hb[a.id] && hb[a.id].s ? { my: hb[a.id].s[0], op: hb[a.id].s[1], sv: hb[a.id].sv } : null, mo = hb[oid] && hb[oid].s ? { my: hb[oid].s[1], op: hb[oid].s[0], sv: hb[oid].sv ? 0 : 1 } : null;
@@ -1331,7 +1334,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       const aw = sc.my > sc.op || (sc.my === sc.op && sc.sv);
       if (!aw) { wid = oid; lid = a.id; } prot = 1;   // どちらが切ったか分からない時は、点数が下だった側もレートは減らさない（残った側を守る。他の対戦ゲームと同じ）
       await ffc(sc.my === sc.op ? "score_serve" : "score");
-    } else await ffc(hb[oid] ? "win_stopped" : "win_nohb");
+    } else await ffc(!hb[oid] ? "win_nohb" : stale(hb[oid]) ? "win_stopped" : "win_away");
     const o = await st.get("a:" + oid);
     if (!o) return J({ err: "no op" }, 404);
     season(o, now);
