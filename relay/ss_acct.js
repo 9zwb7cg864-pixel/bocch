@@ -898,7 +898,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const dropC = async c => { await st.delete("cl:" + c.id); await st.delete("clc:" + c.id); const I = (await st.get("clidx")) || {}; delete I[c.id]; await st.put("clidx", I); };
     let c = a.cl ? await st.get("cl:" + a.cl) : null;
     if (a.cl && (!c || !c.mem.some(m => m.id === a.id))) { delete a.cl; c = null; await st.put("a:" + a.id, a); }
-    const me = c ? c.mem.find(m => m.id === a.id) : null, role = me ? me.r : -1;
+    const me = c ? c.mem.find(m => m.id === a.id) : null; let role = me ? me.r : -1;
     const out = (x, extra) => J({ ...(extra || {}), gem: a.gem | 0, clan: x ? {
       id: x.id, n: x.n, em: x.em, jm: x.jm, rs: x.rs | 0, ds: x.ds || "", ic: role >= 0.5 ? x.ic : "", r: role, rq: x.rq | 0, pin: x.pin || null,
       mem: x.mem.map(m => { const v = m.fid && PRES.get(m.fid); return { k: m.k, nm: m.nm, r: m.r, rt: m.rt | 0, ch: m.ch, fid: m.fid || "", me: m.id === a.id ? 1 : 0, on: v && now - v[0] < 75 ? v[1] : "off", ls: m.id === a.id ? now : (m.ls | 0) || (m.t | 0) }; }),
@@ -1010,8 +1010,13 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       else if (t && t.clq === c.id) { delete t.clq; await st.put("a:" + t.id, t); }
       await saveC(c); return out(c);
     }
-    if (action === "cl_kick" || action === "cl_role") {
+    if (action === "cl_kick" || action === "cl_role" || action === "cl_lead") {
       const m = c.mem.find(x => x.k === String(b.k || "")); if (!m || m.id === a.id) return out(c);
+      if (action === "cl_lead") {   // リーダーを譲る：リーダーだけができる。譲った人は副リーダーになる
+        if (role !== 2) return J({ err: "role" }, 403);
+        m.r = 2; me.r = 1; role = 1;
+        await saveC(c); return out(c);
+      }
       if (action === "cl_kick") {
         if (role < 0.5 || m.r >= role) return J({ err: "role" }, 403);
         c.mem = c.mem.filter(x => x !== m); const t = await st.get("a:" + m.id); if (t && t.cl === c.id) { delete t.cl; await st.put("a:" + t.id, t); }
