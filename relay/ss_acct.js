@@ -102,6 +102,20 @@ function ngBad(s){const n=ngNorm(s),m=n.replace(/つ/g,""),W=ngBad.W||(ngBad.W=N
 function ngSafe(s,d){return ngBad(s)?(d||"ソーセージ"):s;}
 // ゲームの版。開いたままの人に「新しい版があります」を出したいとき、ゲーム（fr.js の SSV）を同じ数に上げて公開したあとで、ここを上げる
 const SS_VER = 2;
+// 運営の決まったメール（合言葉なしで出す分）。lst があるものは、出した瞬間の対象者を1回だけ数えて、その人たちにだけ届ける
+const SYSM = [
+  { id: "s_ios1", t: 1797073133, g: 0, ti: "iOS版、近日公開！",
+    bo: "Sausage SmashのiOS版（iPhoneアプリ）を、近日App Storeで公開します🍎\n\nアプリ版とブラウザ版は別のゲームではなく、中身は同じです。同じアカウントで遊べて、データもそのままつながります。ブラウザ版もこれまでどおり遊べるので、好きな方で遊んでください。\n\nアプリ版は動きが軽く、ホーム画面からすぐ遊べるのが良いところです。公開したらまたお知らせします！\n\nAndroid版も近日お知らせします🤖",
+    tr: { en: { ti: "iOS version coming soon!", bo: "The iOS (iPhone app) version of Sausage Smash is coming to the App Store soon 🍎\n\nThe app and the browser version are the same game. You can play with the same account and your data carries over. The browser version stays, so play whichever you like.\n\nThe app runs lighter and opens right from your home screen. We'll let you know when it's out!\n\nAndroid is coming soon too 🤖" } } },
+  { id: "s_en1", t: 4102444800, g: 300, lst: "sysm_en1", ti: "エナジーについて",   // t：ゲームでエナジーを外したあとに、その時刻へ書き換える
+    bo: "エナジーへのご意見をたくさんいただき、ありがとうございます。\n\nエナジーは、このゲームをもっと小さな規模で考えていた頃に入れた仕組みです。ここ数日でたくさんの方に遊んでいただけるようになり、正直なところ、ここまで伸びるとは想定していませんでした。状況が大きく変わったので、エナジーはなくしました。\n\nなくすと決めていながらすぐに対応できず、そのあいだ不便な思いをさせてしまい、申し訳ありません。\n\n月パス、またはバトルパスのアップグレードをお持ちの方には、お詫びとして300ジェムをお送りします。" },
+];
+async function sysmList(st, m, now) {   // 対象者の一覧（出した瞬間に1回だけ作る）
+  let L = await st.get(m.lst); if (L) return L;
+  const ids = []; const all = await st.list({ prefix: "a:" });
+  for (const [, v] of all) { if (!v || !v.id) continue; const pass = v.pass && v.pass.end > now && ["active", "trialing", "past_due"].includes(v.pass.st || "active"); if (pass || v.bpu === seaN(now)) ids.push(v.id); }
+  L = { t: now, ids }; await st.put(m.lst, L); return L;
+}
 const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
 const RHB = new Map();   // 対戦中の合図：試合の番号 → { アカウント: { t: 最後に届いた時刻, g: 途切れに気づいた時刻 } }（メモリだけ）
@@ -754,7 +768,10 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   if (action === "mail" || action === "mclaim") {
     if (!MAILC.v || now - MAILC.t > 60) { MAILC.v = (await st.get("mails")) || []; MAILC.t = now; }
     const fid = String(b.fid || "").replace(/\D/g, "").slice(0, 8);
-    const mine = MAILC.v.filter(m => now - m.t < 30 * 86400 && (!m.bf || (a.t || 0) <= m.t) && (!m.to || m.to.includes(a.id) || (fid && m.to.includes(fid))));
+    const mine0 = MAILC.v.filter(m => now - m.t < 30 * 86400 && (!m.bf || (a.t || 0) <= m.t) && (!m.to || m.to.includes(a.id) || (fid && m.to.includes(fid))));
+    const sys = [];
+    for (const m of SYSM) { if (m.t > now || now - m.t >= 30 * 86400) continue; if (m.lst) { const L = await sysmList(st, m, now); if (!L.ids.includes(a.id)) continue; } sys.push(m); }
+    const mine = mine0.concat(sys).sort((x, y) => x.t - y.t);
     if (action === "mclaim") {
       const m = mine.find(x => x.id === String(b.mid || "")); if (!m || !m.g) return J({ err: "none" }, 404);
       a.mc = a.mc || {}; if (a.mc[m.id]) return J({ err: "done", ...view(a, now, CC) }, 409);
