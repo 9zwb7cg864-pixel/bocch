@@ -524,7 +524,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   }
   if (req.method !== "POST") return J({ err: "method" }, 405);
   const txt = await req.text();
-  if (txt.length > (action === "save" ? 70000 : 40000)) return J({ err: "too large" }, 413);   // 保存は土台（bs）も一緒に来るので大きめ
+  if (txt.length > (action === "save" ? 70000 : action === "rhput" ? 1300000 : 40000)) return J({ err: "too large" }, 413);   // rhput はバトル履歴（50試合を縮めたもの）   // 保存は土台（bs）も一緒に来るので大きめ
   let b; try { b = JSON.parse(txt || "{}"); } catch (e) { return J({ err: "bad" }, 400); }
   if (env.SS_TEST_NOW === "1" && b.tnow) now = b.tnow | 0;   // 手元のテストだけ：時刻をずらす（本番にはこの設定がない）
 
@@ -886,6 +886,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     if (b.nm != null && !ngBad(String(b.nm)) && await pnReg(st, a, String(b.nm).replace(/[<>&"'\n\r]/g, "").slice(0, 12), b.fid)) await st.put("a:" + a.id, a);
     { const f = String(b.fid || "").replace(/\D/g, "").slice(0, 8); if (f.length === 8) { const L = ((await st.get("cli:" + f)) || []).filter(x => now - x.t < 7 * 86400); if (L.length) v.cli = L.length; } }
     if (c && CC !== "JP") { const r = await fxGet(st, now); if (r && r[c]) v.fx = { c, r: r[c] }; }
+    { const t = await st.get("rht:" + a.id); if (t && now - t < 30 * 86400) v.rht = t; }   // 預けたバトル履歴があれば、その時刻（ほかの端末が受け取る合図）
     return J(v);
   }
   // ---- メール：自分あての一覧と、プレゼントの受け取り（1通につき1回）----
@@ -1033,12 +1034,25 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     if (a.code) await st.delete("c:" + a.code);
     if ((a.spent | 0) > 0 || (a.log || []).length) await st.put("del:" + a.id, { t: now, made: a.t || 0, spent: a.spent | 0, log: a.log || [] });
     if (a.g) await st.delete("g:" + a.g);   // Google とのひもづけも消す
-    for (const k of ["bk:", "pv:", "svy:", "a:"]) await st.delete(k + a.id);
+    for (const k of ["bk:", "pv:", "svy:", "rh:", "rht:", "a:"]) await st.delete(k + a.id);
     return J({ ok: 1 });
   }
   if (action === "bk") {   // ほかの端末のデータを読み込む前に、手元のデータを控えとして残す（あとで戻せるように）
     const p = b.p; if (!p || typeof p !== "object" || JSON.stringify(p).length > 32000) return J({ err: "bad" }, 400);
     await st.put("bk:" + a.id, { p, t: now, dv: String(b.dv || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 16), why: String(b.why || "").slice(0, 20) }); return J({ ok: 1 });
+  }
+  // ---- バトル履歴の引き継ぎ：移す元の端末が、手元の履歴（最近50試合・gzipしてbase64）を預ける。同じアカウントのほかの端末が受け取って足す。30日で消える ----
+  if (action === "rhput") {
+    const d = String(b.d || ""); if (!d || d.length > 1250000 || !/^[A-Za-z0-9+/=]+$/.test(d)) return J({ err: "bad" }, 400);
+    const t0 = (await st.get("rht:" + a.id)) || 0; if (now - t0 < 20) return J({ err: "wait" }, 429);
+    const dv = String(b.dv || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 16);
+    await st.put("rh:" + a.id, { t: now, d, n: Math.max(0, Math.min(60, b.n | 0)), dv }); await st.put("rht:" + a.id, now);
+    return J({ ok: 1, t: now });
+  }
+  if (action === "rhget") {
+    const r = await st.get("rh:" + a.id); if (!r) return J({ none: 1 });
+    if (now - r.t > 30 * 86400) { await st.delete("rh:" + a.id); await st.delete("rht:" + a.id); return J({ none: 1 }); }
+    return J({ t: r.t, d: r.d, n: r.n, dv: r.dv });
   }
   if (action === "code") {
     const pw = String(b.pw || ""); if (pw.length < 4 || pw.length > 32) return J({ err: "pw" }, 400);
