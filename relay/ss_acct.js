@@ -140,6 +140,12 @@ function ngBad(s){const n=ngNorm(s),m=n.replace(/つ/g,""),W=ngBad.W||(ngBad.W=N
 function ngSafe(s,d){return ngBad(s)?(d||"ソーセージ"):s;}
 // ゲームの版。開いたままの人に「新しい版があります」を出したいとき、ゲーム（fr.js の SSV）を同じ数に上げて公開したあとで、ここを上げる
 const SS_VER = 2;
+// iPhone アプリ向け。アプリの中のゲームは入れた時の版のままなので、ここで「更新してください」を出させる。
+//  APP_VER＝App Store に出ている版（ゲームの SSV）。アプリの SSV がこれより小さいと「App Storeで更新してください」の帯が出る。
+//           App Store に新しい版が出てから進める（審査中に進めると、まだ更新できない人に案内が出る）。
+//  APP_MIN＝これより古い SSV のアプリはオンライン対戦を止める（通信の決まりを変えた時だけ進める）。
+//  APP_URL＝App Store のページ（https://apps.apple.com/… ）。登録して番号が決まったら入れる。
+const APP_VER = 0, APP_MIN = 0, APP_URL = "";
 // 運営の決まったメール（合言葉なしで出す分）。lst があるものは、出した瞬間の対象者を1回だけ数えて、その人たちにだけ届ける
 const SYSM = [
   { id: "s_ios1", t: 1797073133, g: 0, ti: "iOS版、近日公開！",
@@ -160,7 +166,7 @@ async function sysmList(st, m, now) {   // 対象者の一覧（出した瞬間�
 const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
-const SRV_VER = "12/13-q3";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/13-q4";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 const RHB = new Map();   // 対戦中の合図：試合の番号 → { アカウント: { t: 最後に届いた時刻, g: 途切れに気づいた時刻 } }（メモリだけ）
 const SQ = new Map(), SQM = new Map(), SQT = new Map();   // シングルスのランダムマッチの列：待っている人、決まった組み合わせ、待ち始めた時刻（メモリだけ）
 const DQ = new Map(), DQM = new Map();   // ダブルスのランダムマッチ：待っている人と、決まった組み合わせ（メモリだけ）   // オンライン表示・預かりの有無（メモリだけ）
@@ -598,7 +604,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     PRES.set(me, [now, sv]); if (PRES.size > 30000) { for (const [k, v] of PRES) if (now - v[0] > 120) PRES.delete(k); }
     const stt = {};
     for (const x of (Array.isArray(b.ids) ? b.ids : []).slice(0, 40)) { const id = fid(x); if (!id) continue; const v = PRES.get(id); stt[id] = v && now - v[0] < 75 ? v[1] : "off"; }
-    return J({ q, st: stt, v: SS_VER });
+    return J({ q, st: stt, v: SS_VER, a: { v: APP_VER, m: APP_MIN, u: APP_URL } });
   }
   // ---- 新キャラ案の募集（sausagesmash.com/chara/ から）。送るのは誰でも、一覧・選ぶ・消すは持ち主の合言葉だけ ----
   // ---- メール（運営からのお知らせ）：持ち主が送る・一覧・消す ----
