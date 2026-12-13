@@ -810,7 +810,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const id = await st.get("g:" + sub); if (!id) return J({ err: "none" }, 404);
     const a = await st.get("a:" + id); if (!a) return J({ err: "gone" }, 404);
     const sec = rnd(24, ID_A + "ABCDEFGHJKLMNPQRSTUVWXYZ");
-    a.shs = [...(a.shs || []), await sha(sec)].slice(-40); await st.put("a:" + a.id, a);
+    a.shs = [...(a.shs || []), await sha(sec)].slice(-120); await st.put("a:" + a.id, a);
     return J({ id: a.id, sec, ...view(a, now, CC) });
   }
   if (action === "take") {
@@ -821,7 +821,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     if (!c || c.ph !== await sha(code + ":" + pw)) { await st.put("ct:" + code, { n: (now - tries.t < 3600 ? tries.n : 0) + 1, t: now }); await new Promise(r => setTimeout(r, 600)); return J({ err: "wrong" }, 401); }
     const a = await st.get("a:" + c.id); if (!a) return J({ err: "gone" }, 404);
     const sec = rnd(24, ID_A + "ABCDEFGHJKLMNPQRSTUVWXYZ");
-    a.shs = [...(a.shs || []), await sha(sec)].slice(-40); await st.put("a:" + a.id, a);
+    a.shs = [...(a.shs || []), await sha(sec)].slice(-120); await st.put("a:" + a.id, a);
     await st.delete("ct:" + code);
     return J({ id: a.id, sec, ...view(a, now, CC) });
   }
@@ -935,7 +935,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     }
     const o = await st.get("a:" + cur); if (!o) { await st.put("g:" + sub, a.id); a.g = sub; await st.put("a:" + a.id, a); return J({ linked: 1, ...view(a, now, CC) }); }
     const sec = rnd(24, ID_A + "ABCDEFGHJKLMNPQRSTUVWXYZ");
-    o.shs = [...(o.shs || []), await sha(sec)].slice(-40); await st.put("a:" + o.id, o);
+    o.shs = [...(o.shs || []), await sha(sec)].slice(-120); await st.put("a:" + o.id, o);
     return J({ load: 1, id: o.id, sec, ...view(o, now, CC) });
   }
   if (action === "glink") {
