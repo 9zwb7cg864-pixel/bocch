@@ -750,9 +750,12 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       return J(o);
     }
     const hit = []; let start = String(b.start || ""), n = 0, more = 0;   // 1回で読むのは2000件まで。続きは next で
+    const mt0 = +b.mt0 || 0, mt1 = +b.mt1 || 0, byT = pfx === "a:" && mt0 > 0 && mt1 >= mt0;   // mt0〜mt1（秒）を付けると、番号ではなく「その間に作られたアカウント」を返す（消した直後に同じ端末でできた新しいアカウントを探す）
     for (let g = 0; g < 4; g++) {
       const m = await st.list({ prefix: pfx, startAfter: start || undefined, limit: 500 }); if (!m.size) break;
       for (const [k, v] of m) { start = k; n++; try {
+        if (byT) { const t = (v && v.t) | 0; if (t < mt0 || t > mt1) continue; let frs = []; try { frs = JSON.parse((v.p || {})["ss-friends"] || "[]").map(x => String(x && x.id || "")).slice(0, 20); } catch (e) {}
+          hit.push({ k, id: v.id, nm: v.nm || "", t, pt: v.pt | 0, pd: v.pd || "", g: v.g ? 1 : 0, devs: (v.shs || []).length, rw: v.rw | 0, rl: v.rl | 0, prof: pfS(v.p), frs }); continue; }
         if (!v || typeof v !== "object") { if (String(v).includes(f) || k.includes(f)) hit.push({ k, v: String(v).slice(0, 80) }); continue; }
         const p = !Array.isArray(v) && v.p && typeof v.p === "object" ? v.p : null, inP = [];
         if (p) for (const kk of Object.keys(p)) if (typeof p[kk] === "string" && p[kk].includes(f)) inP.push(kk);
@@ -770,7 +773,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       } catch (e) {} }
       more = m.size === 500 ? 1 : 0; if (!more) break;
     }
-    return J({ n, hit: hit.slice(0, 60), next: more ? start : "" });
+    return J({ n, hit: hit.slice(0, byT ? 400 : 60), next: more ? start : "" });
   }
   if (action === "msend" || action === "mlist" || action === "mdel" || action === "mtr") {
     const c = String(b.code || "").trim().toLowerCase(), d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ss-owner:" + c));
