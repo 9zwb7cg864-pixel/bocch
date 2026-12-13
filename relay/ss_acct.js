@@ -202,6 +202,80 @@ function ssMerge(oldP, incP) {
   if (Q.size || incP["ss-frq"] != null) out["ss-frq"] = JSON.stringify([...Q.values()].slice(-30));
   return { p: out, older: older ? 1 : 0 };
 }
+// ---- 保存のまとめ（第2段階・12/13）：端末が「前にサーバーとそろえた中身」（土台）を一緒に送ってくる時は、
+// 断ったり、どちらかを捨てたりせずに、土台からこの端末で増えた分（減った分）を、今のサーバーの中身に足す。
+// 2台で遊んでも、両方の端末で増えたコイン・試合数・経験値・持ち物が残る（前は、あとから保存した側に負けた方の分が消えていた）
+const xpTot = (lv, xp) => { const n = Math.max(0, Math.min(500, (lv | 0) - 1)); return 100 * n + 20 * n * (n + 1) + Math.max(0, xp | 0); };   // ゲームの xpNeed(l)=100+40l と同じ
+const xpLv = t => { let lv = 1; t = Math.max(0, Math.floor(t)); while (lv < 500 && t >= 100 + 40 * lv) { t -= 100 + 40 * lv; lv++; } return [lv, t]; };
+const sjs = x => JSON.stringify(x === undefined ? null : x);
+const cp_ = x => x === undefined ? undefined : JSON.parse(JSON.stringify(x));
+// ふつうの項目：この端末で変えていなければ（土台と同じなら）サーバーの値、変えていればこの端末の値
+function fld3(S, L, B) {
+  const R = {};
+  for (const k of new Set([...Object.keys(S || {}), ...Object.keys(L || {})])) {
+    const s = S ? S[k] : undefined, l = L ? L[k] : undefined, b = B ? B[k] : undefined;
+    if (l === undefined) { if (b === undefined && s !== undefined) R[k] = cp_(s); continue; }   // この端末で消した項目は消す。どちらにも無かったらサーバーのまま
+    R[k] = s !== undefined && sjs(l) === sjs(b) ? cp_(s) : cp_(l);
+  }
+  return R;
+}
+// 持ち物（own）：なくさない。両方を合わせ、この端末で増えた個数だけ足す
+function own3(s, l, b) {
+  const ob = x => x && x.own && typeof x.own === "object" ? x.own : {};
+  const so = ob(s), lo = ob(l), bo = ob(b), o = Object.assign({}, so);
+  for (const id of Object.keys(lo)) { if (o[id] == null) { o[id] = lo[id]; continue; } const dn = (+lo[id] || 0) - (+bo[id] || 0); if (dn > 0 && typeof o[id] === "number") o[id] += dn; }
+  return o;
+}
+function inv3(s, l, b) {   // {own, eq, …}
+  if (!l || typeof l !== "object") return s && typeof s === "object" ? cp_(s) : l;
+  if (!s || typeof s !== "object") return cp_(l);
+  const R = fld3(s, l, b && typeof b === "object" ? b : {}); R.own = own3(s, l, b); return R;
+}
+function prof3(S, L, B) {
+  const R = fld3(S, L, B);
+  const back = (L.games | 0) < (B.games | 0) || xpTot(L.lv || 1, L.xp) < xpTot(B.lv || 1, B.xp);   // 手元が土台より戻っている（消えた・壊れた）：減った分は引かない
+  for (const k of ["coin", "lp"]) { if (typeof S[k] !== "number" && typeof L[k] !== "number") continue; let d = (+L[k] || 0) - (+B[k] || 0); if (back) d = Math.max(0, d); R[k] = Math.max(0, Math.round((+S[k] || 0) + d)); }
+  for (const k of ["games", "wins", "msN"]) if (S[k] != null || L[k] != null) R[k] = (S[k] | 0) + Math.max(0, (L[k] | 0) - (B[k] | 0));
+  { const [lv, xp] = xpLv(xpTot(S.lv || 1, S.xp) + Math.max(0, xpTot(L.lv || 1, L.xp) - xpTot(B.lv || 1, B.xp))); R.lv = lv; R.xp = xp; }
+  if (/^\d{8}$/.test(String(S.fid || ""))) R.fid = S.fid;   // フレンドIDは変えない
+  R.rk = inv3(S.rk, L.rk, B.rk); R.ch = inv3(S.ch, L.ch, B.ch);
+  if (S.gr && typeof S.gr === "object" && L.gr && typeof L.gr === "object") { const bg = B.gr && typeof B.gr === "object" ? B.gr : {}; R.gr = fld3(S.gr, L.gr, bg); for (const k of Object.keys(L.gr)) if (k !== "st" && L.gr[k] && typeof L.gr[k] === "object" && !Array.isArray(L.gr[k])) R.gr[k] = inv3(S.gr[k], L.gr[k], bg[k]); }
+  for (const k of ["rk", "ch", "gr"]) if (R[k] === undefined) delete R[k];
+  const s = S.bp, l = L.bp, b = B.bp;   // バトルパス：同じシーズンなら、この端末で増えたポイントを足す。受け取った印は両方を合わせる
+  if (l && typeof l === "object" && s && typeof s === "object") {
+    if (s.s === l.s) { const bb = b && typeof b === "object" && b.s === l.s ? b : { p: 0 }; R.bp = fld3(s, l, bb); R.bp.p = (s.p | 0) + Math.max(0, (l.p | 0) - (bb.p | 0)); R.bp.cf = Object.assign({}, s.cf || {}, l.cf || {}); R.bp.cp = Object.assign({}, s.cp || {}, l.cp || {}); }
+    else R.bp = cp_((l.s | 0) > (s.s | 0) ? l : s);
+  }
+  return R;
+}
+function frJoin(out, sP, lP) {   // フレンド：両方を合わせる（外した人 ss-frdel は除く）。申請中の印は、どちらかで承認ずみなら承認ずみ
+  const P_ = v => { try { const x = JSON.parse(v); return Array.isArray(x) ? x : []; } catch (e) { return []; } };
+  const del = new Set([...P_(lP["ss-frdel"]), ...P_(sP["ss-frdel"])].map(String));
+  if (del.size) out["ss-frdel"] = JSON.stringify([...del].slice(-300));
+  const F = new Map();
+  for (const f of [...P_(lP["ss-friends"]), ...P_(sP["ss-friends"])]) { if (!f || !/^\d{8}$/.test(String(f.id)) || del.has(String(f.id))) continue; const g = F.get(f.id); if (!g) F.set(f.id, Object.assign({}, f)); else if (g.p && !f.p) { delete g.p; if (f.n) g.n = f.n; } }
+  if (F.size || lP["ss-friends"] != null || sP["ss-friends"] != null) out["ss-friends"] = JSON.stringify([...F.values()].slice(0, 300));
+  const Q = new Map(); for (const q of [...P_(lP["ss-frq"]), ...P_(sP["ss-frq"])]) if (q && /^\d{8}$/.test(String(q.id)) && !F.has(q.id) && !del.has(String(q.id))) Q.set(q.id, q);
+  if (Q.size || lP["ss-frq"] != null || sP["ss-frq"] != null) out["ss-frq"] = JSON.stringify([...Q.values()].slice(-30));
+}
+function ssMerge3(sP, lP, bP) {   // sP＝今のサーバー、lP＝届いた保存、bP＝その端末の土台。どれも {キー: 文字列}
+  sP = sP && typeof sP === "object" ? sP : {}; bP = bP && typeof bP === "object" ? bP : {};
+  const out = fld3(sP, lP, bP);
+  const P_ = v => { try { const x = JSON.parse(v); return x && typeof x === "object" ? x : null; } catch (e) { return null; } };
+  const S = P_(sP["ss-prof"]), L = P_(lP["ss-prof"]), B = P_(bP["ss-prof"]);
+  if (S && L && B) out["ss-prof"] = JSON.stringify(prof3(S, L, B));
+  else if (S && L) out["ss-prof"] = ssMerge({ "ss-prof": sP["ss-prof"] }, { "ss-prof": lP["ss-prof"] }).p["ss-prof"];   // 土台にプロフィールが無い：前のまとめ方
+  else if (S && !L) out["ss-prof"] = sP["ss-prof"];   // 届いた保存にプロフィールが無い・壊れている：サーバー側を残す
+  frJoin(out, sP, lP);
+  return out;
+}
+// 端末が最後に保存した時（pt）の中身を、残してある控え（pv・pw・hd）から探す。見つからなければ null
+async function verAt(st, id, pt, dv) {
+  const ok = v => v && v.p && typeof v.p === "object" && (v.pt | 0) === (pt | 0) && (v.pd || "") === dv;
+  const pv = await st.get("pv:" + id); if (ok(pv)) return pv.p;
+  for (const pf of ["pw:" + id + ":", "hd:" + id + ":"]) { const m = await st.list({ prefix: pf, limit: 50 }); for (const v of m.values()) if (ok(v)) return v.p; }
+  return null;
+}
 const seaN = now => { const m = jstMon(now); return Math.floor(((+m.slice(0, 4) - 2026) * 12 + (+m.slice(5, 7) - 12)) / 2) + 1; };
 const seaEnd = n => { const k = 12 + n * 2, y = 2026 + Math.floor((k - 1) / 12), mo = ((k - 1) % 12) + 1; return Date.UTC(y, mo - 1, 1) / 1000 - 9 * 3600; };
 //変わり目に 1000 との差を半分にし、レート帯でジェム
@@ -317,6 +391,7 @@ function view(a, now, cc = "") {
     xc: xCode(a.id), xg: a.xg ? 1 : 0, xs: a.xsDay === day ? 1 : 0,
     svy: 1, g: a.g ? 1 : 0, vt: a.vt == null ? -1 : a.vt, vte: VT_END, v2: a.v2 | 0, v2e: V2_END, rt: a.rt || RT0, rw: a.rw | 0, rl: a.rl | 0, rs: seaN(now), rend: seaEnd(seaN(now)), bpu: a.bpu === seaN(now) ? 1 : 0, cht: a.cht | 0, gtk: a.gtk | 0, bpc: a.bpc && a.bpc.s === seaN(now) ? a.bpc : null, rrew: a.rrew || null, drt: a.drt || RT0, drw: a.drw | 0, drl: a.drl | 0, drrew: a.drrew || null,
     rg: seaOn(cc) ? "sea" : "", cc, rfn: a.rfn | 0,
+    m3: 1,   // 保存の足し合わせ（第2段階）に対応したサーバー。ゲームは、これがある時だけ新しい保存の仕方にする
   };
 }
 
@@ -354,7 +429,7 @@ function lgDiff(action, b, B, A_) {   // B＝前、A_＝後。変わった所だ
 }
 async function lgNote(st, id, action, b, B, now) {
   const A_ = await st.get("a:" + id);
-  if (!A_) { if (action === "adel") { await st.delete("lg:" + id); for (const pf of ["hd:" + id + ":", "pw:" + id + ":"]) { const m = await st.list({ prefix: pf, limit: 50 }); for (const k of m.keys()) await st.delete(k); } } return; }   // 本人が消したアカウントは、記録と控えも消す
+  if (!A_) { if (action === "adel") { await st.delete("lg:" + id); for (const pf of ["hd:" + id + ":", "pw:" + id + ":", "dl:" + id + ":"]) { const m = await st.list({ prefix: pf, limit: 50 }); for (const k of m.keys()) await st.delete(k); } } return; }   // 本人が消したアカウントは、記録と控えも消す
   const e = lgDiff(action, b, B, A_); if (!e) return;
   const L = (await st.get("lg:" + id)) || { day: "", days: [], pw: 0, e: [] };
   if (B.p && (B.pt | 0) !== (A_.pt | 0)) {   // 控えの世代
@@ -373,7 +448,7 @@ async function lgNote(st, id, action, b, B, now) {
 }
 export async function ssAcct(obj, req, h, action, now) {
   let id = "", b = null, B = null;
-  if (req.method === "POST" && LG_ACT.has(action)) { try { const t = await req.clone().text(); if (t.length <= 40000) { b = JSON.parse(t || "{}"); id = String((b && b.id) || "").slice(0, 20); if (id) B = await obj.ctx.storage.get("a:" + id); } } catch (e) {} }
+  if (req.method === "POST" && LG_ACT.has(action)) { try { const t = await req.clone().text(); if (t.length <= 70000) { b = JSON.parse(t || "{}"); id = String((b && b.id) || "").slice(0, 20); if (id) B = await obj.ctx.storage.get("a:" + id); } } catch (e) {} }
   const res = await ssAcct0(obj, req, h, action, now);
   if (B) { try { await lgNote(obj.ctx.storage, id, action, b, B, now); } catch (e) {} }   // 記録に失敗しても、本来の返事はそのまま返す
   return res;
@@ -449,7 +524,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   }
   if (req.method !== "POST") return J({ err: "method" }, 405);
   const txt = await req.text();
-  if (txt.length > 40000) return J({ err: "too large" }, 413);
+  if (txt.length > (action === "save" ? 70000 : 40000)) return J({ err: "too large" }, 413);   // 保存は土台（bs）も一緒に来るので大きめ
   let b; try { b = JSON.parse(txt || "{}"); } catch (e) { return J({ err: "bad" }, 400); }
   if (env.SS_TEST_NOW === "1" && b.tnow) now = b.tnow | 0;   // 手元のテストだけ：時刻をずらす（本番にはこの設定がない）
 
@@ -873,7 +948,29 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const p = b.p; if (!p || typeof p !== "object") return J({ err: "bad" }, 400);
     if (JSON.stringify(p).length > 32000) return J({ err: "too large" }, 413);
     const dv = String(b.dv || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 16), bpt = +b.bpt || 0;
-    // ほかの端末が、この端末が最後に読み書きした後に保存していたら、古いデータでの上書きを断る（開きっぱなしのページが新しいデータを消していた）
+    // ---- 第2段階（12/13）：断らずに、増えた分を足し合わせる ----
+    // 新しい版の端末は、土台（bs＝前にサーバーとそろえた中身）と番号（bq＝土台の番号、nq＝この保存の番号）を送ってくる。
+    // 前の版の端末で「ほかの端末があとから保存していた」時は、サーバーに残っている控えから、その端末が最後に保存した中身を探して土台にする
+    // （前は断っていた → その端末で増えたコインや持ち物が、ホームに戻って読み込み直した時に消えていた）
+    const bs = b.bs && typeof b.bs === "object" && !Array.isArray(b.bs) && JSON.stringify(b.bs).length <= 32000 ? b.bs : null, bq = Math.max(0, +b.bq || 0), nq = Math.max(0, +b.nq || 0);
+    const isNew = !!(bs && nq && dv), behind = !!(dv && a.pt && a.pd && a.pd !== dv && !b.force && (!bpt || a.pt > bpt));
+    let base = null, D = null; const dk = "dl:" + a.id + ":" + dv;
+    if (isNew) { D = await st.get(dk); base = D && D.p && (D.s | 0) > bq ? D.p : bs; }   // 前の保存の返事を端末が受け取れなかった（画面を閉じた時の保存など）：サーバーが受け取った方を土台にする（同じ分を2回足さない）
+    else if (behind && bpt) { try { base = await verAt(st, a.id, bpt, dv); } catch (e) { base = null; } }
+    if (base) {
+      let p3 = null; try { p3 = ssMerge3(a.p, p, base); if (JSON.stringify(p3).length > 32000) p3 = null; } catch (e) { p3 = null; }
+      if (p3) {
+        if (a.p && a.pd !== dv) await st.put("pv:" + a.id, { p: a.p, pt: a.pt, pd: a.pd || "", t: now });   // 別の端末の保存と合わせる時は、1つ前を残す（戻せるように）
+        try { const pr = JSON.parse(p3["ss-prof"] || "{}"), fid = String(pr.fid || ""); if (/^\d{8}$/.test(fid) && a.fidx !== fid) { await st.put("fx:" + fid, a.id); a.fidx = fid; } } catch (e) {}
+        a.p = p3; a.pt = now; a.pd = dv; await st.put("a:" + a.id, a);
+        if (isNew && (!D || (D.s | 0) < nq)) await st.put(dk, { s: nq, p, t: now });
+        const nz = v => { try { return JSON.stringify(JSON.parse(v)); } catch (e) { return v; } };
+        const mg = Object.keys(p3).some(k => p3[k] !== p[k] && nz(p3[k]) !== nz(p[k])) || Object.keys(p).some(k => p3[k] === undefined) ? 1 : 0;
+        if (mg || !isNew) { try { const fk = "mgs:" + jstDay(now), f = (await st.get(fk)) || {}; if (isNew) f.m3 = (f.m3 | 0) + 1; else f.m3old = (f.m3old | 0) + 1; await st.put(fk, f); } catch (e) {} }   // 足し合わせた回数（日ごと）
+        return J({ ok: 1, pt: now, mg, m3: 1 });
+      }
+    }
+    // （土台が見つからなかった時だけ）ほかの端末が、この端末が最後に読み書きした後に保存していたら、古いデータでの上書きを断る（開きっぱなしのページが新しいデータを消していた）
     if (bpt && dv && a.pt && a.pt > bpt && a.pd && a.pd !== dv && !b.force) return J({ err: "stale", pt: a.pt }, 409);
     // 画面を閉じた瞬間の保存（古い版は bpt を送らない）が、別の端末の新しい保存を古いデータで上書きしていた：bpt なしで別の端末からの上書きは断る
     if (!bpt && a.pt && a.pd && a.pd !== dv && !b.force) return J({ err: "stale", pt: a.pt }, 409);
