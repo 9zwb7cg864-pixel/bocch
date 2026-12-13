@@ -1517,32 +1517,47 @@ await dropReq(a.clq, t.id);
     const hb = RHB.get(m) || {}, stale = x => !!x && now - x.t > 12, oid = r.a === a.id ? r.b : r.a;   // 「切った」のは、いま合図が止まっている人だけ（過去の一瞬の途切れや、サーバーの入れかえで記録が消えたことでは決めない）
     // 何が起きたかの集計（日ごと）：あとで「切っていないのに負け」が出ていないかを数字で確かめるため
     const ffc = async w => { try { const fk = "ffs:" + day, f = (await st.get(fk)) || {}; f[w] = (f[w] | 0) + 1; await st.put(fk, f); } catch (e) {} };
-    { const me = hb[a.id] || (hb[a.id] = { t: now, g: 0 }); me.t = now; if (!RHB.has(m)) RHB.set(m, hb); }   // 申し出てきた人は、いまここにいる（申し出も合図として数える）
+    // 申し出てきた人は、いまここにいる（申し出も合図として数える）。ただし、その前に合図が12秒より長く止まっていたら「途切れていた」と残す（12/13）：
+    // 前は、画面を閉じて止まっていた側が戻ってすぐ申し出ると、止まっていたことが帳消しになり、点数が上なら抜けた側の勝ちになっていた
+    { const me = hb[a.id] || (hb[a.id] = { t: now, g: 0 }); if (now - me.t > 12) me.g = now; me.t = now; if (!RHB.has(m)) RHB.set(m, hb); }
+    // 点数は「最初の申し出の時」のものを使う（12/13）：申し出の後も端末の試合が動いていて、サーブ権のある側が、動かない相手に1人で点を足せた。
+    // その点数が合図で届き、「進んでいる方の点数」で決めていたので、切れた時に勝っていた側が負けになっていた。
+    // r.s＝それぞれが申し出た時の点数（その人から見た [自分, 相手] とサーブ権）、r.h＝最初の申し出の時に合図に残っていた点数
+    const mc = Array.isArray(b.sc) && b.sc.length === 2 ? { s: [Math.max(0, Math.min(99, b.sc[0] | 0)), Math.max(0, Math.min(99, b.sc[1] | 0))], sv: b.sv ? 1 : 0 } : null;
+    { let ch = false; const hs = x => x && Array.isArray(x.s) ? { s: [x.s[0] | 0, x.s[1] | 0], sv: x.sv ? 1 : 0 } : null;
+      if (!r.h) { r.h = {}; for (const id of [a.id, oid]) { const v = hs(hb[id]); if (v) r.h[id] = v; } ch = true; }
+      if (!r.s) r.s = {}; if (!r.s[a.id]) { const v = mc || r.h[a.id] || hs(hb[a.id]); if (v) { r.s[a.id] = v; ch = true; } }
+      if (ch) await st.put(k, r); }
+    const sOf = id => (r.s && r.s[id]) || (r.h && r.h[id]) || null;   // その人から見た点数（申し出の時 → 最初の申し出の時の合図）
+    const gap = x => !!x && !!x.g && now - x.g <= 25;   // 少し前まで、合図が12秒より長く止まっていた
     // どちらが切ったか分からない時（両方ともサーバーとはつながっている／記録が無い）は、無効にせず、その時の点数で決める。
     // 少し待って（相手の合図が途切れれば、ふつうに相手の負け）、16秒たっても分からなければ：点数が上の側の勝ち、同点ならサーブ権を持っていた側の勝ち
     let wid = a.id, lid = oid, prot = 0;
     // 画面を離れていた側（別のタブに移った・画面が止まっていた）は、サーバーへの合図が届いていても「切った側」にする。両方とも離れていた時は、これまでどおり点数で決める
     const away = x => !!x && !!x.aw && now - x.aw.t <= 12, opAway = away(hb[oid]) && !away(hb[a.id]), meAway = away(hb[a.id]) && !away(hb[oid]) && !!hb[oid] && !stale(hb[oid]);
+    const opGap = gap(hb[oid]) && !gap(hb[a.id]), meGap = gap(hb[a.id]) && !gap(hb[oid]) && !!hb[oid] && !stale(hb[oid]);   // 合図が止まっていた側は、戻ってきても「切った側」（両方とも止まっていた時は点数で決める）
     // 相手がもう試合の結果（rate）を送っていた（12/13）：相手の試合は終わっていて、合図が止まったのは終わったから（切ったのではない）。
     // 前は、最後の1点が届かずに「相手が抜けた」と思った負けた側が申し出ると、勝った側の合図が止まっているので勝った側の負けになり、勝ったのにレートが下がっていた。
     // 相手の申告が、申し出た人の端末の点数と合えば、その結果で決める（合わない時は、切ったとはみなさず、点数で決める）
     const rr = await st.get("rm:" + m), done = !!rr && rr.id === oid && rr.op === a.id && now - rr.t <= 900;
     let rq = null;
-    if (done) { const mh = hb[a.id] && Array.isArray(hb[a.id].s) ? hb[a.id].s : null; if (!rr.win) rq = true; else if (!mh || mh[1] >= mh[0]) rq = false; }   // rq：申し出た人の勝ちか（null＝点数で決める）
-    const opCut = !done && (stale(hb[oid]) || opAway || (!hb[oid] && hb[a.id] && r.c && r.c.id === a.id && now - r.c.t >= 16));   // 相手の合図が止まっている／16秒待っても相手の記録だけ無い（相手がもう結果を送っていれば、切ったとはみなさない）
+    if (done) { const ms = sOf(a.id), mh = ms ? ms.s : hb[a.id] && Array.isArray(hb[a.id].s) ? hb[a.id].s : null; if (!rr.win) rq = true; else if (!mh || mh[1] >= mh[0]) rq = false; }   // rq：申し出た人の勝ちか（null＝点数で決める）
+    // 相手の合図が止まっていても、申し出た人も少し前まで止まっていた時（両方とも途切れた）は、すぐには決めない。16秒待っても相手が戻らなければ相手の負け、戻ってくれば点数で決める
+    const stCut = stale(hb[oid]) && (!gap(hb[a.id]) || (!!r.c && r.c.id === a.id && now - r.c.t >= 16));
+    const opCut = !done && (stCut || opAway || opGap || (!hb[oid] && hb[a.id] && r.c && r.c.id === a.id && now - r.c.t >= 16));   // 相手の合図が止まっている／16秒待っても相手の記録だけ無い（相手がもう結果を送っていれば、切ったとはみなさない）
     if (rq !== null) { if (!rq) { wid = oid; lid = a.id; } await ffc(rq ? "done_win" : "done_lose"); await st.delete("rm:" + m); }
-    else if (!opCut && meAway) { wid = oid; lid = a.id; await ffc("lose_away"); }
+    else if (!opCut && (meAway || meGap)) { wid = oid; lid = a.id; await ffc(meAway ? "lose_away" : "lose_gap"); }
     else if (!opCut) {
       if (!r.c || r.c.id !== a.id) { if (!r.c) { r.c = { id: a.id, t: now }; await st.put(k, r); } return J({ wait: 1 }); }
       if (now - r.c.t < 16) return J({ wait: 1 });
-      const ma = hb[a.id] && hb[a.id].s ? { my: hb[a.id].s[0], op: hb[a.id].s[1], sv: hb[a.id].sv } : null, mo = hb[oid] && hb[oid].s ? { my: hb[oid].s[1], op: hb[oid].s[0], sv: hb[oid].sv ? 0 : 1 } : null;
-      const mc = Array.isArray(b.sc) && b.sc.length === 2 ? { my: Math.max(0, Math.min(99, b.sc[0] | 0)), op: Math.max(0, Math.min(99, b.sc[1] | 0)), sv: b.sv ? 1 : 0 } : null;
-      const sc = ma && mo ? (ma.my + ma.op >= mo.my + mo.op ? ma : mo) : ma || mo || mc;   // 両方の合図にあれば進んでいる方、無ければ申し出に付いてきた点数
+      // 両方の点数がある時は、点の合計が少ない方（＝切れる前の、両方が認めている所）。合計が同じで中身が違えば、試合を先に届けた側（ふつうは部屋を作った側＝点数の正）
+      const va = sOf(a.id), vo = sOf(oid), ma = va ? { my: va.s[0], op: va.s[1], sv: va.sv } : null, mo = vo ? { my: vo.s[1], op: vo.s[0], sv: vo.sv ? 0 : 1 } : null;
+      const sc = ma && mo ? (ma.my + ma.op < mo.my + mo.op ? ma : ma.my + ma.op > mo.my + mo.op ? mo : r.a === a.id ? ma : mo) : ma || mo;
       if (!sc) { r.v = 1; await st.put(k, r); await ffc("void_noinfo"); return J({ ...view(a, now, CC), void: 1 }); }   // 点数がどこにも無い（まず起きない）
       const aw = sc.my > sc.op || (sc.my === sc.op && sc.sv);
       if (!aw) { wid = oid; lid = a.id; } prot = 1;   // どちらが切ったか分からない時は、点数が下だった側もレートは減らさない（残った側を守る。他の対戦ゲームと同じ）
       await ffc(sc.my === sc.op ? "score_serve" : "score");
-    } else await ffc(!hb[oid] ? "win_nohb" : stale(hb[oid]) ? "win_stopped" : "win_away");
+    } else await ffc(!hb[oid] ? "win_nohb" : stale(hb[oid]) ? "win_stopped" : opAway ? "win_away" : "win_gap");
     const o = await st.get("a:" + oid);
     if (!o) return J({ err: "no op" }, 404);
     season(o, now);
