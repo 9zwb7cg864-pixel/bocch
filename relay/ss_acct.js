@@ -160,7 +160,7 @@ async function sysmList(st, m, now) {   // 対象者の一覧（出した瞬間�
 const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
-const SRV_VER = "12/13-q2";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/13-q3";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 const RHB = new Map();   // 対戦中の合図：試合の番号 → { アカウント: { t: 最後に届いた時刻, g: 途切れに気づいた時刻 } }（メモリだけ）
 const SQ = new Map(), SQM = new Map(), SQT = new Map();   // シングルスのランダムマッチの列：待っている人、決まった組み合わせ、待ち始めた時刻（メモリだけ）
 const DQ = new Map(), DQM = new Map();   // ダブルスのランダムマッチ：待っている人と、決まった組み合わせ（メモリだけ）   // オンライン表示・預かりの有無（メモリだけ）
@@ -1380,6 +1380,9 @@ await dropReq(a.clq, t.id);
   // レートの近い人を優先し、待つほど幅を広げる（12秒待ったら誰とでも）。組まれたら2人だけの部屋の番号を返す。先に知った側が部屋を作る
   if (action === "sq") {
     if (b.x) { SQ.delete(a.id); SQM.delete(a.id); return J({ ok: 1 }); }
+    // 組まれた相手が、まだ知らせを受け取りに来ていないか（12/13）。部屋を作って待つ側が聞く。6秒たっても受け取りに来ない相手は、もういない（探すのをやめた・閉じた）ので、
+    // 待つ側は20秒待たずに並び直せる。q＝組まれた時の番号
+    if (b.q) { const qc = String(b.q).replace(/[^a-z0-9]/g, "").slice(0, 12); for (const [k, v] of SQM) if (v.code === qc) { if (now - v.t >= 6) { SQM.delete(k); return J({ gone: 1 }); } return J({ wait: 1 }); } return J({ ok: 1 }); }
     if ((b.v | 0) < 2) return J({ err: "old" }, 426);   // 対戦中の合図と点数を送らない古い版は、新しい版と当てない（古い版どうしは今までの方法で当たる）
     for (const [k, v] of SQM) if (now - v.t > 60) SQM.delete(k);
     for (const [k, v] of SQT) if (now - v.t > 40) SQT.delete(k);
@@ -1388,7 +1391,8 @@ await dropReq(a.clq, t.id);
     const t0 = (SQT.get(a.id) || {}).t0 || now; SQT.set(a.id, { t0, t: now });
     const me = { id: a.id, rt: a.rt || RT0, t: now, t0 }; SQ.set(a.id, me);
     const cand = [];
-    for (const v of SQ.values()) { if (v.id === a.id) continue; const w = Math.max(now - me.t0, now - v.t0), d = Math.abs(v.rt - me.rt); if (w < 12 && d > 120 + 80 * w) continue; cand.push([d, v, w]); }
+    for (const v of SQ.values()) { if (v.id === a.id) continue; if (now - v.t > 5) continue;   // 5秒より前から問い合わせの無い人（1.8秒おきに来るはず）は、もういない見込み：組ませない（12/13。前は8秒残っていて、いない人と組まれると20秒待たされた）
+      const w = Math.max(now - me.t0, now - v.t0), d = Math.abs(v.rt - me.rt); if (w < 12 && d > 120 + 80 * w) continue; cand.push([d, v, w]); }
     cand.sort((x, y) => x[0] - y[0]);
     const best = cand[0] || null;
     if (best) {
@@ -1403,12 +1407,15 @@ await dropReq(a.clq, t.id);
     const g = String(b.g || a.id).replace(/[^A-Za-z0-9]/g, "").slice(0, 20) || a.id, gn = b.gn === 2 ? 2 : 1;
     const nmq = ngSafe(String(b.nm || "").replace(/[<>&"'\n\r]/g, "").slice(0, 12)) || "NONAME";
     if (b.x) { DQ.delete(a.id); return J({ ok: 1 }); }
+    // 組まれた4人のうち、まだ知らせを受け取りに来ていない人がいるか（12/13）。6秒たっても来ない人がいれば、そろわないので、待たずに並び直せる
+    if (b.q) { const qc = String(b.q).replace(/[^a-z0-9]/g, "").slice(0, 12); let n = 0, old = 0; for (const v of DQM.values()) if (v.code === qc) { n++; if (now - v.t >= 6) old++; } return J(old ? { gone: old } : n ? { wait: 1 } : { ok: 1 }); }
     for (const [k, v] of DQM) if (now - v.t > 90) DQM.delete(k);
     const got = DQM.get(a.id); if (got) { DQM.delete(a.id); return J({ m: got }); }
     for (const [k, v] of DQ) if (now - v.t > 8) DQ.delete(k);
     const prev = DQ.get(a.id);
     DQ.set(a.id, { id: a.id, g, gn, rt: a.drt || RT0, nm: nmq, t: now, t0: prev && prev.g === g ? prev.t0 : now });
-    const G = new Map(); for (const v of DQ.values()) { if (!G.has(v.g)) G.set(v.g, []); G.get(v.g).push(v); }
+    const G = new Map(); for (const v of DQ.values()) { if (now - v.t > 5) continue;   // 5秒より前から問い合わせの無い人（2秒おきに来るはず）は組ませない（12/13）
+      if (!G.has(v.g)) G.set(v.g, []); G.get(v.g).push(v); }
     const teams = [], solo = [];
     for (const L of G.values()) { const n = L[0].gn; if (L.length === n && L.every(x => x.gn === n)) { if (n === 2) teams.push(L); else solo.push(L[0]); } }
     solo.sort((x, y) => x.t0 - y.t0);
