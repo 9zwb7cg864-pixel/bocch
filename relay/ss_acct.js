@@ -1572,7 +1572,17 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     { const rfx = await st.get("rf:" + m); if (rfx && (rfx.w || rfx.v)) return J({ ...view(a, now, CC), ...(rfx.w ? { d: rfx.w === a.id ? rfx.d : rfx.p === a.id ? 0 : -rfx.d } : {}) }); }   // 途中抜けでもう決着した試合は、二重に数えない（決まった結果は返す）
     { let dn = RMD.get(m); if (!dn && m.length >= 8) { try { dn = await st.get("rd:" + m); } catch (e) {} } if (dn && now - dn.t < 900) return J({ ...view(a, now, CC), d: dn.w === a.id ? dn.d : dn.l === a.id ? -dn.d : 0 }); }   // もう決まった試合：決まった結果をそのまま返す（二重に数えない）。サーバーが入れかわっても、ストレージに残した結果で返す
     const mk = "rm:" + m, r = await st.get(mk);
-    if (!r || now - r.t > 900) { await st.put(mk, { id: a.id, op, win, t: now }); await st.put("a:" + a.id, a); return J({ ...view(a, now, CC), wait: 1 }); }
+    if (!r || now - r.t > 900) {
+      await st.put(mk, { id: a.id, op, win, t: now }); await st.put("a:" + a.id, a);
+      // 先に送った側（ふつうは部屋を作った側）は、前は「待ち」だけ返されて、22秒後の聞き直しまでレートの増減が結果画面に出なかった。
+      // 相手の結果はふつう1秒以内に届くので、ここで4秒まで待ち、決まったらその結果を返す（a は古くなるので読み直す。ここから先は a を書かない）
+      for (let i = 0; i < 8; i++) {
+        await new Promise(r2 => setTimeout(r2, 500));
+        const dn = RMD.get(m);
+        if (dn) { const a2 = (await st.get("a:" + a.id)) || a; return J({ ...view(a2, now, CC), d: dn.w === a.id ? dn.d : dn.l === a.id ? -dn.d : 0 }); }
+      }
+      return J({ ...view(a, now, CC), wait: 1 });
+    }
     // 相手の結果が届かない時（負けた相手がすぐゲームを閉じた等）：同じ人が20秒以上あとにもう一度送ってきたら、片方の結果だけで決める。
     // ・この2人が本当に試合を始めた記録（rf）があること
     // ・「勝った」の申告は、相手の端末が試合中に送っていた合図の点数（相手から見て、自分が負けていない）と合うこと。「負けた」の申告は自分に不利なのでそのまま通す
