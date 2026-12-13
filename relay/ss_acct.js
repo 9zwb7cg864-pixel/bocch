@@ -886,8 +886,8 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     if (b.nm != null && !ngBad(String(b.nm)) && await pnReg(st, a, String(b.nm).replace(/[<>&"'\n\r]/g, "").slice(0, 12), b.fid)) await st.put("a:" + a.id, a);
     { const f = String(b.fid || "").replace(/\D/g, "").slice(0, 8); if (f.length === 8) { const L = ((await st.get("cli:" + f)) || []).filter(x => now - x.t < 7 * 86400); if (L.length) v.cli = L.length; } }
     if (c && CC !== "JP") { const r = await fxGet(st, now); if (r && r[c]) v.fx = { c, r: r[c] }; }
-    { const t = await st.get("rht:" + a.id); if (t && now - t < 30 * 86400) v.rht = t; }
-    if ((a.shs || []).length > 1) v.md = 1;   // ほかの端末にもつながったことがある（履歴を預ける合図）   // 預けたバトル履歴があれば、その時刻（ほかの端末が受け取る合図）
+    { const t = await st.get("rht:" + a.id); if (t && now - t < 30 * 86400) v.rht = t; }   // 預けたバトル履歴があれば、その時刻（ほかの端末が受け取る合図）
+    if ((a.shs || []).length) v.md = 1;   // 引き継ぎ・Googleログインで、ほかの端末にもつながったことがある（履歴を預ける合図）
     return J(v);
   }
   // ---- メール：自分あての一覧と、プレゼントの受け取り（1通につき1回）----
