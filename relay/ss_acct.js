@@ -160,7 +160,7 @@ async function sysmList(st, m, now) {   // 対象者の一覧（出した瞬間�
 const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
-const SRV_VER = "12/13-ff1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/13-q1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 const RHB = new Map();   // 対戦中の合図：試合の番号 → { アカウント: { t: 最後に届いた時刻, g: 途切れに気づいた時刻 } }（メモリだけ）
 const SQ = new Map(), SQM = new Map(), SQT = new Map();   // シングルスのランダムマッチの列：待っている人、決まった組み合わせ、待ち始めた時刻（メモリだけ）
 const DQ = new Map(), DQM = new Map();   // ダブルスのランダムマッチ：待っている人と、決まった組み合わせ（メモリだけ）   // オンライン表示・預かりの有無（メモリだけ）
@@ -549,11 +549,17 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const m = String(b.m || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 24), id = String(b.id || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 20);
     if (m.length < 8 || !id) return J({ err: "bad" }, 400);
     let h = RHB.get(m); if (!h) { if (RHB.size > 4000) { for (const [k, v] of RHB) if (now - (v._t || 0) > 600) RHB.delete(k); } h = {}; RHB.set(m, h); }
-    h._t = now; const x = h[id] || (Object.keys(h).length <= 3 ? (h[id] = { t: now, g: 0 }) : null);
+    // 本人確認（12/13）：前は合図にだれの鍵も付いていなくて、にせの合図（相手の番号で「画面を離れている」や、にせの点数）を送ると、負けている側が勝ちにできた。
+    // 新しい版は鍵（sec）を付けて送る。鍵つきの合図が一度でも来た人については、鍵なしの合図は使わない。古い版（鍵なし）の合図は、その人が新しい版になるまでは受け取る
+    const sec = typeof b.sec === "string" ? b.sec.slice(0, 80) : "", x0 = h[id];
+    if (sec && (!x0 || x0.au !== sec)) { const ac = await st.get("a:" + id), hh = await sha(sec); if (!ac || (ac.sh !== hh && !(ac.shs || []).includes(hh))) return J({ err: "auth" }, 401); }
+    if (!sec && x0 && x0.au) return J({ ok: 1 });
+    h._t = now; const x = h[id] || (Object.keys(h).length <= 4 ? (h[id] = { t: now, g: 0 }) : null);   // ダブルスは4人
+    if (x && sec) x.au = sec;
     if (x) { if (now - x.t > 11) x.g = now; x.t = now; if (Array.isArray(b.s) && b.s.length === 2) { x.s = [Math.max(0, Math.min(99, b.s[0] | 0)), Math.max(0, Math.min(99, b.s[1] | 0))]; x.sv = b.sv ? 1 : 0; } const aw = +b.aw || 0; if (aw >= 8000) x.aw = { t: now, d: Math.min(600000, aw) }; }   // aw：画面を離れている／画面が止まっている時間（ミリ秒）。8秒以上なら「いなかった」と記録する
     // 点数が変わった時と、離れていたと分かった時だけ、ストレージにも残す（12/13）：前はメモリだけで、サーバーの入れかえ（公開のたび）で消え、
     // 片方だけ結果が届いた試合や、両方が「勝った」と送った試合のレートが決まらなかった。レートの決め方（rate）だけが使う。途中抜け（rff）は今までどおりメモリだけ
-    if (x) { const sig = JSON.stringify([x.s || null, x.sv | 0, x.aw ? x.aw.t : 0]); if (x._k !== sig) { x._k = sig; try { const hk = "hs:" + m, o = (await st.get(hk)) || {}; o[id] = { s: x.s || null, sv: x.sv | 0, t: now, aw: x.aw || null }; if (Object.keys(o).length <= 3) await st.put(hk, o); } catch (e) {} } }
+    if (x) { const sig = JSON.stringify([x.s || null, x.sv | 0, x.aw ? x.aw.t : 0]); if (x._k !== sig) { x._k = sig; try { const hk = "hs:" + m, o = (await st.get(hk)) || {}; o[id] = { s: x.s || null, sv: x.sv | 0, t: now, aw: x.aw || null }; if (Object.keys(o).length <= 4) await st.put(hk, o); } catch (e) {} } }
     return J({ ok: 1 });
   }
   if (action === "online") { const c = { all: 0 }; for (const [, v] of PRES) if (now - v[0] < 75) { c.all++; c[v[1]] = (c[v[1]] | 0) + 1; } return J(c); }   // いまゲームを開いている人数（フレンドの見張りの知らせから数える）
@@ -1373,16 +1379,36 @@ await dropReq(a.clq, t.id);
   }
   // ダブルスのランダムマッチの結果：両チームから1人ずつ、食い違わない結果が届いたら4人のレートを動かす
   if (action === "rate2") {
-    const code = String(b.code || "").replace(/[^a-z0-9]/g, "").slice(0, 12), x = code && await st.get("dqx:" + code);
+    // 「もう一度」で続けた試合（12/13）：前は同じ番号を使い回していて、2試合目からは「もう決まった試合」としてレートが動かなかった。
+    // n＝その部屋で何試合目か（0＝最初）。2試合目からは、前の試合に結果が1つでも届いていれば、同じ4人の新しい記録を作る（30試合まで）
+    const code = String(b.code || "").replace(/[^a-z0-9]/g, "").slice(0, 12), rn = Math.max(0, Math.min(30, b.n | 0)), rk = rn ? code + "r" + rn : code;
+    let x = code && await st.get("dqx:" + rk);
+    if (!x && code && rn) { const base = await st.get("dqx:" + code), pv = rn > 1 ? await st.get("dqx:" + code + "r" + (rn - 1)) : base;
+      if (base && now - base.t <= 3 * 3600 && pv && (pv.done || Object.keys(pv.rp || {}).length)) x = { A: base.A, B: base.B, t: now, rp: {}, pt: base.pt }; }
     if (!x || now - x.t > 3 * 3600) return J({ err: "bad" }, 400);
     const side = x.A.includes(a.id) ? "A" : x.B.includes(a.id) ? "B" : ""; if (!side) return J({ err: "bad" }, 400);
     a.nm = ngSafe(String(b.nm || "").replace(/[<>&"'\n\r]/g, "").slice(0, 12)); if (/^[a-z]{2,10}$/.test(String(b.ch || ""))) a.ch = String(b.ch);
-    if (x.done) { await st.put("a:" + a.id, a); return J({ ...view(a, now, CC), d: (x.d || {})[a.id] | 0 }); }
+    if (x.done) { await st.put("a:" + a.id, a); try { await st.delete("hs:" + rk); } catch (e) {} return J({ ...view(a, now, CC), d: (x.d || {})[a.id] | 0 }); }   // 決まった後に届いた終わりの合図は片づける
     if (x.rp[a.id] == null) x.rp[a.id] = b.win ? 1 : 0;
     const ra = x.A.map(i => x.rp[i]).filter(v => v != null), rb = x.B.map(i => x.rp[i]).filter(v => v != null);
-    const aw = ra.length ? ra[0] : null, bw = rb.length ? rb[0] : null;
-    if (aw == null || bw == null) { await st.put("dqx:" + code, x); await st.put("a:" + a.id, a); return J({ ...view(a, now, CC), wait: 1 }); }
-    if (aw === bw || ra.some(v => v !== aw) || rb.some(v => v !== bw)) { x.done = 1; x.bad = 1; await st.put("dqx:" + code, x); await st.put("a:" + a.id, a); return J({ err: "mismatch", ...view(a, now, CC) }, 409); }
+    let aw = ra.length ? ra[0] : null, bw = rb.length ? rb[0] : null;
+    if (aw == null || bw == null) {
+      // 片方のチームの結果しか届かない時（12/13）：負けた側が2人とも結果を送らずに閉じると、勝った側のレートがいつまでも決まらなかった。
+      // 同じチームの人が20秒以上あとにもう一度聞いてきたら、そのチームの結果だけで決める。
+      // ・「負けた」の申告は自分に不利なのでそのまま通す ・「勝った」の申告は、相手チームの端末が試合中に送っていた合図の点数（相手から見て、自分たちが上ではない）と合う時だけ
+      x.ft = x.ft || {}; if (!x.ft[side]) x.ft[side] = now;
+      const mine = side === "A" ? ra : rb; let okS = false;
+      if (mine.length && mine.every(v => v === mine[0]) && now - x.ft[side] >= 20) {
+        if (!mine[0]) okS = true;
+        else { let hb = RHB.get(rk); if (!hb || !Object.keys(hb).some(k => k !== "_t" && hb[k] && hb[k].s)) { try { hb = (await st.get("hs:" + rk)) || {}; } catch (e) { hb = {}; } }
+          let yes = 0, no = 0; for (const i of (side === "A" ? x.B : x.A)) { const ho = hb[i]; if (!ho || !Array.isArray(ho.s)) continue; if (ho.t >= x.ft[side] - 30 && ho.s[1] >= ho.s[0] && ho.s[1] >= 3) yes++; else no++; }
+          okS = yes > 0 && no === 0; }
+      }
+      if (!okS) { await st.put("dqx:" + rk, x); await st.put("a:" + a.id, a); return J({ ...view(a, now, CC), wait: 1 }); }
+      if (side === "A") bw = mine[0] ? 0 : 1; else aw = mine[0] ? 0 : 1; x.one = 1;
+      try { const fk = "ffs:" + day, f = (await st.get(fk)) || {}, w = mine[0] ? "rate2_single_win" : "rate2_single_lose"; f[w] = (f[w] | 0) + 1; await st.put(fk, f); } catch (e) {}
+    }
+    if (aw === bw || ra.some(v => v !== aw) || rb.some(v => v !== bw)) { x.done = 1; x.bad = 1; await st.put("dqx:" + rk, x); await st.put("a:" + a.id, a); return J({ err: "mismatch", ...view(a, now, CC) }, 409); }
     const ids = [...x.A, ...x.B], acc = {};
     for (const i of ids) { const o = i === a.id ? a : await st.get("a:" + i); if (o) { if (o !== a) season(o, now); acc[i] = o; } }
     const W = aw ? x.A : x.B, L = aw ? x.B : x.A, tr = T => T.reduce((t, i) => t + ((acc[i] && acc[i].drt) || RT0), 0) / T.length;
@@ -1402,7 +1428,7 @@ await dropReq(a.clq, t.id);
       const pks = Object.keys(pl); if (pks.length > 900) pks.sort((p, q) => pl[q][0] - pl[p][0]).slice(800).forEach(k => delete pl[k]);
       await st.put(pk, pl);
     }
-    await st.put(lk, lb); x.done = 1; await st.put("dqx:" + code, x);
+    await st.put(lk, lb); x.done = 1; await st.put("dqx:" + rk, x); try { await st.delete("hs:" + rk); } catch (e) {}
     return J({ ...view(a, now, CC), d: x.d[a.id] | 0 });
   }
   if (action === "link") {
