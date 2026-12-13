@@ -1491,8 +1491,15 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     let wid = a.id, lid = oid, prot = 0;
     // 画面を離れていた側（別のタブに移った・画面が止まっていた）は、サーバーへの合図が届いていても「切った側」にする。両方とも離れていた時は、これまでどおり点数で決める
     const away = x => !!x && !!x.aw && now - x.aw.t <= 12, opAway = away(hb[oid]) && !away(hb[a.id]), meAway = away(hb[a.id]) && !away(hb[oid]) && !!hb[oid] && !stale(hb[oid]);
-    const opCut = stale(hb[oid]) || opAway || (!hb[oid] && hb[a.id] && r.c && r.c.id === a.id && now - r.c.t >= 16);   // 相手の合図が止まっている／16秒待っても相手の記録だけ無い
-    if (!opCut && meAway) { wid = oid; lid = a.id; await ffc("lose_away"); }
+    // 相手がもう試合の結果（rate）を送っていた（12/13）：相手の試合は終わっていて、合図が止まったのは終わったから（切ったのではない）。
+    // 前は、最後の1点が届かずに「相手が抜けた」と思った負けた側が申し出ると、勝った側の合図が止まっているので勝った側の負けになり、勝ったのにレートが下がっていた。
+    // 相手の申告が、申し出た人の端末の点数と合えば、その結果で決める（合わない時は、切ったとはみなさず、点数で決める）
+    const rr = await st.get("rm:" + m), done = !!rr && rr.id === oid && rr.op === a.id && now - rr.t <= 900;
+    let rq = null;
+    if (done) { const mh = hb[a.id] && Array.isArray(hb[a.id].s) ? hb[a.id].s : null; if (!rr.win) rq = true; else if (!mh || mh[1] >= mh[0]) rq = false; }   // rq：申し出た人の勝ちか（null＝点数で決める）
+    const opCut = !done && (stale(hb[oid]) || opAway || (!hb[oid] && hb[a.id] && r.c && r.c.id === a.id && now - r.c.t >= 16));   // 相手の合図が止まっている／16秒待っても相手の記録だけ無い（相手がもう結果を送っていれば、切ったとはみなさない）
+    if (rq !== null) { if (!rq) { wid = oid; lid = a.id; } await ffc(rq ? "done_win" : "done_lose"); await st.delete("rm:" + m); }
+    else if (!opCut && meAway) { wid = oid; lid = a.id; await ffc("lose_away"); }
     else if (!opCut) {
       if (!r.c || r.c.id !== a.id) { if (!r.c) { r.c = { id: a.id, t: now }; await st.put(k, r); } return J({ wait: 1 }); }
       if (now - r.c.t < 16) return J({ wait: 1 });
@@ -1547,7 +1554,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       return J({ ...view(a, now, CC), d });
     }
     if (m.length < 8 || !op || op === a.id) return J({ err: "bad" }, 400);
-    { const rfx = await st.get("rf:" + m); if (rfx && (rfx.w || rfx.v)) return J({ ...view(a, now, CC) }); }   // 途中抜けでもう決着した試合は、二重に数えない
+    { const rfx = await st.get("rf:" + m); if (rfx && (rfx.w || rfx.v)) return J({ ...view(a, now, CC), ...(rfx.w ? { d: rfx.w === a.id ? rfx.d : rfx.p === a.id ? 0 : -rfx.d } : {}) }); }   // 途中抜けでもう決着した試合は、二重に数えない（決まった結果は返す）
     { let dn = RMD.get(m); if (!dn && m.length >= 8) { try { dn = await st.get("rd:" + m); } catch (e) {} } if (dn && now - dn.t < 900) return J({ ...view(a, now, CC), d: dn.w === a.id ? dn.d : dn.l === a.id ? -dn.d : 0 }); }   // もう決まった試合：決まった結果をそのまま返す（二重に数えない）。サーバーが入れかわっても、ストレージに残した結果で返す
     const mk = "rm:" + m, r = await st.get(mk);
     if (!r || now - r.t > 900) { await st.put(mk, { id: a.id, op, win, t: now }); await st.put("a:" + a.id, a); return J({ ...view(a, now, CC), wait: 1 }); }
