@@ -166,7 +166,7 @@ async function sysmList(st, m, now) {   // 対象者の一覧（出した瞬間�
 const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
-const SRV_VER = "12/13-q5";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/13-q6";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 const RHB = new Map();   // 対戦中の合図：試合の番号 → { アカウント: { t: 最後に届いた時刻, g: 途切れに気づいた時刻 } }（メモリだけ）
 const SQ = new Map(), SQM = new Map(), SQT = new Map();   // シングルスのランダムマッチの列：待っている人、決まった組み合わせ、待ち始めた時刻（メモリだけ）
 const DQ = new Map(), DQM = new Map();   // ダブルスのランダムマッチ：待っている人と、決まった組み合わせ（メモリだけ）   // オンライン表示・預かりの有無（メモリだけ）
@@ -386,6 +386,10 @@ async function gSub(cred) {
     return ok ? String(pl.sub) : null;
   } catch (e) { return null; }
 }
+// 途中で抜けて負けになった試合の控え（a.lq）：抜けた人は結果の画面を見ていないので、ランク（LP、端末の中）が減っていない。
+// 次にゲームを開いた時に端末が lqa で受け取り、負け1回ぶんを引く。30日・20件まで。
+// 控えるのは、その人の端末がこの仕組みを知っている版（合図に q:1）の時だけ：古い版は結果の画面で引いたことをサーバーに知らせないので、あとで新しい版にした時に二重に引いてしまう
+function lqAdd(o, m, now) { if (!o || !m) return; const q = (Array.isArray(o.lq) ? o.lq : []).filter(x => x && x.m && now - x.t < 30 * 86400 && x.m !== m); q.push({ m, t: now }); o.lq = q.slice(-20); }
 function view(a, now, cc = "") {
   const pass = !!(a.pass && a.pass.end > now && ["active", "trialing", "past_due"].includes(a.pass.st || "active"));
   const day = jstDay(now);
@@ -397,7 +401,7 @@ function view(a, now, cc = "") {
     code: a.code ? 1 : 0, of: offers(day), p: a.p || null, pt: a.pt | 0, pd: a.pd || "", links: Object.keys(SS_LINKS).length && !NO_SELL.includes(cc) ? 1 : 0,
     xc: xCode(a.id), xg: a.xg ? 1 : 0, xs: a.xsDay === day ? 1 : 0,
     svy: 1, g: a.g ? 1 : 0, vt: a.vt == null ? -1 : a.vt, vte: VT_END, v2: a.v2 | 0, v2e: V2_END, rt: a.rt || RT0, rw: a.rw | 0, rl: a.rl | 0, rs: seaN(now), rend: seaEnd(seaN(now)), bpu: a.bpu === seaN(now) ? 1 : 0, cht: a.cht | 0, gtk: a.gtk | 0, bpc: a.bpc && a.bpc.s === seaN(now) ? a.bpc : null, rrew: a.rrew || null, drt: a.drt || RT0, drw: a.drw | 0, drl: a.drl | 0, drrew: a.drrew || null,
-    rg: seaOn(cc) ? "sea" : "", cc, rfn: a.rfn | 0,
+    rg: seaOn(cc) ? "sea" : "", cc, rfn: a.rfn | 0, lq: Array.isArray(a.lq) ? a.lq.length : 0,
     m3: 1,   // 保存の足し合わせ（第2段階）に対応したサーバー。ゲームは、これがある時だけ新しい保存の仕方にする
   };
 }
@@ -563,7 +567,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     if (!sec && x0 && x0.au) return J({ ok: 1 });
     h._t = now; const x = h[id] || (Object.keys(h).length <= 4 ? (h[id] = { t: now, g: 0 }) : null);   // ダブルスは4人
     if (x && sec) x.au = sec;
-    if (x) { if (now - x.t > 11) x.g = now; x.t = now; if (Array.isArray(b.s) && b.s.length === 2) { x.s = [Math.max(0, Math.min(99, b.s[0] | 0)), Math.max(0, Math.min(99, b.s[1] | 0))]; x.sv = b.sv ? 1 : 0; } const aw = +b.aw || 0; if (aw >= 8000) x.aw = { t: now, d: Math.min(600000, aw) }; }   // aw：画面を離れている／画面が止まっている時間（ミリ秒）。8秒以上なら「いなかった」と記録する
+    if (x) { if (now - x.t > 11) x.g = now; x.t = now; if (Array.isArray(b.s) && b.s.length === 2) { x.s = [Math.max(0, Math.min(99, b.s[0] | 0)), Math.max(0, Math.min(99, b.s[1] | 0))]; x.sv = b.sv ? 1 : 0; } const aw = +b.aw || 0; if (aw >= 8000) x.aw = { t: now, d: Math.min(600000, aw) }; if (b.q) x.q = 1; }   // q：あとでランクを引く仕組み（lqa）を知っている版   // aw：画面を離れている／画面が止まっている時間（ミリ秒）。8秒以上なら「いなかった」と記録する
     // 点数が変わった時と、離れていたと分かった時だけ、ストレージにも残す（12/13）：前はメモリだけで、サーバーの入れかえ（公開のたび）で消え、
     // 片方だけ結果が届いた試合や、両方が「勝った」と送った試合のレートが決まらなかった。レートの決め方（rate）だけが使う。途中抜け（rff）は今までどおりメモリだけ
     if (x) { const sig = JSON.stringify([x.s || null, x.sv | 0, x.aw ? x.aw.t : 0]); if (x._k !== sig) { x._k = sig; try { const hk = "hs:" + m, o = (await st.get(hk)) || {}; o[id] = { s: x.s || null, sv: x.sv | 0, t: now, aw: x.aw || null }; if (Object.keys(o).length <= 4) await st.put(hk, o); } catch (e) {} } }
@@ -1112,6 +1116,13 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     await st.put("rh:" + a.id, { t: now, d, n: Math.max(0, Math.min(60, b.n | 0)), dv }); await st.put("rht:" + a.id, now);
     return J({ ok: 1, t: now });
   }
+  // 途中で抜けて負けになった試合の控えを受け取る（{} → 全部返して消す）／その試合はもう端末でランクを引いた（{m} → その1件を消す）
+  if (action === "lqa") {
+    const q = (Array.isArray(a.lq) ? a.lq : []).filter(x => x && x.m && now - x.t < 30 * 86400), mm = String(b.m || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 24);
+    if (mm) { const q2 = q.filter(x => x.m !== mm); if (q2.length !== (Array.isArray(a.lq) ? a.lq.length : 0)) { if (q2.length) a.lq = q2; else delete a.lq; await st.put("a:" + a.id, a); } return J({ ok: 1 }); }
+    if (a.lq) { delete a.lq; await st.put("a:" + a.id, a); }
+    return J({ ok: 1, q: q.map(x => x.m) });
+  }
   if (action === "rhget") {
     const r = await st.get("rh:" + a.id); if (!r) return J({ none: 1 });
     if (now - r.t > 30 * 86400) { await st.delete("rh:" + a.id); await st.delete("rht:" + a.id); return J({ none: 1 }); }
@@ -1518,7 +1529,7 @@ await dropReq(a.clq, t.id);
     const d = Math.max(1, Math.round(RK * (1 - 1 / (1 + Math.pow(10, (tr([host]) - tr(x.B)) / 400)))));
     x.d = {}; const lk = "lbd:" + seaN(now), lb = (await st.get(lk)) || {};
     for (const i of x.B) { const o = acc[i]; if (!o) continue; o.drt = (o.drt || RT0) + d; o.drw = (o.drw | 0) + 1; x.d[i] = d; await cwWin(st, o, now); }
-    { const o = acc[host]; if (o) { o.drt = Math.max(0, (o.drt || RT0) - d); o.drl = (o.drl | 0) + 1; x.d[host] = -d; } }
+    { const o = acc[host]; if (o) { o.drt = Math.max(0, (o.drt || RT0) - d); o.drl = (o.drl | 0) + 1; x.d[host] = -d; if (hh && hh.q) lqAdd(o, rk, now); } }
     x.d[mate] = 0;
     for (const o of Object.values(acc)) { lb[o.id] = [o.drt, o.nm || "", o.ch || "", o.drw | 0, o.drl | 0]; await st.put("a:" + o.id, o); }
     await st.put(lk, lb); x.done = 1; x.lv = host; await st.put("dqx:" + rk, x); try { await st.delete("hs:" + rk); } catch (e) {}
@@ -1623,9 +1634,11 @@ await dropReq(a.clq, t.id);
   if (action === "rstart") {
     const m = String(b.m || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 24), op = String(b.op || "").slice(0, 20);
     if (m.length < 8 || !op || op === a.id) return J({ err: "bad" }, 400);
-    const k = "rf:" + m, r = await st.get(k);
-    if (!r) await st.put(k, { a: a.id, op, t: now });
-    else if (r.a === op && r.op === a.id && !r.b) { r.b = a.id; r.t = now; await st.put(k, r); }
+    const k = "rf:" + m; let r = await st.get(k), ch = false;
+    if (!r) { r = { a: a.id, op, t: now }; ch = true; }
+    else if (r.a === op && r.op === a.id && !r.b) { r.b = a.id; r.t = now; ch = true; }
+    if (b.q && (r.a === a.id || r.b === a.id) && !(r.q && r.q[a.id])) { r.q = r.q || {}; r.q[a.id] = 1; ch = true; }   // q：あとでランクを引く仕組み（lqa）を知っている版（合図が1回も届く前に抜けた時のため、ここでも覚える）
+    if (ch) await st.put(k, r);
     return J({ ok: 1 });
   }
   if (action === "rff") {
@@ -1690,7 +1703,7 @@ await dropReq(a.clq, t.id);
       if (pn >= 2) { prot = 0; await ffc("protect_over"); } else { L_.dcp = { d: day, n: pn + 1 }; await ffc("protect"); }
     }
     const d = Math.max(1, Math.round(RK * (1 - 1 / (1 + Math.pow(10, (rl - rw) / 400)))));
-    W_.rt = rw + d; if (!prot) { L_.rt = Math.max(0, rl - d); L_.rl = (L_.rl | 0) + 1; } W_.rw = (W_.rw | 0) + 1;
+    W_.rt = rw + d; if (!prot) { L_.rt = Math.max(0, rl - d); L_.rl = (L_.rl | 0) + 1; if ((r.q && r.q[lid]) || (hb[lid] && hb[lid].q)) lqAdd(L_, m, now); } W_.rw = (W_.rw | 0) + 1;   // lqAdd：負けた側が結果の画面を見ないまま閉じていた時に、あとでランクを引くための控え
     await cwWin(st, W_, now);
     const lk = "lb:" + seaN(now), lb = (await st.get(lk)) || {};
     for (const x of [a, o]) lb[x.id] = [x.rt, x.nm || "", x.ch || "", x.rw | 0, x.rl | 0];
