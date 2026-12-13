@@ -84,6 +84,44 @@ function offers(day) {
   return [{ ...a, cur: "gem", base: GEAR_GEM.SR }, { ...b, cur: "coin", base: 1250 }, { ...c, cur: "coin", base: COIN.R }, { ...d, cur: "coin", base: COIN.N }].map(o => ({ ...o, price: Math.round(o.base * OFF) }));
 }
 const enc = new TextEncoder();
+// ===== iPhone アプリの購入（Apple のアプリ内課金）を確かめる =====
+// アプリが送ってくる購入の証明（JWS）は、Apple の証明書 3 枚（x5c）で署名されている。
+// いちばん上が Apple Root CA - G3 であること、3 枚が順につながっていること、署名が合うことを確かめる。秘密の鍵はいらない。
+const APPLE_G3 = "63343abfb89a6a03ebb57e9b3f5fa7be7c4f5c756f3017b3a8c488c3653e9179";
+const b64d = s => { const t = atob(String(s).replace(/-/g, "+").replace(/_/g, "/").replace(/\s/g, "")); const u = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) u[i] = t.charCodeAt(i); return u; };
+const hexOf = u => [...u].map(x => x.toString(16).padStart(2, "0")).join("");
+function tlv(u, p) { let l = u[p + 1], h = 2; if (l & 0x80) { const n = l & 0x7f; if (n < 1 || n > 4) throw new Error("der"); l = 0; for (let i = 0; i < n; i++) l = l * 256 + u[p + 2 + i]; h = 2 + n; } if (p + h + l > u.length) throw new Error("der"); return { tag: u[p], s: p + h, e: p + h + l, h }; }
+function kids(u, t) { const o = []; let p = t.s; while (p < t.e) { const c = tlv(u, p); o.push(c); p = c.e; } return o; }
+function certOf(der) {
+  const top = tlv(der, 0), [tbs, alg, sig] = kids(der, top), f = kids(der, tbs), o = f[0].tag === 0xa0 ? 1 : 0;
+  const tm = t => { const s = new TextDecoder().decode(der.subarray(t.s, t.e)), y = t.tag === 0x17 ? (+s.slice(0, 2) < 50 ? "20" : "19") + s.slice(0, 2) : s.slice(0, 4), r = t.tag === 0x17 ? s.slice(2) : s.slice(4);
+    return Date.UTC(+y, +r.slice(0, 2) - 1, +r.slice(2, 4), +r.slice(4, 6), +r.slice(6, 8), +r.slice(8, 10)) / 1000; };
+  const v = kids(der, f[o + 3]), spki = f[o + 5];
+  return { tbs: der.subarray(tbs.s - tbs.h, tbs.e), alg: hexOf(der.subarray(alg.s, alg.e)), sig: der.subarray(sig.s + 1, sig.e), from: tm(v[0]), to: tm(v[1]), spki: der.subarray(spki.s - spki.h, spki.e) };
+}
+function rawSig(d, n) { const t = tlv(d, 0), [r, s] = kids(d, t), o = new Uint8Array(2 * n); const put = (x, at) => { let b = d.subarray(x.s, x.e); while (b.length > n && b[0] === 0) b = b.subarray(1); if (b.length > n) throw new Error("sig"); o.set(b, at + n - b.length); }; put(r, 0); put(s, n); return o; }
+async function ecKey(spki) { const h = hexOf(spki), c = h.includes("2a8648ce3d030107") ? "P-256" : h.includes("2b81040022") ? "P-384" : null; if (!c) throw new Error("curve");
+  return { k: await crypto.subtle.importKey("spki", spki, { name: "ECDSA", namedCurve: c }, false, ["verify"]), n: c === "P-256" ? 32 : 48 }; }
+async function signedBy(c, parent) { const hash = c.alg.includes("2a8648ce3d040303") ? "SHA-384" : c.alg.includes("2a8648ce3d040302") ? "SHA-256" : null; if (!hash) return false;
+  const K = await ecKey(parent.spki); return crypto.subtle.verify({ name: "ECDSA", hash }, K.k, rawSig(c.sig, K.n), c.tbs); }
+// 合っていれば購入の中身（productId, transactionId, bundleId, environment など）を返す。合わなければ null
+async function appleJws(jws, now, root = APPLE_G3) {
+  try {
+    const p = String(jws || "").split("."); if (p.length !== 3 || jws.length > 20000) return null;
+    const hd = JSON.parse(new TextDecoder().decode(b64d(p[0]))); if (hd.alg !== "ES256" || !Array.isArray(hd.x5c) || hd.x5c.length !== 3) return null;
+    const ders = hd.x5c.map(b64d), cs = ders.map(certOf);
+    if (hexOf(new Uint8Array(await crypto.subtle.digest("SHA-256", ders[2]))) !== root) return null;
+    for (const c of cs) if (now < c.from - 300 || now > c.to) return null;
+    if (!(await signedBy(cs[1], cs[2])) || !(await signedBy(cs[0], cs[1]))) return null;
+    const K = await ecKey(cs[0].spki); if (K.n !== 32) return null;
+    if (!(await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, K.k, b64d(p[2]), new TextEncoder().encode(p[0] + "." + p[1])))) return null;
+    return JSON.parse(new TextDecoder().decode(b64d(p[1])));
+  } catch (e) { return null; }
+}
+// App Store の商品の番号 → パック（月パスは、アプリではまだ売らない）
+const IAP_BUNDLE = "com.sausagesmash.game";
+export const SS_IAP = { "com.sausagesmash.game.gem60": "p120", "com.sausagesmash.game.gem320": "p610", "com.sausagesmash.game.gem680": "p1220",
+  "com.sausagesmash.game.gem1800": "p3060", "com.sausagesmash.game.gem3800": "p6100", "com.sausagesmash.game.bp960": "bp960" };
 const PKC = new Set();   // この入れ物の中で、もう索引を書いたプロフィールの鍵
 async function pkOf(st, id) { const pk = (await sha("pf:" + id)).slice(0, 16); if (!PKC.has(pk)) { PKC.add(pk); await st.put("px:" + pk, id); } return pk; }   // プロフィールを開くための鍵（アカウントの番号そのものは出さない）
 async function sha(s) { const b = new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(s))); return [...b].map(x => x.toString(16).padStart(2, "0")).join(""); }
@@ -288,7 +326,7 @@ async function bugList(st) { const a = [...(await st.list({ prefix: "bug:", limi
 // lg:<id> = { day, days:[日ごとの控えの日付], pw:上書き前の控えの通し番号, e:[{ t, a:受け口, ... }] }（直近 LG_MAX 件）
 // hd:<id>:<日付> = その日の最初の保存の直前の中身（LG_DAYS 日分）／ pw:<id>:<0〜4> = 別の端末・持ち主の操作で置きかわる直前の中身（5世代）
 const LG_MAX = 400, LG_DAYS = 7, LG_PW = 5;
-const LG_ACT = new Set(["credit", "vote2", "rfn", "me", "mclaim", "gauth", "glink", "take", "save", "buy", "daily", "mission", "rank", "gacha", "xclaim", "xshare", "bpc", "srack", "link", "adel", "olv", "ogear", "oadj", "obk"]);
+const LG_ACT = new Set(["credit", "vote2", "rfn", "me", "mclaim", "gauth", "glink", "take", "save", "buy", "daily", "mission", "rank", "gacha", "xclaim", "xshare", "bpc", "srack", "link", "iap", "adel", "olv", "ogear", "oadj", "obk"]);
 const lgProf = p => { try { const x = JSON.parse((p || {})["ss-prof"] || "null"); return x && typeof x === "object" ? x : null; } catch (e) { return null; } };
 const lgOwn = f => { const o = []; if (!f) return o; const ad = (k, x) => { if (x && x.own && typeof x.own === "object") for (const i of Object.keys(x.own)) o.push(k + ":" + i); }; ad("rk", f.rk); ad("ch", f.ch); if (f.gr && typeof f.gr === "object") for (const k of Object.keys(f.gr)) if (k !== "st") ad(k, f.gr[k]); return o; };
 const lgSum = p => { const f = lgProf(p); if (!f) return null; let fr = 0; try { const L = JSON.parse((p || {})["ss-friends"] || "[]"); fr = Array.isArray(L) ? L.length : 0; } catch (e) {} return { g: f.games | 0, w: f.wins | 0, lv: f.lv | 0, c: f.coin | 0, lp: f.lp | 0, bp: (f.bp && f.bp.p) | 0, own: lgOwn(f).length, fr }; };
@@ -919,6 +957,34 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     if (a.age) return J(view(a, now, CC));
     if (!LIMIT[b.band]) return J({ err: "bad" }, 400);
     a.age = b.band; return put();
+  }
+  // ---- iPhone アプリの購入（Apple のアプリ内課金）----
+  // iapchk：買う前に、年齢ごとの上限と「もう持っている」を確かめる（サイトの link と同じ決まり）
+  if (action === "iapchk") {
+    const pk = String(b.pack || ""), P = SS_PACKS[pk];
+    if (!P || P.sub || !Object.values(SS_IAP).includes(pk)) return J({ err: "not ready" }, 503);
+    if (!a.age) return J({ err: "age" }, 400);
+    const used = (a.mon && a.mon[jstMon(now)]) | 0;
+    if (used + P.yen > LIMIT[a.age]) return J({ err: "limit", left: Math.max(0, LIMIT[a.age] - used) }, 403);
+    if (P.bpu && a.bpu === seaN(now)) return J({ err: "already" }, 409);
+    return J({ ok: 1 });
+  }
+  // iap：アプリから届いた購入の証明を確かめて、ジェム（またはパスのアップグレード）を付ける。同じ購入は 1 回だけ。足すだけで、ほかの中身は変えない
+  if (action === "iap") {
+    const t = await appleJws(b.jws, now);
+    if (!t || t.bundleId !== IAP_BUNDLE) return J({ err: "verify" }, 400);
+    const pk = SS_IAP[String(t.productId || "")], P = pk && SS_PACKS[pk], tid = String(t.transactionId || "");
+    if (!P || !tid) return J({ err: "product" }, 400);
+    if (t.revocationDate) return J({ err: "revoked" }, 400);
+    const ek = "e:iap:" + tid, A = await st.get("a:" + a.id);   // 確かめる間に変わっているかもしれないので、読み直してから足す
+    if (!A) return J({ err: "gone" }, 404);
+    if (await st.get(ek)) return J({ ...view(A, now, CC), iap: 1, dup: 1 });
+    const sb = t.environment !== "Production";   // 審査・TestFlight の試し買い（お金は動かない）
+    A.gem = (A.gem | 0) + P.gem; if (P.bpu) A.bpu = seaN(now);
+    if (!sb) { A.spent = (A.spent | 0) + P.yen; const m = jstMon(now); A.mon = { [m]: ((A.mon && A.mon[m]) | 0) + P.yen }; }
+    (A.log = A.log || []).push({ t: now, pack: pk, yen: P.yen, iap: tid, sb: sb ? 1 : 0, live: !sb }); A.log = A.log.slice(-100);
+    await st.put(ek, { t: now, id: A.id }); await st.put("a:" + A.id, A);
+    return J({ ...view(A, now, CC), iap: 1 });
   }
   // ---- クラン：作る・探す・入る・一覧・チャット（クランの中身は cl:<番号>、一覧用の索引は clidx）----
   if (action.startsWith("cl_")) {
