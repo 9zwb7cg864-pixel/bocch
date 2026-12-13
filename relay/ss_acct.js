@@ -160,7 +160,7 @@ async function sysmList(st, m, now) {   // 対象者の一覧（出した瞬間�
 const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
-const SRV_VER = "12/13-q1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/13-q2";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 const RHB = new Map();   // 対戦中の合図：試合の番号 → { アカウント: { t: 最後に届いた時刻, g: 途切れに気づいた時刻 } }（メモリだけ）
 const SQ = new Map(), SQM = new Map(), SQT = new Map();   // シングルスのランダムマッチの列：待っている人、決まった組み合わせ、待ち始めた時刻（メモリだけ）
 const DQ = new Map(), DQM = new Map();   // ダブルスのランダムマッチ：待っている人と、決まった組み合わせ（メモリだけ）   // オンライン表示・預かりの有無（メモリだけ）
@@ -1473,6 +1473,38 @@ await dropReq(a.clq, t.id);
     }
     await st.put(lk, lb); x.done = 1; await st.put("dqx:" + rk, x); try { await st.delete("hs:" + rk); } catch (e) {}
     return J({ ...view(a, now, CC), d: x.d[a.id] | 0 });
+  }
+  // ダブルスのランダムで、部屋を作った人（席0＝A[0]）が試合の途中で抜けた時（12/13、ひろとさんの判断「抜けた人だけ負け」）。
+  // 前は試合が無かったことになり、負けそうな時に部屋を作った人が抜ければレートが減らなかった。
+  // 残った人が申し出る。部屋を作った人の合図が12秒より長く止まっていれば、その人だけ負け（レート減）、相手チームは勝ち、残された味方は動かさない。
+  // 合図が続いている（つながりだけ切れた）時は決めない＝今までどおり無効。合図が一度も無い相手（古い版）は、味方と相手チームの両方から申し出があった時だけ決める
+  if (action === "dqff") {
+    const code = String(b.code || "").replace(/[^a-z0-9]/g, "").slice(0, 12), rn = Math.max(0, Math.min(30, b.n | 0)), rk = rn ? code + "r" + rn : code;
+    let x = code && await st.get("dqx:" + rk);
+    if (!x && code && rn) { const base = await st.get("dqx:" + code), pv = rn > 1 ? await st.get("dqx:" + code + "r" + (rn - 1)) : base;
+      if (base && now - base.t <= 3 * 3600 && pv && (pv.done || Object.keys(pv.rp || {}).length)) x = { A: base.A, B: base.B, t: now, rp: {}, pt: base.pt }; }
+    if (!x || now - x.t > 3 * 3600) return J({ err: "bad" }, 400);
+    const host = x.A[0], mate = x.A[1], inA = x.A.includes(a.id), inB = x.B.includes(a.id);
+    if ((!inA && !inB) || a.id === host) return J({ err: "bad" }, 400);
+    if (x.done) return J({ ...view(a, now, CC), done: 1, lv: x.lv ? 1 : 0, mate: x.lv && a.id === mate ? 1 : 0, d: (x.d || {})[a.id] | 0 });
+    if (Object.keys(x.rp || {}).length) return J({ ...view(a, now, CC), void: 1 });   // もう結果が届き始めている試合は、ふつうの決め方に任せる
+    const hb = RHB.get(rk) || {}, me = hb[a.id], hh = hb[host];
+    const meGap = !me || now - me.t > 12 || (me.g && now - me.g <= 25);   // 申し出た本人の合図が止まっていた＝本人の通信が切れていたのかもしれない
+    x.lf = x.lf || { t: now, c: {} }; if (!meGap) x.lf.c[a.id] = now;
+    const cl = Object.keys(x.lf.c), hostStale = hh ? now - hh.t > 12 : null;
+    const leave = !meGap && (hostStale === true || (hostStale === null && cl.includes(mate) && cl.some(i => x.B.includes(i)) && now - x.lf.t >= 12));
+    if (!leave) { await st.put("dqx:" + rk, x); return J(now - x.lf.t >= 24 ? { ...view(a, now, CC), void: 1 } : { wait: 1 }); }
+    const acc = {}; for (const i of [host, ...x.B]) { const o = i === a.id ? a : await st.get("a:" + i); if (o) { if (o !== a) season(o, now); acc[i] = o; } }
+    const tr = T => T.reduce((t, i) => t + ((acc[i] && acc[i].drt) || RT0), 0) / T.length;
+    const d = Math.max(1, Math.round(RK * (1 - 1 / (1 + Math.pow(10, (tr([host]) - tr(x.B)) / 400)))));
+    x.d = {}; const lk = "lbd:" + seaN(now), lb = (await st.get(lk)) || {};
+    for (const i of x.B) { const o = acc[i]; if (!o) continue; o.drt = (o.drt || RT0) + d; o.drw = (o.drw | 0) + 1; x.d[i] = d; await cwWin(st, o, now); }
+    { const o = acc[host]; if (o) { o.drt = Math.max(0, (o.drt || RT0) - d); o.drl = (o.drl | 0) + 1; x.d[host] = -d; } }
+    x.d[mate] = 0;
+    for (const o of Object.values(acc)) { lb[o.id] = [o.drt, o.nm || "", o.ch || "", o.drw | 0, o.drl | 0]; await st.put("a:" + o.id, o); }
+    await st.put(lk, lb); x.done = 1; x.lv = host; await st.put("dqx:" + rk, x); try { await st.delete("hs:" + rk); } catch (e) {}
+    try { const fk = "ffs:" + day, f = (await st.get(fk)) || {}; f.dq_leave = (f.dq_leave | 0) + 1; await st.put(fk, f); } catch (e) {}
+    return J({ ...view(a, now, CC), done: 1, lv: 1, mate: a.id === mate ? 1 : 0, d: x.d[a.id] | 0 });
   }
   if (action === "link") {
     const pk = String(b.pack || ""), P = SS_PACKS[pk];
