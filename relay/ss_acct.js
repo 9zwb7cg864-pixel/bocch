@@ -166,7 +166,7 @@ async function sysmList(st, m, now) {   // 対象者の一覧（出した瞬間�
 const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
-const SRV_VER = "12/13-q4";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/13-q5";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 const RHB = new Map();   // 対戦中の合図：試合の番号 → { アカウント: { t: 最後に届いた時刻, g: 途切れに気づいた時刻 } }（メモリだけ）
 const SQ = new Map(), SQM = new Map(), SQT = new Map();   // シングルスのランダムマッチの列：待っている人、決まった組み合わせ、待ち始めた時刻（メモリだけ）
 const DQ = new Map(), DQM = new Map();   // ダブルスのランダムマッチ：待っている人と、決まった組み合わせ（メモリだけ）   // オンライン表示・預かりの有無（メモリだけ）
@@ -533,6 +533,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   const txt = await req.text();
   if (txt.length > (action === "save" ? 70000 : action === "rhput" ? 1300000 : 40000)) return J({ err: "too large" }, 413);   // rhput はバトル履歴（50試合を縮めたもの）   // 保存は土台（bs）も一緒に来るので大きめ
   let b; try { b = JSON.parse(txt || "{}"); } catch (e) { return J({ err: "bad" }, 400); }
+  if (action === "ping") return J({ ok: 1 });   // 試合が止まっている間、ゲームが「自分はつながっているか」を確かめる（とぎれた側を決めるため）。何も読み書きしない
   if (env.SS_TEST_NOW === "1" && b.tnow) now = b.tnow | 0;   // 手元のテストだけ：時刻をずらす（本番にはこの設定がない）
 
   // ---- 中継（TURN）の一時パス：端末どうしが直接つながらないときに使う。Cloudflare Realtime TURN ----
