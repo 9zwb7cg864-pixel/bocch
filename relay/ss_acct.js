@@ -729,6 +729,49 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     }
     return J({ n, hit, next: more ? start : "" });
   }
+  if (action === "otr") {   // 持ち主：1つのフレンド番号の跡を探す（見るだけ・何も変えない）。番号の索引、消した記録、控え、名前の名簿、ほかの人のフレンド一覧などに残っているか
+    const c = String(b.code || "").trim().toLowerCase(), d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ss-owner:" + c));
+    if (!c || [...new Uint8Array(d)].map(x => x.toString(16).padStart(2, "0")).join("") !== MAIL_OWNH) { await new Promise(r => setTimeout(r, 300)); return J({ err: "auth" }, 401); }
+    const f = String(b.fid || "").replace(/\D/g, ""); if (f.length !== 8) return J({ err: "bad" }, 400);
+    const PFX = { a: "a:", pn: "pn:", bk: "bk:", pv: "pv:", hd: "hd:", pw: "pw:", dl: "dl:", cl: "cl:", bug: "bug:", idea: "idea:", del: "del:", fq: "fq:", cli: "cli:" };
+    const pfS = p => { const x = lgProf(p); return x ? { fid: String(x.fid || ""), nm: String(x.name || ""), lv: x.lv | 0, g: x.games | 0, coin: x.coin | 0 } : null; };
+    const pfx = PFX[String(b.scan || "")];
+    if (!pfx) {   // 索引から：この番号を最後に預けたアカウントと、そのアカウントが今もあるか・消した後に残っているもの
+      const id = String(b.id || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 20) || (await st.get("fx:" + f)) || "", o = { fid: f, fx: id };
+      if (id) {
+        const t = await st.get("a:" + id);
+        o.acct = t ? { id: t.id, nm: t.nm || "", made: t.t || 0, pt: t.pt | 0, pd: t.pd || "", g: t.g ? 1 : 0, devs: (t.shs || []).length, pn: t.pn || "", pf: t.pf || "", fidx: t.fidx || "", cl: t.cl || "", prof: pfS(t.p) } : null;
+        const dl = await st.get("del:" + id); o.del = dl ? { t: dl.t | 0, made: dl.made | 0, spent: dl.spent | 0 } : null;
+        o.left = {}; for (const k of ["lg:", "bk:", "pv:", "rh:", "rht:", "svy:"]) o.left[k] = (await st.get(k + id)) != null ? 1 : 0;
+        for (const k of ["hd:", "pw:", "dl:"]) o.left[k] = (await st.list({ prefix: k + id + ":", limit: 50 })).size;
+      }
+      const fq = await st.get("fq:" + f), cli = await st.get("cli:" + f);
+      o.fq = Array.isArray(fq) ? fq.map(x => ({ f: x.f, n: x.n, t: x.t, k: x.k })).slice(-10) : []; o.cli = Array.isArray(cli) ? cli.length : 0;
+      return J(o);
+    }
+    const hit = []; let start = String(b.start || ""), n = 0, more = 0;   // 1回で読むのは2000件まで。続きは next で
+    for (let g = 0; g < 4; g++) {
+      const m = await st.list({ prefix: pfx, startAfter: start || undefined, limit: 500 }); if (!m.size) break;
+      for (const [k, v] of m) { start = k; n++; try {
+        if (!v || typeof v !== "object") { if (String(v).includes(f) || k.includes(f)) hit.push({ k, v: String(v).slice(0, 80) }); continue; }
+        const p = !Array.isArray(v) && v.p && typeof v.p === "object" ? v.p : null, inP = [];
+        if (p) for (const kk of Object.keys(p)) if (typeof p[kk] === "string" && p[kk].includes(f)) inP.push(kk);
+        const rest = p ? Object.assign({}, v, { p: undefined }) : v, rs = JSON.stringify(rest), inR = rs.includes(f) || k.includes(f);
+        if (!inP.length && !inR) continue;
+        const h = { k, in: inP, t: v.t || 0, pt: v.pt | 0, pd: v.pd || v.dv || "", id: v.id || "", nm: v.nm || "" };
+        if (p) { h.prof = pfS(p); if (inP.includes("ss-friends")) { try { const e = JSON.parse(p["ss-friends"]).find(x => x && String(x.id) === f); if (e) h.fr = { n: e.n || "", at: e.at || 0, p: e.p ? 1 : 0 }; } catch (e) {} } }
+        if (inR) {
+          h.rest = Array.isArray(rest) ? [] : Object.keys(rest).filter(kk => rest[kk] !== undefined && JSON.stringify(rest[kk]).includes(f));
+          if (Array.isArray(rest)) h.rv = rest.filter(x => JSON.stringify(x).includes(f)).slice(-5);
+          else if (Array.isArray(rest.mem)) { h.cl = { id: rest.id, n: rest.n }; h.mem = rest.mem.filter(x => x && x.fid === f).map(x => ({ id: x.id, nm: x.nm, r: x.r, t: x.t, ls: x.ls })); h.req = (rest.req || []).filter(x => x && x.fid === f).map(x => ({ id: x.id, nm: x.nm, t: x.t })); }
+          else if (pfx !== "a:") h.rv = rs.slice(0, 300);
+        }
+        hit.push(h);
+      } catch (e) {} }
+      more = m.size === 500 ? 1 : 0; if (!more) break;
+    }
+    return J({ n, hit: hit.slice(0, 60), next: more ? start : "" });
+  }
   if (action === "msend" || action === "mlist" || action === "mdel" || action === "mtr") {
     const c = String(b.code || "").trim().toLowerCase(), d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ss-owner:" + c));
     if (!c || [...new Uint8Array(d)].map(x => x.toString(16).padStart(2, "0")).join("") !== MAIL_OWNH) { await new Promise(r => setTimeout(r, 300)); return J({ err: "auth" }, 401); }
