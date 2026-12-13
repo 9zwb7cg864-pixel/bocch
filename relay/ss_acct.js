@@ -1123,9 +1123,18 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     } : null });
     const mk = () => ({ id: a.id, k: rnd(6, ID_A), nm, r: 0, rt: a.rt || RT0, ch, fid: myFid, t: now });
     const invGet = async f => f.length === 8 ? ((await st.get("cli:" + f)) || []).filter(x => now - x.t < 7 * 86400) : [];
+    // その人が本当にどこかのクランに入っているか（印 cl だけ残っていて名簿にいない時は、入っていない扱い）。cur＝いま手元にあるクラン（読み直さない）
+    const inClan = async (t, cur) => { if (!t || !t.cl) return false; const oc = cur && cur.id === t.cl ? cur : await st.get("cl:" + t.cl); return !!oc && Array.isArray(oc.mem) && oc.mem.some(m => m.id === t.id); };
+    // 前に出していた申請を、そのクランの申請の欄から外す（ほかのクランに入った・申請し直した時）。残っていると、承認を押しても入らず申請だけ消えていた
+    const dropReq = async (cid, keep) => { if (!cid || cid === keep) return; const oc = await st.get("cl:" + cid); if (oc && (oc.req || []).some(q => q.id === a.id)) { oc.req = oc.req.filter(q => q.id !== a.id); await st.put("cl:" + oc.id, oc); } };
     if (action === "cl_me") {
       if (c && me && (me.nm !== nm || me.rt !== (a.rt || RT0) || me.ch !== ch || (myFid && me.fid !== myFid))) { me.nm = nm; me.rt = a.rt || RT0; me.ch = ch; if (myFid) me.fid = myFid; me.ls = now; await saveC(c); }
       else if (c && me && now - (me.ls | 0) > 900) { me.ls = now; await st.put("cl:" + c.id, c); }
+      // 申請の欄の掃除（5分に1回まで）：もうほかのクランに入った人・アカウントを消した人・14日より前の申請を外す
+      if (c && role >= 0.5 && (c.req || []).length && now - (c.rqT | 0) > 300) {
+        const keep = []; for (const q of c.req) { if (now - q.t >= 14 * 86400) continue; const t = await st.get("a:" + q.id); if (!t || await inClan(t, c)) continue; keep.push(q); }
+        c.rqT = now; c.req = keep; await st.put("cl:" + c.id, c);
+      }
       const cr = a.cwr, got = await cwClaim(st, a, now); if (a.cwr !== cr) await st.put("a:" + a.id, a);
       let war = null, wm = null, wk = null;
       if (c) {
@@ -1166,6 +1175,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       const m = mk(); m.r = 2;
       const ds = cs(b.ds, 100); if (ngBad(ds)) return J({ err: "ds" }, 400);
       c = { id, n, em: emOk(b.em), jm: Math.abs(b.jm | 0) % 3, ds, ic: rnd(6, CODE_A), mem: [m], req: [], t: now };
+await dropReq(a.clq);
       a.gem -= COST; a.cl = id; delete a.clq; await st.put("a:" + a.id, a); await saveC(c);
       return J({ gem: a.gem | 0, clan: { id: c.id, n: c.n, em: c.em, jm: c.jm, rs: c.rs, ds: c.ds, ic: c.ic, r: 2, mem: [{ k: m.k, nm, r: 2, rt: m.rt, ch, fid: myFid, me: 1, on: "on" }], req: [] } });
     }
@@ -1183,6 +1193,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       const code = cs(b.ic, 8).toUpperCase();
       if (!t && code) { const I = (await st.get("clidx")) || {}; for (const id of Object.keys(I)) { const x = await st.get("cl:" + id); if (x && x.ic === code) { t = x; break; } } }
       if (!t) return J({ err: "none" }, 404);
+      if (t.mem.some(m => m.id === a.id)) { await dropReq(a.clq, t.id); t.req = (t.req || []).filter(q => q.id !== a.id); a.cl = t.id; delete a.clq; await st.put("a:" + a.id, a); await saveC(t); c = t; return J({ ok: 1 }); }   // 名簿にはいるのに本人の印だけ消えていた時：そのまま入り直す
       if (t.mem.length >= CMAX) return J({ err: "full" }, 409);
       const IV = b.inv ? await invGet(myFid) : [], byInv = IV.some(x => x.cid === t.id);
       const byCode = (code && t.ic === code) || byInv;
@@ -1190,9 +1201,11 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       if ((t.rq | 0) > (a.rt || RT0) && !byCode) return J({ err: "rq", rq: t.rq | 0 }, 403);
       if (t.jm === 1 && !byCode) {
         t.req = (t.req || []).filter(q => q.id !== a.id && now - q.t < 14 * 86400).slice(-29); t.req.push({ id: a.id, k: rnd(6, ID_A), nm, rt: a.rt || RT0, ch, fid: myFid, t: now });
+        await dropReq(a.clq, t.id);   // 申請は1つだけ：前のクランへの申請は取り下げる
         await st.put("cl:" + t.id, t); a.clq = t.id; await st.put("a:" + a.id, a); return J({ req: 1 });
       }
-      t.mem.push(mk()); t.req = (t.req || []).filter(q => q.id !== a.id); a.cl = t.id; delete a.clq; await st.put("a:" + a.id, a); await saveC(t);
+await dropReq(a.clq, t.id);
+      if (!t.mem.some(m => m.id === a.id)) t.mem.push(mk()); t.req = (t.req || []).filter(q => q.id !== a.id); a.cl = t.id; delete a.clq; await st.put("a:" + a.id, a); await saveC(t);
       if (myFid.length === 8) await st.delete("cli:" + myFid);
       c = t; return J({ ok: 1 });
     }
@@ -1221,11 +1234,15 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     if (action === "cl_ok") {
       if (role < 0.5) return J({ err: "role" }, 403);
       const q = (c.req || []).find(x => x.k === String(b.k || "")); if (!q) return out(c);
+      const t = await st.get("a:" + q.id), ghost = c.mem.some(m => m.id === q.id);   // ghost＝名簿にはいるのに、本人の印が消えている（入り直しの申請）
+      // 承認できない理由を返す（前は何も言わずに申請だけ消えていた）：gone＝アカウントが無い／in＝もうほかのクランに入っている／full＝満員（申請は残す）
+      let why = "";
+      if (b.ok) { if (!t) why = "gone"; else if (!ghost && await inClan(t, c)) why = "in"; else if (!ghost && c.mem.length >= CMAX) why = "full"; }
+      if (why === "full") return out(c, { why });
       c.req = c.req.filter(x => x !== q);
-      const t = await st.get("a:" + q.id);
-      if (b.ok && t && !t.cl && c.mem.length < CMAX) { c.mem.push({ id: q.id, k: q.k, nm: q.nm, r: 0, rt: q.rt, ch: q.ch, fid: q.fid, t: now }); t.cl = c.id; delete t.clq; await st.put("a:" + t.id, t); }
+      if (b.ok && !why) { if (!ghost) c.mem.push({ id: q.id, k: q.k, nm: q.nm, r: 0, rt: q.rt, ch: q.ch, fid: q.fid, t: now }); t.cl = c.id; delete t.clq; await st.put("a:" + t.id, t); }
       else if (t && t.clq === c.id) { delete t.clq; await st.put("a:" + t.id, t); }
-      await saveC(c); return out(c);
+      await saveC(c); return out(c, why ? { why } : null);
     }
     if (action === "cl_kick" || action === "cl_role" || action === "cl_lead") {
       const m = c.mem.find(x => x.k === String(b.k || "")); if (!m || m.id === a.id) return out(c);
