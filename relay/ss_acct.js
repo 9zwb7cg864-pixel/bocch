@@ -563,7 +563,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   }
   // adssv：Google（AdMob）からの「広告を最後まで見た」の知らせ。署名が合い、本人が直前に adgo で受け取った合い札と同じ時だけジェムを足す。
   // 同じ知らせは 1 回だけ。1日の回数を超えた分は足さない。署名が合っていれば 200 を返す（足せない時も。Google が送り直さないように）
-  if (req.method === "GET" && action === "adssv") {
+  if (action === "adssv") {   // 中身は URL の ? より後ろだけで決まる（Google の確認は GET 以外で来ることがあるので、送り方は問わない）
     const u = req.url, t = await adVerify(u.slice(u.indexOf("?") + 1), now);
     if (!t) return J({ err: "verify" }, 400);
     const tid = String(t.transaction_id || "").slice(0, 80), uid = String(t.user_id || "").slice(0, 20), nn = String(t.custom_data || "");
