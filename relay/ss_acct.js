@@ -123,7 +123,7 @@ async function appleJws(jws, now, root = APPLE_G3) {
 // ===== iPhone アプリの「広告を見てジェム」（AdMob のリワード広告）=====
 // 見終わると Google がこのサーバーを直接呼ぶ（GET adssv）。その知らせの署名を Google の公開鍵で確かめてから足す。
 // ゲームからの「見たよ」では足さない（作り物の知らせ・連打で増えないようにするため）。足すだけで、ほかの中身は変えない。
-export const AD_GEM = 100, AD_DAY = 1;   // 1回のジェム、1日の回数（日本時間）
+export const AD_GEM = 100, AD_DAY = 0;   // 1回のジェム、1日の回数（日本時間）。12/14：ごほうびはコインに変わった（ゲーム側で渡す）ので、ジェムは配らない＝0回
 export const AD_UNITS = ["1093153338"];   // 自分の広告枠の番号（ca-app-pub-…/ の後ろの数字）。入れると、ほかの人の広告枠からの知らせは受けない
 const AD_KEYS_URL = "https://www.gstatic.com/admob/reward/verifier-keys.json";
 let adKeys = null, adKeysT = 0;
