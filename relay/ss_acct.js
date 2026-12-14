@@ -21,6 +21,7 @@
 //   POST srack {id,sec}                    … スーパーレアのラケットを受け取った印
 //   POST adgo {id,sec}                    … アプリの「広告を見て100ジェム」を始める → {n}（合い札）。1日 AD_DAY 回まで
 //   GET  adssv?…                           … Google（AdMob）からの「見終わった」の知らせ。署名を確かめてジェムを足す
+//   POST bst {id,sec,v,md,n,r,T,S,L,H,E} … 調整のための集計（人どうしのシングルス1試合ぶんの数の表）。版・日・レートの帯ごとの合計に足す。GET bstr で合計を読む
 //   POST credit（中継の中からだけ）         … Stripe の知らせを受けてジェム・月パスを付ける
 
 // メールの言語ごとの版：{ en: {ti, bo}, ko: {...}, ... }
@@ -517,6 +518,29 @@ export async function ssAcct(obj, req, h, action, now) {
   if (B) { try { await lgNote(obj.ctx.storage, id, action, b, B, now); } catch (e) {} }   // 記録に失敗しても、本来の返事はそのまま返す
   return res;
 }
+// ---- 調整のための集計（bst）：人どうしのシングルスの「球の種類・場所・その後」の数だけを、版・日・レートの帯ごとに足し合わせる。誰が送ったかは残さない ----
+const BST_CAT = ["net", "lift", "smash", "block", "drop", "push", "clear", "drive", "kill", "short", "long", "unk", "none"];
+function bstClean(b) {   // 受け取った表を、決まった形と大きさの数だけに直す（それ以外は捨てる）
+  const N = (v, mx) => { v = +v; return Number.isFinite(v) && v > 0 ? Math.min(mx, Math.floor(v)) : 0; }, o = { g: 1, n: N(b.n, 4000), r: N(b.r, 200), T: {}, S: {}, L: {}, H: {}, E: {} };
+  if (o.r < 6 || o.n < o.r) return null;
+  for (const c of BST_CAT) { const t = b.T && b.T[c]; if (Array.isArray(t)) o.T[c] = [0, 1, 2, 3, 4, 5].map(i => N(t[i], 4000)); }
+  let ks = 0; for (const k in (b.S || {})) { const p = String(k).split("|"); if (p.length !== 3 || !/^[012]$/.test(p[0]) || !BST_CAT.includes(p[1]) || !/^[12]$/.test(p[2])) continue; if (++ks > 90) break;
+    const s = {}; for (const c of BST_CAT) { const e = b.S[k][c]; if (Array.isArray(e)) s[c] = [N(e[0], 4000), N(e[1], 4000)]; } o.S[k] = s; }
+  for (const c of BST_CAT) { const l = b.L && b.L[c]; if (!l || typeof l !== "object") continue; const m = {}; for (const k in l) if (/^[0-3][SCX]$/.test(k)) m[k] = N(l[k], 4000); o.L[c] = m; }
+  for (const k of ["1-3", "4-6", "7-10", "11-15", "16-25", "26+"]) o.H[k] = N(b.H && b.H[k], 200);
+  for (const k of ["win", "out", "net"]) o.E[k] = N(b.E && b.E[k], 200);
+  return o;
+}
+function bstAdd(D, o) {   // 足し合わせる
+  D = D || { g: 0, n: 0, r: 0, T: {}, S: {}, L: {}, H: {}, E: {} }; D.g += 1; D.n += o.n; D.r += o.r;
+  const av = (x, y) => { x = x || y.map(() => 0); for (let i = 0; i < y.length; i++) x[i] = (x[i] | 0) + y[i]; return x; };
+  for (const c in o.T) D.T[c] = av(D.T[c], o.T[c]);
+  for (const k in o.S) { const s = D.S[k] = D.S[k] || {}; for (const c in o.S[k]) s[c] = av(s[c], o.S[k][c]); }
+  for (const c in o.L) { const l = D.L[c] = D.L[c] || {}; for (const k in o.L[c]) l[k] = (l[k] | 0) + o.L[c][k]; }
+  for (const k in o.H) D.H[k] = (D.H[k] | 0) + o.H[k]; for (const k in o.E) D.E[k] = (D.E[k] | 0) + o.E[k];
+  return D;
+}
+const bstBand = rt => { rt = rt | 0; return rt >= 1400 ? "s" : rt >= 1200 ? "a" : rt >= 1050 ? "b" : "c"; };   // レートの帯：1400以上・1200以上・1050以上・それ未満
 async function ssAcct0(obj, req, h, action, now) {
   const st = obj.ctx.storage, env = obj.env;
   const CC = String(req.headers.get("X-CC") || "").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 2);
@@ -575,6 +599,12 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const I = (await st.get("clidx")) || {}, V = Object.values(I);
     let xs = 0, start; for (let g = 0; g < 40; g++) { const m = await st.list({ prefix: "xs:", startAfter: start, limit: 1000 }); if (!m.size) break; xs += m.size; start = [...m.keys()].pop(); if (m.size < 1000) break; }
     return J({ clans: V.length, clanMembers: V.reduce((s, v) => s + (v[1] | 0), 0), xPosts: xs, t: now });
+  }
+  // 調整のための集計を読む（数の表だけ。名前・番号は入っていない）：GET bstr?v=版（省くと全部の版の一覧）
+  if (req.method === "GET" && action === "bstr") {
+    const u = new URL(req.url), v = String(u.searchParams.get("v") || "").replace(/[^0-9a-z]/g, "").slice(0, 12), m = await st.list({ prefix: "bst:" + (v ? v + ":" : ""), limit: 400 }), o = {};
+    for (const [k, d] of m) o[k.slice(4)] = v ? d : { g: d.g, n: d.n, r: d.r };
+    return J({ bst: o, t: now });
   }
   // 不具合の報告を読むだけの鍵（見回り用）：GET ?k=鍵&h=何時間前から。書きかえはできない。合言葉とは別
   if (req.method === "GET" && action === "rpread") {
@@ -1702,6 +1732,13 @@ await dropReq(a.clq, t.id);
     await st.put(sk, { id: a.id, t: now });
     a.xg = 1; a.xurl = m[0]; (a.chars = a.chars || []).push("frank");
     return put();
+  }
+  if (action === "bst") {   // 調整のための集計：1試合ぶんの数の表を、版・日・レートの帯ごとの合計に足す。アカウントは1日40試合まで数える（誰が送ったかは残さない）
+    const o = bstClean(b); if (!o) return J({ ok: 0 });
+    const ck = "bstc:" + day + ":" + a.id, cn = (await st.get(ck)) | 0; if (cn >= 40) return J({ ok: 0, cap: 1 });
+    const v = String(b.v || "").replace(/[^0-9a-z]/g, "").slice(0, 12) || "x", md = b.md === "rand" ? "r" : "f", k = "bst:" + v + ":" + day + ":" + md + bstBand(a.rt || 1000);
+    await st.put(k, bstAdd(await st.get(k), o)); await st.put(ck, cn + 1);
+    return J({ ok: 1 });
   }
   if (action === "xshare") {
     if (a.xsDay === day) return J({ err: "done", ...view(a, now, CC) }, 409);
