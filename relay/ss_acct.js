@@ -148,6 +148,15 @@ export async function adVerify(query, now, keyOf = adKey) {
 }
 // App Store の商品の番号 → パック（月パスは、アプリではまだ売らない）
 const IAP_BUNDLE = "com.sausagesmash.game";
+// 購入があったことを持ち主の Discord に知らせる（Webhook に 1 通送るだけ）
+async function iapTell(url, { sb, pk, P, t, nm, sum }) {
+  const what = P.bpu ? "バトルパスのアップグレード" : "ジェム" + P.gem + "個";
+  const paid = t.price != null && t.currency ? (t.currency === "JPY" ? "¥" + Math.round(t.price / 1000).toLocaleString("en-US") : (t.price / 1000) + " " + t.currency + "（日本の値段 ¥" + P.yen.toLocaleString("en-US") + "）") : "¥" + P.yen.toLocaleString("en-US");
+  const L = [sb ? "🧪 iPhone のテスト購入（お金は動いていません）" : "💰 iPhone で課金がありました", what + "　" + paid,
+    "プレイヤー：" + (String(nm).replace(/[`*_~|<>@\\]/g, "").slice(0, 20) || "（名前なし）") + (t.storefront ? "　国：" + String(t.storefront).slice(0, 3) : "")];
+  if (sum) L.push("今月の iPhone 課金：" + sum.n + "件　¥" + sum.yen.toLocaleString("en-US"));
+  await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content: L.join("\n"), allowed_mentions: { parse: [] } }) });
+}
 export const SS_IAP = { "com.sausagesmash.game.gem60": "p120", "com.sausagesmash.game.gem320": "p610", "com.sausagesmash.game.gem680": "p1220",
   "com.sausagesmash.game.gem1800": "p3060", "com.sausagesmash.game.gem3800": "p6100", "com.sausagesmash.game.bp960": "bp960" };
 const PKC = new Set();   // この入れ物の中で、もう索引を書いたプロフィールの鍵
@@ -1306,6 +1315,12 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     if (!sb) { A.spent = (A.spent | 0) + P.yen; const m = jstMon(now); A.mon = { [m]: ((A.mon && A.mon[m]) | 0) + P.yen }; }
     (A.log = A.log || []).push({ t: now, pack: pk, yen: P.yen, iap: tid, sb: sb ? 1 : 0, live: !sb }); A.log = A.log.slice(-100);
     await st.put(ek, { t: now, id: A.id }); await st.put("a:" + A.id, A);
+    // 持ち主へのお知らせ（Discord の Webhook）。設定 IAP_NOTIFY_URL がある時だけ。失敗しても購入の処理には影響しない
+    if (env.IAP_NOTIFY_URL) { try {
+      let sum = null; if (!sb) { const mk = "iapm:" + jstMon(now); sum = (await st.get(mk)) || { n: 0, yen: 0 }; sum.n++; sum.yen += P.yen; await st.put(mk, sum); }
+      const w = iapTell(env.IAP_NOTIFY_URL, { sb, pk, P, t, nm: A.nm || "", sum }).catch(() => {});
+      if (obj.ctx.waitUntil) obj.ctx.waitUntil(w);
+    } catch (e) {} }
     return J({ ...view(A, now, CC), iap: 1 });
   }
   // ---- クラン：作る・探す・入る・一覧・チャット（クランの中身は cl:<番号>、一覧用の索引は clidx）----
