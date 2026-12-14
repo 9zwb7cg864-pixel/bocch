@@ -73,6 +73,11 @@ const CHAR_GEM = 300, GEAR_GEM = { N: 60, R: 180, SR: 480 }, SR_LINE = 1220;
 const GEAR_DIRECT_END = Date.UTC(2027, 1, 1) / 1000 - 9 * 3600;   // ギアを一覧から直接買えるのは今シーズン（2027年1月31日）まで。2月1日0時（日本時間）から受け付けない。「今日のおすすめ」は続く
 const CHARS = ["chorizo", "frank", "wiener", "bologna"];
 const CH_SOON = ["bologna"];   // 近日公開（まだ買えない）
+// 衣装（キャラ専用。名前は「キャラ_衣装」）。COS_BP：シーズン番号 → そのシーズンのバトルパス有料50段目の衣装
+const COS = ["sausage_santa"];
+const COS_BP = { 1: "sausage_santa" };
+// 持っている衣装。今のシーズンの有料50段目を受け取り済みなら、その衣装も入れる（衣装を足す前に受け取った人の分）
+const cosOf = (a, now) => { const s = new Set((a && a.cos) || []), sn = seaN(now), c = COS_BP[sn]; if (c && a && a.bpu === sn && a.bpc && a.bpc.s === sn && (a.bpc.p || []).includes(50)) s.add(c); return [...s].filter(k => COS.includes(k)); };
 const LIMIT = { u16: 5000, u20: 10000, adult: Infinity };
 // ギアのレア度（ゲームの一覧から書き出したもの）。kind: rk ラケット・sh シューズ・gt ガット・hd 被り物 → id → N/R/SR
 export const SS_GEAR = {"rk":{"1":"N","2":"N","3":"N","4":"N","5":"N","6":"N","7":"N","8":"N","9":"N","10":"N","11":"N","12":"N","13":"N","14":"N","15":"N","16":"N","17":"N","18":"N","19":"N","20":"N","21":"N","22":"N","23":"N","24":"N","25":"N","26":"N","27":"N","28":"N","29":"N","30":"N","31":"N","32":"N","33":"N","34":"N","35":"N","36":"N","37":"N","38":"N","39":"N","40":"N","41":"N","42":"N","43":"N","44":"N","45":"N","46":"N","47":"N","48":"N","49":"N","50":"N","51":"N","52":"N","53":"N","54":"N","55":"N","56":"N","57":"N","58":"N","59":"N","60":"R","61":"R","62":"R","63":"R","64":"R","65":"R","66":"R","67":"R","68":"R","69":"R","70":"R","71":"R","72":"R","73":"R","74":"R","75":"R","76":"R","77":"R","78":"R","79":"R","80":"R","81":"R","82":"R","83":"R","84":"R","85":"R","86":"R","87":"R","88":"R","89":"R","90":"SR","91":"SR","92":"SR","93":"SR","94":"SR","95":"SR","96":"SR","97":"SR","98":"SR","99":"SR"},"sh":{"1":"N","2":"N","3":"N","4":"N","5":"N","6":"N","7":"N","8":"R","9":"R","10":"R","11":"R","12":"R","13":"R","14":"R","15":"R","16":"R","17":"R","18":"SR","19":"SR","20":"SR","21":"SR"},"gt":{"1":"N","2":"N","3":"N","4":"N","5":"R","6":"R","7":"R","8":"R","9":"R","10":"R","11":"SR","12":"SR","13":"SR","14":"SR"},"hd":{"1":"N","2":"N","3":"N","4":"N","5":"N","6":"R","7":"R","8":"R","9":"SR","10":"SR"}};
@@ -452,7 +457,7 @@ function view(a, now, cc = "") {
   return {
     id: a.id, gem: a.gem | 0, spent: a.spent | 0, mon: (a.mon && a.mon[jstMon(now)]) | 0, age: a.age || "",
     pass, passEnd: (a.pass && a.pass.end) | 0, passCancel: !!(a.pass && a.pass.cancel),
-    chars: a.chars || [], gear: a.gear || {}, sr: a.spent >= SR_LINE && !a.srGot ? 1 : 0,
+    chars: a.chars || [], cos: cosOf(a, now), gear: a.gear || {}, sr: a.spent >= SR_LINE && !a.srGot ? 1 : 0,
     daily: a.dDay === day ? 1 : 0, streak: a.streak | 0, mission: a.mDay === day ? 1 : 0, rank: a.rank | 0,
     code: a.code ? 1 : 0, of: offers(day), p: a.p || null, pt: a.pt | 0, pd: a.pd || "", links: Object.keys(SS_LINKS).length && !NO_SELL.includes(cc) ? 1 : 0,
     xc: xCode(a.id), xg: a.xg ? 1 : 0, xs: a.xsDay === day ? 1 : 0,
@@ -473,7 +478,7 @@ const LG_ACT = new Set(["credit", "vote2", "rfn", "me", "mclaim", "gauth", "aaut
 const lgProf = p => { try { const x = JSON.parse((p || {})["ss-prof"] || "null"); return x && typeof x === "object" ? x : null; } catch (e) { return null; } };
 const lgOwn = f => { const o = []; if (!f) return o; const ad = (k, x) => { if (x && x.own && typeof x.own === "object") for (const i of Object.keys(x.own)) o.push(k + ":" + i); }; ad("rk", f.rk); ad("ch", f.ch); if (f.gr && typeof f.gr === "object") for (const k of Object.keys(f.gr)) if (k !== "st") ad(k, f.gr[k]); return o; };
 const lgSum = p => { const f = lgProf(p); if (!f) return null; let fr = 0; try { const L = JSON.parse((p || {})["ss-friends"] || "[]"); fr = Array.isArray(L) ? L.length : 0; } catch (e) {} return { g: f.games | 0, w: f.wins | 0, lv: f.lv | 0, c: f.coin | 0, lp: f.lp | 0, bp: (f.bp && f.bp.p) | 0, own: lgOwn(f).length, fr }; };
-const lgSet = a => { const o = []; for (const c of (a && a.chars) || []) o.push("ch:" + c); for (const k of Object.keys((a && a.gear) || {})) for (const i of a.gear[k] || []) o.push(k + ":" + i); return o; };
+const lgSet = a => { const o = []; for (const c of (a && a.chars) || []) o.push("ch:" + c); for (const c of (a && a.cos) || []) o.push("cos:" + c); for (const k of Object.keys((a && a.gear) || {})) for (const i of a.gear[k] || []) o.push(k + ":" + i); return o; };
 function lgDiff(action, b, B, A_) {   // B＝前、A_＝後。変わった所だけを1件にまとめる（何も変わっていなければ null）
   const e = {}; let any = false;
   for (const k of ["gem", "gtk", "cht", "spent"]) if ((B[k] | 0) !== (A_[k] | 0)) { e[k] = [B[k] | 0, A_[k] | 0]; any = true; }
@@ -776,8 +781,9 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
         if (bpT * 150 > (cur.p | 0)) { cur.p = bpT * 150; pr.bp = cur; if (t.pd !== "srv" || t.pt !== now) await st.put("pv:" + t.id, { p: (await st.get("a:" + t.id)).p, pt: t.pt, pd: t.pd || "", t: now }); t.p = Object.assign({}, t.p || {}, { "ss-prof": JSON.stringify(pr) }); t.pt = now; t.pd = "srv"; out.bp = bpT; } }
       const rtD = Math.max(-500, Math.min(500, b.rt | 0));   // レートの足し引き（切断の判定まちがいの埋め合わせ）
       if (rtD) { season(t, now); out.rt0 = t.rt || RT0; t.rt = Math.max(0, out.rt0 + rtD); out.rt = t.rt; const lk = "lb:" + seaN(now), lb = (await st.get(lk)) || {}; lb[t.id] = [t.rt, t.nm || "", t.ch || "", t.rw | 0, t.rl | 0]; await st.put(lk, lb); }
-      const give = String(b.give || "").trim(), gv = [];   // 例 "rk:65 sh:18 hd:7 ch:frank"（アイテムを渡す）
-      for (const w of give.split(/[\s,、]+/)) { const m = /^(rk|sh|gt|hd|ch):([a-z0-9]+)$/.exec(w); if (!m) continue;
+      const give = String(b.give || "").trim(), gv = [];   // 例 "rk:65 sh:18 hd:7 ch:frank cos:sausage_santa"（アイテムを渡す）
+      for (const w of give.split(/[\s,、]+/)) { const m = /^(rk|sh|gt|hd|ch|cos):([a-z0-9_]+)$/.exec(w); if (!m) continue;
+        if (m[1] === "cos") { if (!COS.includes(m[2])) continue; t.cos = t.cos || []; if (!t.cos.includes(m[2])) { t.cos.push(m[2]); gv.push(w); } continue; }
         if (m[1] === "ch") { t.chars = t.chars || []; if (!t.chars.includes(m[2])) { t.chars.push(m[2]); gv.push(w); } continue; }
         const n = +m[2]; if (!(n >= 0 && n < 500)) continue; t.gear = t.gear || {}; t.gear[m[1]] = t.gear[m[1]] || []; if (!t.gear[m[1]].includes(n)) { t.gear[m[1]].push(n); gv.push(w); } }
       out.give = gv;
@@ -1986,6 +1992,7 @@ await dropReq(a.clq, t.id);
     if (!a.bpc || a.bpc.s !== sn) a.bpc = { s: sn, f: [], p: [] };
     if (a.bpc[row].includes(t)) return J({ ...view(a, now, CC), err: "have" }, 409);
     a.bpc[row].push(t); a.gem = (a.gem | 0) + g; if (tk) a.cht = (a.cht | 0) + 1; if (gt) a.gtk = (a.gtk | 0) + 1;
+    if (row === "p" && t === 50 && COS_BP[sn]) { a.cos = a.cos || []; if (!a.cos.includes(COS_BP[sn])) a.cos.push(COS_BP[sn]); }   // 限定の衣装
     let gg = null, gc = 0;
     if (GR) {   // まだ持っていない物から1つ。全部持っていればコイン
       const [k, r] = GR; a.gear = a.gear || {}; const have = new Set(a.gear[k] || []);
