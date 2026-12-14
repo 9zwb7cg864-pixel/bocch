@@ -19,6 +19,8 @@
 //   POST rate {id,sec,m,op,win,nm,ch}     … ランダム対戦の結果。両方の端末から同じ試合番号 m で届き、勝ち負けが合ったらレートを動かす
 //   POST lb {id,sec}                      … 今シーズン（2か月ごと）のレート順位 上位100と自分の順位
 //   POST srack {id,sec}                    … スーパーレアのラケットを受け取った印
+//   POST adgo {id,sec}                    … アプリの「広告を見て100ジェム」を始める → {n}（合い札）。1日 AD_DAY 回まで
+//   GET  adssv?…                           … Google（AdMob）からの「見終わった」の知らせ。署名を確かめてジェムを足す
 //   POST credit（中継の中からだけ）         … Stripe の知らせを受けてジェム・月パスを付ける
 
 // メールの言語ごとの版：{ en: {ti, bo}, ko: {...}, ... }
@@ -116,6 +118,31 @@ async function appleJws(jws, now, root = APPLE_G3) {
     const K = await ecKey(cs[0].spki); if (K.n !== 32) return null;
     if (!(await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, K.k, b64d(p[2]), new TextEncoder().encode(p[0] + "." + p[1])))) return null;
     return JSON.parse(new TextDecoder().decode(b64d(p[1])));
+  } catch (e) { return null; }
+}
+// ===== iPhone アプリの「広告を見てジェム」（AdMob のリワード広告）=====
+// 見終わると Google がこのサーバーを直接呼ぶ（GET adssv）。その知らせの署名を Google の公開鍵で確かめてから足す。
+// ゲームからの「見たよ」では足さない（作り物の知らせ・連打で増えないようにするため）。足すだけで、ほかの中身は変えない。
+export const AD_GEM = 100, AD_DAY = 1;   // 1回のジェム、1日の回数（日本時間）
+export const AD_UNITS = [];   // 自分の広告枠の番号（ca-app-pub-…/ の後ろの数字）。入れると、ほかの人の広告枠からの知らせは受けない
+const AD_KEYS_URL = "https://www.gstatic.com/admob/reward/verifier-keys.json";
+let adKeys = null, adKeysT = 0;
+async function adKey(kid, now) {
+  if (!adKeys || now - adKeysT > 43200 || !adKeys[kid]) {   // 鍵は入れ替わるので、半日ごと・知らない番号が来た時に取り直す
+    if (adKeys && now - adKeysT < 60) return adKeys[kid] || null;
+    try { const r = await fetch(AD_KEYS_URL), j = await r.json(), o = {}; for (const k of (j && j.keys) || []) o[String(k.keyId)] = k.base64; if (Object.keys(o).length) { adKeys = o; adKeysT = now; } } catch (e) {}
+  }
+  return (adKeys && adKeys[kid]) || null;
+}
+// 知らせの URL（? より後ろ）を確かめる。合っていれば中身（user_id, custom_data, transaction_id, ad_unit など）を返す。合わなければ null
+export async function adVerify(query, now, keyOf = adKey) {
+  try {
+    const q = String(query || "").replace(/^\?/, ""), i = q.indexOf("&signature="); if (i < 1 || q.length > 4000) return null;
+    const msg = q.slice(0, i), P = new URLSearchParams(q), kid = String(P.get("key_id") || ""), sig = String(P.get("signature") || "");
+    const pub = kid && sig && await keyOf(kid, now); if (!pub) return null;
+    const K = await ecKey(b64d(pub)); if (K.n !== 32) return null;
+    if (!(await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, K.k, rawSig(b64d(sig), 32), enc.encode(msg)))) return null;
+    const o = {}; for (const [k, v] of P) o[k] = v; return o;
   } catch (e) { return null; }
 }
 // App Store の商品の番号 → パック（月パスは、アプリではまだ売らない）
@@ -402,6 +429,7 @@ function view(a, now, cc = "") {
     xc: xCode(a.id), xg: a.xg ? 1 : 0, xs: a.xsDay === day ? 1 : 0,
     svy: 1, g: a.g ? 1 : 0, vt: a.vt == null ? -1 : a.vt, vte: VT_END, v2: a.v2 | 0, v2e: V2_END, rt: a.rt || RT0, rw: a.rw | 0, rl: a.rl | 0, rs: seaN(now), rend: seaEnd(seaN(now)), bpu: a.bpu === seaN(now) ? 1 : 0, cht: a.cht | 0, gtk: a.gtk | 0, bpc: a.bpc && a.bpc.s === seaN(now) ? a.bpc : null, rrew: a.rrew || null, drt: a.drt || RT0, drw: a.drw | 0, drl: a.drl | 0, drrew: a.drrew || null,
     rg: seaOn(cc) ? "sea" : "", cc, rfn: a.rfn | 0, lq: Array.isArray(a.lq) ? a.lq.length : 0,
+    ad: Math.max(0, AD_DAY - (a.ad && a.ad.d === day ? a.ad.n | 0 : 0)),   // 今日あと何回、広告でジェムをもらえるか（アプリだけ）
     m3: 1,   // 保存の足し合わせ（第2段階）に対応したサーバー。ゲームは、これがある時だけ新しい保存の仕方にする
   };
 }
@@ -532,6 +560,24 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const all = await bugList(st), nw = all.filter(r => r.t >= since);
     const fmt = r => { let i = {}; try { i = JSON.parse(r.inf || "{}"); } catch (e) {} return "- " + new Date(r.t * 1000 + 9 * 3600e3).toISOString().slice(5, 16).replace("T", " ") + " ［" + (r.nm || "名前なし") + "］ " + (i.pc ? "PC" : "スマホ") + "・" + (i.lang || "") + (r.img ? "・スクショあり" : "") + "\n  " + String(r.txt || "").replace(/\s+/g, " ").slice(0, 300); };
     return T("直近" + hr + "時間の新しい報告：" + nw.length + "件／まだ対応していない報告：" + all.filter(r => r.s !== "done").length + "件\n" + nw.map(fmt).join("\n") + "\n");
+  }
+  // adssv：Google（AdMob）からの「広告を最後まで見た」の知らせ。署名が合い、本人が直前に adgo で受け取った合い札と同じ時だけジェムを足す。
+  // 同じ知らせは 1 回だけ。1日の回数を超えた分は足さない。署名が合っていれば 200 を返す（足せない時も。Google が送り直さないように）
+  if (req.method === "GET" && action === "adssv") {
+    const u = req.url, t = await adVerify(u.slice(u.indexOf("?") + 1), now);
+    if (!t) return J({ err: "verify" }, 400);
+    const tid = String(t.transaction_id || "").slice(0, 80), uid = String(t.user_id || "").slice(0, 20), nn = String(t.custom_data || "");
+    if (!tid || !uid) return J({ ok: 1, skip: "test" });   // AdMob の画面の「URL を確認」の試し送り
+    if (AD_UNITS.length && !AD_UNITS.includes(String(t.ad_unit || ""))) return J({ ok: 1, skip: "unit" });
+    const ek = "e:ad:" + tid; if (await st.get(ek)) return J({ ok: 1, dup: 1 });
+    const A = await st.get("a:" + uid); if (!A) return J({ ok: 1, skip: "gone" });
+    const day = jstDay(now), n = A.ad && A.ad.d === day ? A.ad.n | 0 : 0;
+    if (!A.adp || !nn || A.adp.n !== nn || now - (A.adp.t | 0) > 3600) return J({ ok: 1, skip: "nonce" });
+    if (n >= AD_DAY) { delete A.adp; await st.put("a:" + A.id, A); return J({ ok: 1, skip: "limit" }); }
+    A.gem = (A.gem | 0) + AD_GEM; A.ad = { d: day, n: n + 1, tot: ((A.ad && A.ad.tot) | 0) + 1, t: now }; delete A.adp;
+    await st.put(ek, { t: now, id: A.id }); await st.put("a:" + A.id, A);
+    try { const fk = "adg:" + day, f = (await st.get(fk)) || {}; f.n = (f.n | 0) + 1; await st.put(fk, f); } catch (e) {}   // 日ごとの回数（数だけ）
+    return J({ ok: 1 });
   }
   if (req.method !== "POST") return J({ err: "method" }, 405);
   const txt = await req.text();
@@ -1145,6 +1191,13 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     if (a.age) return J(view(a, now, CC));
     if (!LIMIT[b.band]) return J({ err: "bad" }, 400);
     a.age = b.band; return put();
+  }
+  // adgo：広告を見る前に呼ぶ。今日の残りがあれば、この1回のための合い札（n）を渡す。見終わった知らせ（adssv）に同じ合い札が付いていた時だけ足す
+  if (action === "adgo") {
+    const n = a.ad && a.ad.d === day ? a.ad.n | 0 : 0;
+    if (n >= AD_DAY) return J({ err: "limit", ...view(a, now, CC) }, 429);
+    const r = crypto.getRandomValues(new Uint8Array(12)); a.adp = { n: [...r].map(x => x.toString(16).padStart(2, "0")).join(""), t: now };
+    await st.put("a:" + a.id, a); return J({ ok: 1, n: a.adp.n, gem: a.gem | 0, ad: AD_DAY - n });
   }
   // ---- iPhone アプリの購入（Apple のアプリ内課金）----
   // iapchk：買う前に、年齢ごとの上限と「もう持っている」を確かめる（サイトの link と同じ決まり）
