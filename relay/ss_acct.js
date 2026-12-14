@@ -400,12 +400,22 @@ const OMAIL_BO = "いつもSausage Smashで遊んでいただき、ありがと�
 const VT_START = Date.UTC(2026, 11, 11, 8, 40) / 1000, VT_END = Date.UTC(2026, 11, 12, 14, 30) / 1000;   // 2026-12-12 賛成が9割をこえて結果がはっきりしたので、12月31日を待たずに締め切った
 const V2_END = Date.UTC(2026, 11, 15, 14, 59) / 1000;   // 2つ目の投票（いつ調整するか：1=なるべく早く／2=シーズンの終わりを待つ）。12月15日 23:59（日本時間）まで
 const GCID = "468117021162-36727fupsucv55kqbqg986pcr9pr3u37.apps.googleusercontent.com"; let GJWK = null, GJWKT = 0;
+const GCID_IOS = "468117021162-0mta02t26ns6cev3ceencd8n7enkvs4q.apps.googleusercontent.com";   // iPhone アプリ用のクライアントID（Google Cloud の「iOS」の種類）
+// アプリの Google ログイン：安全な窓で Google が返した合図（code）を、Google に問い合わせて証明（id_token）に換える（秘密の鍵は使わない形＝PKCE）
+async function gCode(code, ver) {
+  try {
+    if (!GCID_IOS || !code || !ver || String(code).length > 600 || String(ver).length > 200) return null;
+    const r = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ client_id: GCID_IOS, code: String(code), code_verifier: String(ver), grant_type: "authorization_code", redirect_uri: "com.googleusercontent.apps." + GCID_IOS.replace(".apps.googleusercontent.com", "") + ":/oauth2redirect" }) });
+    const j = await r.json(); return (j && j.id_token) || null;
+  } catch (e) { return null; }
+}
 const b64u = s => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4)), c => c.charCodeAt(0));
 async function gSub(cred) {
   try {
     const [h, p, sg] = String(cred || "").split("."); if (!h || !p || !sg) return null;
     const hd = JSON.parse(new TextDecoder().decode(b64u(h))), pl = JSON.parse(new TextDecoder().decode(b64u(p)));
-    if (hd.alg !== "RS256" || pl.aud !== GCID || !["accounts.google.com", "https://accounts.google.com"].includes(pl.iss) || !(pl.exp > Date.now() / 1000) || !pl.sub) return null;
+    if (hd.alg !== "RS256" || !(pl.aud === GCID || (GCID_IOS && pl.aud === GCID_IOS)) || !["accounts.google.com", "https://accounts.google.com"].includes(pl.iss) || !(pl.exp > Date.now() / 1000) || !pl.sub) return null;
     if (!GJWK || Date.now() - GJWKT > 3600e3) { GJWK = (await (await fetch("https://www.googleapis.com/oauth2/v3/certs")).json()).keys || []; GJWKT = Date.now(); }
     const k = GJWK.find(x => x.kid === hd.kid); if (!k) return null;
     const key = await crypto.subtle.importKey("jwk", k, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
@@ -935,6 +945,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   }
   if (action === "v2res") { const c = (await st.get("v2c")) || { a: 0, b: 0 }; return J({ a: c.a, b: c.b, end: V2_END, done: now > V2_END ? 1 : 0 }); }
   if (action === "vtres") { const c = (await st.get("vtc")) || { y: 0, n: 0 }; return J({ y: c.y, n: c.n, end: VT_END, done: now > VT_END ? 1 : 0 }); }
+  if (action === "gx") { const cred = await gCode(b.code, b.ver); return cred ? J({ cred }) : J({ err: "gbad" }, 401); }   // アプリの Google ログイン：合図を証明に換えて返す（つなぐのは gauth）
   if (action === "glogin") {
     const sub = await gSub(b.cred); if (!sub) return J({ err: "gbad" }, 401);
     const id = await st.get("g:" + sub); if (!id) return J({ err: "none" }, 404);
