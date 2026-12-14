@@ -74,7 +74,7 @@ export default {
     }
     // 集計には国（Cloudflare が判定）を付けて渡す
     if (parts[0] === "ss-v1-acct") { const hd = new Headers(req.headers); hd.set("X-CC", String((req.cf && req.cf.country) || "")); req = new Request(req, { headers: hd }); }   // 国はこちらで付ける（送る側が書いた値は上書き）
-    if ((parts[0] === "bocch-v1-stats" || parts[0] === "ss-v1-stats") && parts[1] === "hit") { const hd = new Headers(req.headers); hd.set("X-CC", String((req.cf && req.cf.country) || "")); req = new Request(req, { headers: hd }); }
+    if ((parts[0] === "bocch-v1-stats" || parts[0] === "ss-v1-stats") && parts[1] === "hit") { const hd = new Headers(req.headers); hd.set("X-CC", String((req.cf && req.cf.country) || "")); hd.set("X-App", /^(capacitor|ionic):\/\//.test(String(req.headers.get("Origin") || "")) ? "1" : "0"); req = new Request(req, { headers: hd }); }   // アプリ版（iPhoneのアプリ）は Origin が capacitor:// になる。送る側が書いた値は上書き
     const topic = parts[0] || "";
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(topic)) {
       return new Response("bocch relay ok\n", { headers: { ...cors(req), "Content-Type": "text/plain; charset=utf-8" } });
@@ -523,6 +523,16 @@ export class Topic extends DurableObject {
         }
         if (ch) put[ck] = C;
       }
+    }
+    // アプリ版から来た分（Sausage Smash の iPhone アプリ）：app_v 開いた端末・app_p 遊んだ端末・app_s 遊んだ秒・app_g 試合の数
+    if (req.headers.get("X-App") === "1" && (o || sec || g)) {
+      const uq = async (key, field) => {
+        if (!(await st.get(key))) { put[key] = 1; T[field] = (T[field] || 0) + 1; }
+        if (!(await st.get(key + ":" + day))) { put[key + ":" + day] = 1; D[field] = (D[field] || 0) + 1; }
+      };
+      await uq("apv:" + d, "app_v");
+      if (sec || g) await uq("app:" + d, "app_p");
+      T.app_s = (T.app_s || 0) + sec; D.app_s = (D.app_s || 0) + sec; T.app_g = (T.app_g || 0) + g; D.app_g = (D.app_g || 0) + g;
     }
     if (sec || g) await once("p:" + d, "players");
     if (/^[a-f0-9]{16,32}$/.test(u)) await once("a:" + u, "accounts");
