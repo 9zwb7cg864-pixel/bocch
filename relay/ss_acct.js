@@ -194,7 +194,7 @@ async function sysmList(st, m, now) {   // 対象者の一覧（出した瞬間�
 const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
-const SRV_VER = "12/13-q6";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/14-t1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 const RHB = new Map();   // 対戦中の合図：試合の番号 → { アカウント: { t: 最後に届いた時刻, g: 途切れに気づいた時刻 } }（メモリだけ）
 const SQ = new Map(), SQM = new Map(), SQT = new Map();   // シングルスのランダムマッチの列：待っている人、決まった組み合わせ、待ち始めた時刻（メモリだけ）
 const DQ = new Map(), DQM = new Map();   // ダブルスのランダムマッチ：待っている人と、決まった組み合わせ（メモリだけ）   // オンライン表示・預かりの有無（メモリだけ）
@@ -888,6 +888,26 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       more = m.size === 500 ? 1 : 0; if (!more) break;
     }
     return J({ n, c: hit.length, hit: hit.slice(0, byT || gone ? 400 : 60), next: more ? start : "" });
+  }
+  if (action === "omt") {   // 持ち主：1つのアカウントの試合の跡を探す（見るだけ・何も変えない）。「勝ったのにレートが上がらない」の問い合わせで、相手・結果・動いたレートを記録から確かめる
+    const c = String(b.code || "").trim().toLowerCase(), d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ss-owner:" + c));
+    if (!c || [...new Uint8Array(d)].map(x => x.toString(16).padStart(2, "0")).join("") !== MAIL_OWNH) { await new Promise(r => setTimeout(r, 300)); return J({ err: "auth" }, 401); }
+    const id = String(b.id || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 20); if (id.length < 6) return J({ err: "bad" }, 400);
+    // rd＝ふつうに決まった試合（勝った人・負けた人・動いたレート）／rf＝途中抜けで決まった試合と、決まらないまま残った試合／rm＝片方の結果だけ届いて待っているもの
+    // rw＝その日に「だれがだれに何回勝ったか」（day を付ける。無ければ今日）／hs＝決まっていない試合の、最後の合図の点数／dqx＝ダブルスのランダムの試合
+    const PFX = { rd: "rd:", rf: "rf:", rm: "rm:", rw: "rw:", hs: "hs:", dqx: "dqx:" }, sc = String(b.scan || ""), p0 = PFX[sc]; if (!p0) return J({ err: "bad" }, 400);
+    const pfx = sc === "rw" ? "rw:" + (String(b.day || "").replace(/[^0-9-]/g, "").slice(0, 10) || jstDay(now)) + ":" : p0;
+    const t0 = +b.t0 || 0, t1 = +b.t1 || 0, hit = []; let start = String(b.start || ""), n = 0, more = 0;   // t0〜t1（秒）を付けると、その間の記録だけ。1回で読むのは5000件まで、続きは next で
+    for (let g = 0; g < 10; g++) {
+      const m = await st.list({ prefix: pfx, startAfter: start || undefined, limit: 500 }); if (!m.size) break;
+      for (const [k, v] of m) { start = k; n++; try {
+        if (!k.includes(id) && !JSON.stringify(v).includes(id)) continue;
+        const t = v && typeof v === "object" ? v.t | 0 : 0; if (t && ((t0 && t < t0) || (t1 && t > t1))) continue;
+        hit.push({ k, v });
+      } catch (e) {} }
+      more = m.size === 500 ? 1 : 0; if (!more) break;
+    }
+    return J({ n, c: hit.length, hit: hit.slice(0, 300), next: more ? start : "" });
   }
   if (action === "msend" || action === "mlist" || action === "mdel" || action === "mtr") {
     const c = String(b.code || "").trim().toLowerCase(), d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ss-owner:" + c));
