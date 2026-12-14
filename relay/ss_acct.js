@@ -941,10 +941,11 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
     const own = async c => { c = String(c || "").trim().toLowerCase(); if (!c) return false; const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ss-owner:" + c)); return [...new Uint8Array(d)].map(x => x.toString(16).padStart(2, "0")).join("") === OWNH; };
     const clean = (v, n) => String(v || "").replace(/[\u0000-\u0008\u000b-\u001f<>]/g, "").trim().slice(0, n);
+    const IDEA_END = Date.parse("2026-12-14T23:59:59+09:00") / 1000;   // 新キャラ案の締切。ゲームの帯（NC_END）と同じ時刻
     if (action === "ileft") {
       const ac = await st.get("a:" + String(b.id || "").slice(0, 20));
       { const hh = await sha(String(b.sec || "")); if (!ac || (ac.sh !== hh && !(ac.shs || []).includes(hh))) return J({ err: "auth" }, 401); }   // 引き継ぎ・Googleログインで足した鍵も通す
-      return J({ left: Math.max(0, 2 - (ac.idn | 0)), fid: ac.ifid || "" });
+      return J({ left: now > IDEA_END ? 0 : Math.max(0, 2 - (ac.idn | 0)), fid: ac.ifid || "", closed: now > IDEA_END ? 1 : 0 });
     }
     if (action === "ifid") {   // 案を送った人のフレンドID（採用のプレゼントを届ける先）。あとからでも登録・変更できる
       const ac = await st.get("a:" + String(b.id || "").slice(0, 20));
@@ -955,6 +956,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       return J({ ok: 1, fid });
     }
     if (action === "idea") {
+      if (now > IDEA_END) return J({ err: "closed" }, 410);   // 締切（12月14日 23:59 日本時間）を過ぎた案は受け付けない
       const nm = clean(b.nm, 20), look = clean(b.look, 200), ab = clean(b.ab, 900);
       if (!nm || !look || !ab) return J({ err: "empty" }, 400);
       const ac = await st.get("a:" + String(b.id || "").slice(0, 20));
