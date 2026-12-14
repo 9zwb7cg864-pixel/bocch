@@ -413,6 +413,21 @@ async function gSub(cred) {
     return ok ? String(pl.sub) : null;
   } catch (e) { return null; }
 }
+// Appleでサインイン：Apple が出した証明（identityToken）を Apple の公開鍵で確かめ、その人の番号（sub）を返す。
+// aud＝アプリ（com.sausagesmash.game）か、ブラウザ用のサービスID（com.sausagesmash.web）。
+const APL_AUD = ["com.sausagesmash.game", "com.sausagesmash.web"]; let AJWK = null, AJWKT = 0;
+async function apSub(cred) {
+  try {
+    const [h, p, sg] = String(cred || "").split("."); if (!h || !p || !sg || cred.length > 6000) return null;
+    const hd = JSON.parse(new TextDecoder().decode(b64u(h))), pl = JSON.parse(new TextDecoder().decode(b64u(p)));
+    if (hd.alg !== "RS256" || !APL_AUD.includes(pl.aud) || pl.iss !== "https://appleid.apple.com" || !(pl.exp > Date.now() / 1000) || !pl.sub) return null;
+    if (!AJWK || Date.now() - AJWKT > 3600e3 || !AJWK.find(x => x.kid === hd.kid)) { AJWK = (await (await fetch("https://appleid.apple.com/auth/keys")).json()).keys || []; AJWKT = Date.now(); }
+    const k = AJWK.find(x => x.kid === hd.kid); if (!k) return null;
+    const key = await crypto.subtle.importKey("jwk", { kty: k.kty, n: k.n, e: k.e, alg: "RS256", ext: true }, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
+    const ok = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, b64u(sg), new TextEncoder().encode(h + "." + p));
+    return ok ? String(pl.sub) : null;
+  } catch (e) { return null; }
+}
 // 途中で抜けて負けになった試合の控え（a.lq）：抜けた人は結果の画面を見ていないので、ランク（LP、端末の中）が減っていない。
 // 次にゲームを開いた時に端末が lqa で受け取り、負け1回ぶんを引く。30日・20件まで。
 // 控えるのは、その人の端末がこの仕組みを知っている版（合図に q:1）の時だけ：古い版は結果の画面で引いたことをサーバーに知らせないので、あとで新しい版にした時に二重に引いてしまう
@@ -427,7 +442,7 @@ function view(a, now, cc = "") {
     daily: a.dDay === day ? 1 : 0, streak: a.streak | 0, mission: a.mDay === day ? 1 : 0, rank: a.rank | 0,
     code: a.code ? 1 : 0, of: offers(day), p: a.p || null, pt: a.pt | 0, pd: a.pd || "", links: Object.keys(SS_LINKS).length && !NO_SELL.includes(cc) ? 1 : 0,
     xc: xCode(a.id), xg: a.xg ? 1 : 0, xs: a.xsDay === day ? 1 : 0,
-    svy: 1, g: a.g ? 1 : 0, vt: a.vt == null ? -1 : a.vt, vte: VT_END, v2: a.v2 | 0, v2e: V2_END, rt: a.rt || RT0, rw: a.rw | 0, rl: a.rl | 0, rs: seaN(now), rend: seaEnd(seaN(now)), bpu: a.bpu === seaN(now) ? 1 : 0, cht: a.cht | 0, gtk: a.gtk | 0, bpc: a.bpc && a.bpc.s === seaN(now) ? a.bpc : null, rrew: a.rrew || null, drt: a.drt || RT0, drw: a.drw | 0, drl: a.drl | 0, drrew: a.drrew || null,
+    svy: 1, g: a.g ? 1 : 0, ap: a.ap ? 1 : 0, vt: a.vt == null ? -1 : a.vt, vte: VT_END, v2: a.v2 | 0, v2e: V2_END, rt: a.rt || RT0, rw: a.rw | 0, rl: a.rl | 0, rs: seaN(now), rend: seaEnd(seaN(now)), bpu: a.bpu === seaN(now) ? 1 : 0, cht: a.cht | 0, gtk: a.gtk | 0, bpc: a.bpc && a.bpc.s === seaN(now) ? a.bpc : null, rrew: a.rrew || null, drt: a.drt || RT0, drw: a.drw | 0, drl: a.drl | 0, drrew: a.drrew || null,
     rg: seaOn(cc) ? "sea" : "", cc, rfn: a.rfn | 0, lq: Array.isArray(a.lq) ? a.lq.length : 0,
     ad: Math.max(0, AD_DAY - (a.ad && a.ad.d === day ? a.ad.n | 0 : 0)),   // 今日あと何回、広告でジェムをもらえるか（アプリだけ）
     m3: 1,   // 保存の足し合わせ（第2段階）に対応したサーバー。ゲームは、これがある時だけ新しい保存の仕方にする
@@ -440,7 +455,7 @@ async function bugList(st) { const a = [...(await st.list({ prefix: "bug:", limi
 // lg:<id> = { day, days:[日ごとの控えの日付], pw:上書き前の控えの通し番号, e:[{ t, a:受け口, ... }] }（直近 LG_MAX 件）
 // hd:<id>:<日付> = その日の最初の保存の直前の中身（LG_DAYS 日分）／ pw:<id>:<0〜4> = 別の端末・持ち主の操作で置きかわる直前の中身（5世代）
 const LG_MAX = 400, LG_DAYS = 7, LG_PW = 5;
-const LG_ACT = new Set(["credit", "vote2", "rfn", "me", "mclaim", "gauth", "glink", "take", "save", "buy", "daily", "mission", "rank", "gacha", "xclaim", "xshare", "bpc", "srack", "link", "iap", "adel", "olv", "ogear", "oadj", "obk"]);
+const LG_ACT = new Set(["credit", "vote2", "rfn", "me", "mclaim", "gauth", "aauth", "glink", "take", "save", "buy", "daily", "mission", "rank", "gacha", "xclaim", "xshare", "bpc", "srack", "link", "iap", "adel", "olv", "ogear", "oadj", "obk"]);
 const lgProf = p => { try { const x = JSON.parse((p || {})["ss-prof"] || "null"); return x && typeof x === "object" ? x : null; } catch (e) { return null; } };
 const lgOwn = f => { const o = []; if (!f) return o; const ad = (k, x) => { if (x && x.own && typeof x.own === "object") for (const i of Object.keys(x.own)) o.push(k + ":" + i); }; ad("rk", f.rk); ad("ch", f.ch); if (f.gr && typeof f.gr === "object") for (const k of Object.keys(f.gr)) if (k !== "st") ad(k, f.gr[k]); return o; };
 const lgSum = p => { const f = lgProf(p); if (!f) return null; let fr = 0; try { const L = JSON.parse((p || {})["ss-friends"] || "[]"); fr = Array.isArray(L) ? L.length : 0; } catch (e) {} return { g: f.games | 0, w: f.wins | 0, lv: f.lv | 0, c: f.coin | 0, lp: f.lp | 0, bp: (f.bp && f.bp.p) | 0, own: lgOwn(f).length, fr }; };
@@ -1042,15 +1057,16 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     a.vt = v; await st.put("vtc", c); await st.put("a:" + a.id, a);
     return J({ ok: 1, y: c.y, n: c.n, vt: v });
   }
-  if (action === "gauth") {   // Googleでログイン（1つのボタン）：まだなら今のデータをつなぐ／ほかのデータがつながっていれば、それを渡す（force で今のデータにつなぎ直す）
-    const sub = await gSub(b.cred); if (!sub) return J({ err: "gbad" }, 401);
-    const cur = await st.get("g:" + sub);
+  if (action === "gauth" || action === "aauth") {   // Googleでログイン／Appleでサインイン（1つのボタン）：まだなら今のデータをつなぐ／ほかのデータがつながっていれば、それを渡す（force で今のデータにつなぎ直す）。どちらのデータも消さない
+    const K = action === "aauth" ? "ap" : "g";
+    const sub = K === "ap" ? await apSub(b.cred) : await gSub(b.cred); if (!sub) return J({ err: "gbad" }, 401);
+    const cur = await st.get(K + ":" + sub);
     if (!cur || cur === a.id || b.force) {
-      if (cur && cur !== a.id) { const o = await st.get("a:" + cur); if (o && o.g === sub) { delete o.g; await st.put("a:" + o.id, o); } }
-      if (a.g && a.g !== sub) await st.delete("g:" + a.g);
-      await st.put("g:" + sub, a.id); a.g = sub; await st.put("a:" + a.id, a); return J({ linked: 1, same: cur === a.id ? 1 : 0, ...view(a, now, CC) });
+      if (cur && cur !== a.id) { const o = await st.get("a:" + cur); if (o && o[K] === sub) { delete o[K]; await st.put("a:" + o.id, o); } }
+      if (a[K] && a[K] !== sub) await st.delete(K + ":" + a[K]);
+      await st.put(K + ":" + sub, a.id); a[K] = sub; await st.put("a:" + a.id, a); return J({ linked: 1, same: cur === a.id ? 1 : 0, ...view(a, now, CC) });
     }
-    const o = await st.get("a:" + cur); if (!o) { await st.put("g:" + sub, a.id); a.g = sub; await st.put("a:" + a.id, a); return J({ linked: 1, ...view(a, now, CC) }); }
+    const o = await st.get("a:" + cur); if (!o) { await st.put(K + ":" + sub, a.id); a[K] = sub; await st.put("a:" + a.id, a); return J({ linked: 1, ...view(a, now, CC) }); }
     const sec = rnd(24, ID_A + "ABCDEFGHJKLMNPQRSTUVWXYZ");
     o.shs = [...(o.shs || []), await sha(sec)].slice(-120); await st.put("a:" + o.id, o);
     return J({ load: 1, id: o.id, sec, ...view(o, now, CC) });
@@ -1147,6 +1163,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     if (a.code) await st.delete("c:" + a.code);
     if ((a.spent | 0) > 0 || (a.log || []).length) await st.put("del:" + a.id, { t: now, made: a.t || 0, spent: a.spent | 0, log: a.log || [] });
     if (a.g) await st.delete("g:" + a.g);   // Google とのひもづけも消す
+    if (a.ap) await st.delete("ap:" + a.ap);   // Apple とのひもづけも消す
     for (const k of ["bk:", "pv:", "svy:", "rh:", "rht:", "a:"]) await st.delete(k + a.id);
     return J({ ok: 1 });
   }
