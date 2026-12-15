@@ -179,6 +179,7 @@ const SS_VER = 2;
 //  APP_MIN＝これより古い SSV のアプリはオンライン対戦を止める（通信の決まりを変えた時だけ進める）。
 //  APP_URL＝App Store のページ（https://apps.apple.com/… ）。登録して番号が決まったら入れる。
 const APP_VER = 0, APP_MIN = 0, APP_URL = "";
+const T1_LST = "sysm_t1top";   // 試験版に誘う上位10人の一覧の置き場
 // 運営の決まったメール（合言葉なしで出す分）。lst があるものは、出した瞬間の対象者を1回だけ数えて、その人たちにだけ届ける
 const SYSM = [
   { id: "s_ios1", t: 1797073133, g: 0, ti: "iOS版、近日公開！",
@@ -195,6 +196,10 @@ const SYSM = [
 ];
 async function sysmList(st, m, now) {   // 対象者の一覧（出した瞬間に1回だけ作る）
   let L = await st.get(m.lst); if (L) return L;
+  if (m.top) {   // シングルスのランキング（レート）の上位 m.top 人。作った瞬間の順位で固定する（並べ方はランキングの画面 lb と同じ）。top は確かめ用の [レート, 名前]
+    const all = Object.entries((await st.get("lb:" + seaN(now))) || {}).sort((p, q) => q[1][0] - p[1][0]).slice(0, m.top);
+    L = { t: now, ids: all.map(x => x[0]), top: all.map(x => [x[1][0], x[1][1] || ""]) }; await st.put(m.lst, L); return L;
+  }
   const ids = []; const all = await st.list({ prefix: "a:" });
   for (const [, v] of all) { if (!v || !v.id) continue; const pass = v.pass && v.pass.end > now && ["active", "trialing", "past_due"].includes(v.pass.st || "active"); if (pass || v.bpu === seaN(now)) ids.push(v.id); }
   L = { t: now, ids }; await st.put(m.lst, L); return L;
@@ -202,7 +207,7 @@ async function sysmList(st, m, now) {   // 対象者の一覧（出した瞬間�
 const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
-const SRV_VER = "12/15-w2";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/15-w3";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -649,6 +654,12 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const u = new URL(req.url), v = String(u.searchParams.get("v") || "").replace(/[^0-9a-z]/g, "").slice(0, 12), m = await st.list({ prefix: "bst:" + (v ? v + ":" : ""), limit: 400 }), o = {};
     for (const [k, d] of m) o[k.slice(4)] = v ? d : { g: d.g, n: d.n, r: d.r };
     return J({ bst: o, t: now });
+  }
+  // 試験版（t1）のテストプレイに誘う人＝シングルスのランキング上位10人。最初に読んだ瞬間の順位で固定し、順位・名前・レートだけ返す（ランキングの画面と同じ中身。番号は出さない）。
+  // 誘いのメール（SYSM の lst: T1_LST）は、この固定した10人にだけ届ける
+  if (req.method === "GET" && action === "t1top") {
+    const L = await sysmList(st, { lst: T1_LST, top: 10 }, now);
+    return J({ t: L.t, top: (L.top || []).map((x, i) => ({ i: i + 1, nm: ngSafe(x[1] || ""), rt: x[0] })) });
   }
   // 不具合の報告を読むだけの鍵（見回り用）：GET ?k=鍵&h=何時間前から。書きかえはできない。合言葉とは別
   if (req.method === "GET" && action === "rpread") {
