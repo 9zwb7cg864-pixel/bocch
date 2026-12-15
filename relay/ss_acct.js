@@ -406,6 +406,14 @@ function season(a, now) {
 const OMAIL_TI = "データが前の状態に戻る不具合について";
 const OMAIL_BO = "いつもSausage Smashで遊んでいただき、ありがとうございます。\n\n複数の端末（スマホとパソコンなど）で同じアカウントを使っているとき、古い端末のデータで新しいデータが上書きされ、コインや装備が前の状態に戻ってしまう不具合がありました。ご迷惑をおかけして申し訳ありません。\n\n【直したこと】\n・古い端末のデータで上書きされないように修正しました\n・「Googleでログイン」を追加しました。「引き継ぎ・連携」から押すだけで、どの端末でも同じデータで遊べます\n\nデータが戻ってしまった方は、公式DiscordかInstagramのDMで、フレンド番号を教えてください。元のデータに戻します。";
 // 調整の投票（5つまとめて賛成・反対）。締め切り：2026-12-31 23:59（日本時間）
+// ---- サーバーから出す帯（お知らせ・リンク・投票）。ゲームやアプリを更新しなくても、ここを書き換えるだけでホームの帯が変わる（2026-12-15〜）----
+// 1件の形：{ id, t0, t1（秒。この間だけ出る）, c:[上の色,下の色], t:帯の大きい文字, s:帯の小さい文字, h:窓の見出し, b:[窓の本文の行…],
+//           u:リンク先, ul:リンクのボタンの文字, p:{ max:1人が選べる数, show:途中の票数を見せるなら1, o:[[鍵,名前,説明], …] }（p があれば投票） }
+// 投票の票は bnc:<id> に鍵ごとの数、アカウントの a.bn[<id>] に自分が選んだ鍵。締め切りまで変えられる。id は英数字で、使い回さない。
+export const BNS = [];
+const bnAct = now => BNS.filter(x => x && x.id && now >= (x.t0 | 0) && now < (x.t1 | 0));
+const bnView = (a, now) => bnAct(now).map(x => ({ id: x.id, e: x.t1 | 0, c: x.c || null, t: x.t || "", s: x.s || "", h: x.h || x.t || "", b: x.b || [], u: x.u || "", ul: x.ul || "",
+  p: x.p ? { max: x.p.max | 0 || 1, show: x.p.show ? 1 : 0, o: x.p.o || [] } : null, my: x.p ? ((a.bn && a.bn[x.id]) || []) : null }));
 const VT_START = Date.UTC(2026, 11, 11, 8, 40) / 1000, VT_END = Date.UTC(2026, 11, 12, 14, 30) / 1000;   // 2026-12-12 賛成が9割をこえて結果がはっきりしたので、12月31日を待たずに締め切った
 const V2_END = Date.UTC(2026, 11, 15, 14, 59) / 1000;   // 2つ目の投票（いつ調整するか：1=なるべく早く／2=シーズンの終わりを待つ）。12月15日 23:59（日本時間）まで
 const GCID = "468117021162-36727fupsucv55kqbqg986pcr9pr3u37.apps.googleusercontent.com"; let GJWK = null, GJWKT = 0;
@@ -464,6 +472,7 @@ function view(a, now, cc = "") {
     svy: 1, g: a.g ? 1 : 0, ap: a.ap ? 1 : 0, vt: a.vt == null ? -1 : a.vt, vte: VT_END, v2: a.v2 | 0, v2e: V2_END, rt: a.rt || RT0, rw: a.rw | 0, rl: a.rl | 0, rs: seaN(now), rend: seaEnd(seaN(now)), bpu: a.bpu === seaN(now) ? 1 : 0, cht: a.cht | 0, gtk: a.gtk | 0, bpc: a.bpc && a.bpc.s === seaN(now) ? a.bpc : null, rrew: a.rrew || null, drt: a.drt || RT0, drw: a.drw | 0, drl: a.drl | 0, drrew: a.drrew || null,
     rg: seaOn(cc) ? "sea" : "", cc, rfn: a.rfn | 0, lq: Array.isArray(a.lq) ? a.lq.length : 0,
     ad: Math.max(0, AD_DAY - (a.ad && a.ad.d === day ? a.ad.n | 0 : 0)),   // 今日あと何回、広告でジェムをもらえるか（アプリだけ）
+    bn: bnView(a, now),   // サーバーから出す帯（お知らせ・投票）
     m3: 1,   // 保存の足し合わせ（第2段階）に対応したサーバー。ゲームは、これがある時だけ新しい保存の仕方にする
   };
 }
@@ -1123,6 +1132,19 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     let gift = 0; if (!a.v2g) { a.v2g = now; a.gem = (a.gem | 0) + 10; gift = 10; }   // 初めて投票した人にジェム10個（1人1回。票を変えてもふえない）
     a.v2 = v; await st.put("v2c", c); await st.put("a:" + a.id, a);
     return J({ ok: 1, a: c.a, b: c.b, v2: v, gift, gem: a.gem | 0 });
+  }
+  if (action === "bnv") {   // サーバーから出す帯の投票：v＝選んだ鍵の並び（1つ以上、max まで）。締め切りまで変えられる
+    const x = bnAct(now).find(q => q.id === String(b.bid || "")); if (!x || !x.p) return J({ err: "done" }, 409);
+    const games = (a.rw | 0) + (a.rl | 0) + (a.drw | 0) + (a.drl | 0), pr = (() => { try { return JSON.parse((a.p || {})["ss-prof"] || "{}"); } catch (e) { return {}; } })();
+    if (!(games >= 5 || (pr.lv | 0) >= 5)) return J({ err: "new" }, 403);
+    const keys = x.p.o.map(o => String(o[0])), max = x.p.max | 0 || 1;
+    const v = [...new Set((Array.isArray(b.v) ? b.v : []).map(String))].filter(k => keys.includes(k));
+    if (!v.length || v.length > max) return J({ err: "pick", max }, 400);
+    const c = (await st.get("bnc:" + x.id)) || {}, old = (a.bn && a.bn[x.id]) || [];
+    for (const k of old) if (c[k] > 0) c[k]--;
+    for (const k of v) c[k] = (c[k] | 0) + 1;
+    a.bn = Object.assign({}, a.bn || {}, { [x.id]: v }); await st.put("bnc:" + x.id, c); await st.put("a:" + a.id, a);
+    return J({ ok: 1, my: v, c: x.p.show ? c : null });
   }
   if (action === "vote") {
     if (now > VT_END) return J({ err: "done" }, 409);
