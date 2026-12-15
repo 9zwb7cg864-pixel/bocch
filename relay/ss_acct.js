@@ -207,7 +207,7 @@ async function sysmList(st, m, now) {   // 対象者の一覧（出した瞬間�
 const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
-const SRV_VER = "12/15-w5";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/15-w6";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -1097,7 +1097,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const c = k.c;
     const t = await st.get("a:" + c.id); if (!t) return J({ err: "gone" }, 404);
     let pr = null; try { pr = t.p && t.p["ss-prof"] ? JSON.parse(t.p["ss-prof"]) : null; } catch (e) {}
-    return J({ id: t.id, nm: t.nm || (pr && pr.name) || "", lv: (pr && pr.lv) | 0, rt: t.rt || 0, gem: t.gem | 0, pt: t.pt | 0 });
+    return J({ id: t.id, nm: t.nm || (pr && pr.name) || "", lv: (pr && pr.lv) | 0, rt: t.rt || RT0, gem: t.gem | 0, pt: t.pt | 0 });   // 12/15：レートの付いていないアカウントは、me と同じ最初の値で返す（0 で返すと、移す先の新しい端末（1000）の方が進んでいると見て「向きが逆になっていませんか？」が出ていた）
   }
   if (action === "v2res") { const c = (await st.get("v2c")) || { a: 0, b: 0 }; return J({ a: c.a, b: c.b, end: V2_END, done: now > V2_END ? 1 : 0 }); }
   if (action === "vtres") { const c = (await st.get("vtc")) || { y: 0, n: 0 }; return J({ y: c.y, n: c.n, end: VT_END, done: now > VT_END ? 1 : 0 }); }
