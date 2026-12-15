@@ -207,7 +207,7 @@ async function sysmList(st, m, now) {   // 対象者の一覧（出した瞬間�
 const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
-const SRV_VER = "12/15-w3";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/15-w4";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -944,6 +944,28 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       more = m.size === 500 ? 1 : 0; if (!more) break;
     }
     return J({ n, c: hit.length, hit: hit.slice(0, byT || gone ? 400 : 60), next: more ? start : "" });
+  }
+  if (action === "oct") {   // 持ち主：引き継ぎの「しばらくしてからお試しください」の数え（ct:＝入れたコードごとの、合わなかった回数と最後に合わなかった時刻）を見る（見るだけ・何も変えない）。コードそのものは返さない（長さと形だけ）
+    const c = String(b.code || "").trim().toLowerCase(), d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ss-owner:" + c));
+    if (!c || [...new Uint8Array(d)].map(x => x.toString(16).padStart(2, "0")).join("") !== MAIL_OWNH) { await new Promise(r => setTimeout(r, 300)); return J({ err: "auth" }, 401); }
+    const cls = q => !q ? "empty" : q.length === 10 && [...q].every(ch => CODE_A.includes(ch)) ? "code" : /^\d{8}$/.test(q) ? "num8" : /^\d+$/.test(q) ? "num" : q.length === 10 ? "bad10" : "other";   // code＝コードの形／empty＝半角の英数字が1つも無い（全角など）／num8＝フレンド番号の形／bad10＝10文字だがコードに無い字（0・1・I・O）入り
+    const own = async q => { const cc = q ? await st.get("c:" + q) : null; if (!cc) return { has: 0 }; const t = await st.get("a:" + cc.id), o = { has: 1, ct: cc.t | 0, id: cc.id }; if (t) { o.nm = t.nm || ""; o.made = t.t | 0; o.pt = t.pt | 0; o.devs = (t.shs || []).length; o.g = t.g ? 1 : 0; o.ap = t.ap ? 1 : 0; } else o.gone = 1; return o; };
+    if (b.aid) {   // 1つのアカウント：今のコードがあるか、いつ出したか、そのコードの数え
+      const t = await st.get("a:" + String(b.aid).replace(/[^A-Za-z0-9]/g, "").slice(0, 20)); if (!t) return J({ err: "none" }, 404);
+      const cc = t.code ? await st.get("c:" + t.code) : null, tr = t.code ? await st.get("ct:" + t.code) : null;
+      return J({ id: t.id, nm: t.nm || "", made: t.t | 0, pt: t.pt | 0, devs: (t.shs || []).length, g: t.g ? 1 : 0, ap: t.ap ? 1 : 0, code: t.code ? 1 : 0, ct: cc ? cc.t | 0 : 0, tries: tr ? { n: tr.n | 0, t: tr.t | 0 } : null, now });
+    }
+    const t0 = +b.t0 || 0, t1 = +b.t1 || 0, min = Math.max(1, b.min | 0), hit = [], hist = {}, kind = {}; let start = String(b.start || ""), n = 0, more = 0;   // min＝この回数以上だけ返す／t0〜t1（秒）＝最後に合わなかった時刻がその間のものだけ。1回で読むのは5000件まで、続きは next で
+    for (let g = 0; g < 10; g++) {
+      const m = await st.list({ prefix: "ct:", startAfter: start || undefined, limit: 500 }); if (!m.size) break;
+      for (const [k, v] of m) { start = k; n++; const q = k.slice(3), tn = (v && v.n) | 0, tt = (v && v.t) | 0, cl = cls(q);
+        const hk = tn >= 10 ? "10" : String(tn); hist[hk] = (hist[hk] | 0) + 1; kind[cl] = (kind[cl] | 0) + 1;
+        if (tn < min || (t0 && tt < t0) || (t1 && tt > t1)) continue;
+        if (hit.length < 300) hit.push(Object.assign({ cls: cl, len: q.length, n: tn, t: tt }, await own(q)));
+      }
+      more = m.size === 500 ? 1 : 0; if (!more) break;
+    }
+    return J({ n, hist, kind, c: hit.length, hit, next: more ? start : "", now });
   }
   if (action === "omt") {   // 持ち主：1つのアカウントの試合の跡を探す（見るだけ・何も変えない）。「勝ったのにレートが上がらない」の問い合わせで、相手・結果・動いたレートを記録から確かめる
     const c = String(b.code || "").trim().toLowerCase(), d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ss-owner:" + c));
