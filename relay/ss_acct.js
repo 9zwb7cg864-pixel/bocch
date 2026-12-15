@@ -202,7 +202,7 @@ async function sysmList(st, m, now) {   // 対象者の一覧（出した瞬間�
 const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
-const SRV_VER = "12/15-w1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/15-w2";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -2085,9 +2085,13 @@ await dropReq(a.clq, t.id);
     if (row === "p" && t === 50 && COS_BP[sn]) { a.cos = a.cos || []; if (!a.cos.includes(COS_BP[sn])) a.cos.push(COS_BP[sn]); }   // 限定の衣装
     let gg = null, gc = 0;
     if (GR) {   // まだ持っていない物から1つ。全部持っていればコイン
-      const [k, r] = GR; a.gear = a.gear || {}; const have = new Set(a.gear[k] || []);
+      // 12/15：「持っている物」に、端末のデータの持ち物（コインのガチャ・コインの買い物で手に入れた物）も入れる。
+      // 前はサーバーの記録（ジェム・チケットのガチャ、ジェムの買い物、パス）しか見ていなくて、コインのガチャで持っている靴がパスでまた当たり、何も増えなかった。
+      // サーバーの記録の番号は数のことも文字のこともあるので、文字にそろえて比べる
+      const [k, r] = GR; a.gear = a.gear || {}; const cur = Array.isArray(a.gear[k]) ? a.gear[k] : [], have = new Set(cur.map(String));
+      try { const o = (lgProf(a.p) || {}).gr; const w = o && o[k] && o[k].own; if (w && typeof w === "object") for (const id of Object.keys(w)) if (w[id]) have.add(String(id)); } catch (e) {}
       const L = Object.entries(SS_GEAR[k] || {}).filter(([id, x]) => x === r && !have.has(id)).map(([id]) => id);
-      if (L.length) { const id = L[crypto.getRandomValues(new Uint32Array(1))[0] % L.length]; have.add(id); a.gear[k] = [...have]; gg = [k, id, r]; } else gc = r === "SR" ? 800 : 400;
+      if (L.length) { const id = L[crypto.getRandomValues(new Uint32Array(1))[0] % L.length]; a.gear[k] = [...cur, id]; gg = [k, id, r]; } else gc = r === "SR" ? 800 : 400;
     }
     const v = await put(); const o = await v.json(); return J({ ...o, gg, gc });
   }
