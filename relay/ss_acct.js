@@ -207,7 +207,7 @@ async function sysmList(st, m, now) {   // 対象者の一覧（出した瞬間�
 const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
-const SRV_VER = "12/15-w4";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/15-w5";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -538,6 +538,35 @@ async function lgNote(st, id, action, b, B, now) {
   if (L.e.length > LG_MAX) L.e = L.e.slice(-LG_MAX);
   await st.put("lg:" + id, L);
 }
+// ---- 引き継ぎ（peek・take）の入力を照らす ----
+// 12/15：本番の記録では、合わなかった入力417種類のうち本物のコードは10種類だけで、10回に達して止まった22種類は全部「どのコードとも違う文字列」だった
+// （コードの欄に合言葉を入れた・欄が逆・全角・1文字ぬけ・読み間違い）。その数えは入れた文字列ごとで、同じ文字列を入れた人どうしで共有していたので、自分は数回でも止まった。
+// ・止める（10回で1時間）のは、今あるコードに対して合言葉が合わなかった時だけ。どのコードとも違う入力は数えない（当たりようがないので、守る物がない）
+// ・全角の英数字は半角に直す。コードと合言葉を逆の欄に入れていたら、入れかえて照らす
+// ・合言葉は、入れたまま／全角半角を直したもの／先頭の大文字小文字を入れかえたもの（iPhone は先頭を自動で大文字にする）で照らす
+// 返事：合った → { c, code }／合わない → { res: [中身, 状態] }。why＝shape（コードの形でない）／nocode（形は合っているが、そのコードは無い）／pw（コードは合っていて合言葉が違う。left＝あと何回）
+const hkNorm = s => String(s || "").normalize("NFKC").toUpperCase().replace(/[^A-Z0-9]/g, "");
+const hkShape = q => q.length === 10 && [...q].every(ch => CODE_A.includes(ch));
+const hkPwN = s => String(s || "").normalize("NFKC");
+function hkPwVars(pw) {
+  const a = String(pw || ""), n = hkPwN(a), flip = x => x ? (x[0] === x[0].toUpperCase() ? x[0].toLowerCase() : x[0].toUpperCase()) + x.slice(1) : x;
+  const full = x => x.replace(/[!-~]/g, ch => String.fromCharCode(ch.charCodeAt(0) + 0xFEE0));
+  return [...new Set([a, n, flip(n), flip(a), full(n), full(flip(n))])];
+}
+async function hkCheck(st, b, now) {
+  const hit = async (code, pw, c) => { for (const v of hkPwVars(pw)) if (c.ph === await sha(code + ":" + v)) return true; return false; };
+  let code = hkNorm(b.code).slice(0, 64), pw = String(b.pw || "").slice(0, 200), c = code ? await st.get("c:" + code) : null;
+  if (!c) { const code2 = hkNorm(b.pw); const c2 = hkShape(code2) ? await st.get("c:" + code2) : null; if (c2) { c = c2; pw = String(b.code || "").trim().slice(0, 200); code = code2; } }   // 欄が逆
+  if (!c) {
+    try { const k = "cx:" + code, x = (await st.get(k)) || { n: 0 }; await st.put(k, { n: Math.min(999, (x.n | 0) + 1), t: now }); } catch (e) {}   // 様子を見るための数だけ残す（止めるのには使わない。持ち主の道具 oct の x:1 で見る）
+    await new Promise(r => setTimeout(r, 600));
+    return { res: [{ err: "wrong", why: hkShape(code) ? "nocode" : "shape", len: code.length }, 401] };
+  }
+  const tries = (await st.get("ct:" + code)) || { n: 0, t: now };
+  if (tries.n >= 10 && now - tries.t < 3600) return { res: [{ err: "wait", left: 3600 - (now - tries.t) }, 429] };
+  if (!(await hit(code, pw, c))) { const n = (now - tries.t < 3600 ? tries.n : 0) + 1; await st.put("ct:" + code, { n, t: now }); await new Promise(r => setTimeout(r, 600)); return { res: [{ err: "wrong", why: "pw", left: Math.max(0, 10 - n) }, 401] }; }
+  return { c, code };
+}
 export async function ssAcct(obj, req, h, action, now) {
   let id = "", b = null, B = null;
   if (req.method === "POST" && LG_ACT.has(action)) { try { const t = await req.clone().text(); if (t.length <= 70000) { b = JSON.parse(t || "{}"); id = String((b && b.id) || "").slice(0, 20); if (id) B = await obj.ctx.storage.get("a:" + id); } } catch (e) {} }
@@ -852,7 +881,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       const pw = String(b.pw || ""); if (pw.length < 4 || pw.length > 32) return J({ err: "pw" }, 400);
       if (t.code) await st.delete("c:" + t.code);
       let code; do { code = rnd(10, CODE_A); } while (await st.get("c:" + code));
-      await st.put("c:" + code, { id: t.id, ph: await sha(code + ":" + pw), t: now });
+      await st.put("c:" + code, { id: t.id, ph: await sha(code + ":" + hkPwN(pw)), t: now });
       t.code = code; await st.put("a:" + t.id, t);
       return J({ code, id: t.id });
     }
@@ -957,7 +986,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     }
     const t0 = +b.t0 || 0, t1 = +b.t1 || 0, min = Math.max(1, b.min | 0), hit = [], hist = {}, kind = {}; let start = String(b.start || ""), n = 0, more = 0;   // min＝この回数以上だけ返す／t0〜t1（秒）＝最後に合わなかった時刻がその間のものだけ。1回で読むのは5000件まで、続きは next で
     for (let g = 0; g < 10; g++) {
-      const m = await st.list({ prefix: "ct:", startAfter: start || undefined, limit: 500 }); if (!m.size) break;
+      const m = await st.list({ prefix: b.x ? "cx:" : "ct:", startAfter: start || undefined, limit: 500 }); if (!m.size) break;   // x:1＝12/15 の直しの後の、どのコードとも違った入力（止めない・様子を見る数だけ）
       for (const [k, v] of m) { start = k; n++; const q = k.slice(3), tn = (v && v.n) | 0, tt = (v && v.t) | 0, cl = cls(q);
         const hk = tn >= 10 ? "10" : String(tn); hist[hk] = (hist[hk] | 0) + 1; kind[cl] = (kind[cl] | 0) + 1;
         if (tn < min || (t0 && tt < t0) || (t1 && tt > t1)) continue;
@@ -1064,11 +1093,8 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     return J({ id, sec, ...view(a, now, CC) });
   }
   if (action === "peek") {   // 引き継ぎの前に、つなぐ先のアカウントの中身（名前・レベル・レート）を見せる。新しい鍵は出さない
-    const code = String(b.code || "").toUpperCase().replace(/[^A-Z0-9]/g, ""), pw = String(b.pw || "");
-    const ck = "c:" + code, c = await st.get(ck);
-    const tries = (await st.get("ct:" + code)) || { n: 0, t: now };
-    if (tries.n >= 10 && now - tries.t < 3600) return J({ err: "wait" }, 429);
-    if (!c || c.ph !== await sha(code + ":" + pw)) { await st.put("ct:" + code, { n: (now - tries.t < 3600 ? tries.n : 0) + 1, t: now }); await new Promise(r => setTimeout(r, 600)); return J({ err: "wrong" }, 401); }
+    const k = await hkCheck(st, b, now); if (k.res) return J(k.res[0], k.res[1]);
+    const c = k.c;
     const t = await st.get("a:" + c.id); if (!t) return J({ err: "gone" }, 404);
     let pr = null; try { pr = t.p && t.p["ss-prof"] ? JSON.parse(t.p["ss-prof"]) : null; } catch (e) {}
     return J({ id: t.id, nm: t.nm || (pr && pr.name) || "", lv: (pr && pr.lv) | 0, rt: t.rt || 0, gem: t.gem | 0, pt: t.pt | 0 });
@@ -1085,11 +1111,8 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     return J({ id: a.id, sec, ...view(a, now, CC) });
   }
   if (action === "take") {
-    const code = String(b.code || "").toUpperCase().replace(/[^A-Z0-9]/g, ""), pw = String(b.pw || "");
-    const ck = "c:" + code, c = await st.get(ck);
-    const tries = (await st.get("ct:" + code)) || { n: 0, t: now };
-    if (tries.n >= 10 && now - tries.t < 3600) return J({ err: "wait" }, 429);
-    if (!c || c.ph !== await sha(code + ":" + pw)) { await st.put("ct:" + code, { n: (now - tries.t < 3600 ? tries.n : 0) + 1, t: now }); await new Promise(r => setTimeout(r, 600)); return J({ err: "wrong" }, 401); }
+    const k = await hkCheck(st, b, now); if (k.res) return J(k.res[0], k.res[1]);
+    const c = k.c, code = k.code;
     const a = await st.get("a:" + c.id); if (!a) return J({ err: "gone" }, 404);
     const sec = rnd(24, ID_A + "ABCDEFGHJKLMNPQRSTUVWXYZ");
     a.shs = [...(a.shs || []), await sha(sec)].slice(-120); await st.put("a:" + a.id, a);
@@ -1366,9 +1389,11 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   }
   if (action === "code") {
     const pw = String(b.pw || ""); if (pw.length < 4 || pw.length > 32) return J({ err: "pw" }, 400);
-    if (a.code) await st.delete("c:" + a.code);
-    let code; do { code = rnd(10, CODE_A); } while (await st.get("c:" + code));
-    await st.put("c:" + code, { id: a.id, ph: await sha(code + ":" + pw), t: now });
+    // 12/15：前は押すたびに新しいコードになり、前のコードは使えなくなった（メモした古いコードを入れて「違います」になる人がいた）。同じアカウントのコードは変えず、合言葉だけ新しくする
+    const old = a.code ? await st.get("c:" + a.code) : null;
+    let code = old && old.id === a.id ? a.code : ""; if (!code) { if (a.code) await st.delete("c:" + a.code); do { code = rnd(10, CODE_A); } while (await st.get("c:" + code)); }
+    await st.put("c:" + code, { id: a.id, ph: await sha(code + ":" + hkPwN(pw)), t: now, t0: (old && old.id === a.id && (old.t0 || old.t)) || now });
+    await st.delete("ct:" + code);   // 本人が合言葉を決め直したら、合わなかった数も消す（忘れて止まった人が、決め直してすぐ進める）
     a.code = code; await st.put("a:" + a.id, a);
     return J({ code });
   }
