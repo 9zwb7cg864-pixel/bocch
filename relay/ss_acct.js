@@ -169,6 +169,41 @@ export async function adVerify(query, now, keyOf = adKey) {
 const IAP_BUNDLE = "com.sausagesmash.game";
 export const SS_IAP = { "com.sausagesmash.game.gem60": "p120", "com.sausagesmash.game.gem320": "p610", "com.sausagesmash.game.gem680": "p1220",
   "com.sausagesmash.game.gem1800": "p3060", "com.sausagesmash.game.gem3800": "p6100", "com.sausagesmash.game.bp960": "bp960" };
+// ---- Android：Google Play のアプリ内課金の確かめ ----
+// アプリから届いた購入トークン（gp）を、Google Play の API（purchases.products.get）に聞いて確かめる。
+// 聞くための鍵は設定 GP_SA（Google Cloud のサービスアカウントの JSON。Play Console でこのアカウントに財務データの閲覧を許可する）。無い間は「まだ」と返す。
+let GPT = null;   // Google の API を呼ぶための合い札（1時間もつ。入れ物の中で使い回す）
+const b64uS = u => btoa(String.fromCharCode.apply(null, u instanceof Uint8Array ? u : enc.encode(u))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+async function gpToken(env, now, get) {
+  if (GPT && GPT.exp > now + 60000) return GPT.t;
+  const sa = JSON.parse(env.GP_SA), iat = Math.floor(now / 1000);
+  const der = b64d(String(sa.private_key).replace(/-----[^-]+-----/g, ""));
+  const key = await crypto.subtle.importKey("pkcs8", der, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
+  const msg = b64uS(JSON.stringify({ alg: "RS256", typ: "JWT" })) + "." + b64uS(JSON.stringify({ iss: sa.client_email, scope: "https://www.googleapis.com/auth/androidpublisher", aud: "https://oauth2.googleapis.com/token", iat, exp: iat + 3000 }));
+  const sig = new Uint8Array(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, enc.encode(msg)));
+  const r = await get("https://oauth2.googleapis.com/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: "grant_type=" + encodeURIComponent("urn:ietf:params:oauth:grant-type:jwt-bearer") + "&assertion=" + msg + "." + b64uS(sig) });
+  const j = await r.json(); if (!j || !j.access_token) throw new Error("gp token");
+  GPT = { t: j.access_token, exp: now + ((j.expires_in | 0) || 3000) * 1000 }; return GPT.t;
+}
+// 返すもの：iap の中で Apple の証明（appleJws の中身）と同じ形で使えるもの。確かめられなければ { err, code }。now はミリ秒
+// appAccountToken：購入時にアプリが付けた番号（obfuscatedExternalAccountId）。無い購入は "" にして、settle の照合で必ず断る
+export async function playBuy(env, pid, tok, now, get = fetch) {
+  if (!env || !env.GP_SA) return { err: "not ready", code: 503 };
+  if (!SS_IAP[pid] || !/^[\w.\-]{20,2000}$/.test(tok)) return { err: "product", code: 400 };
+  let j;
+  try {
+    const r = await get("https://androidpublisher.googleapis.com/androidpublisher/v3/applications/" + IAP_BUNDLE + "/purchases/products/" + encodeURIComponent(pid) + "/tokens/" + encodeURIComponent(tok), { headers: { Authorization: "Bearer " + (await gpToken(env, now, get)) } });
+    if (r.status === 400 || r.status === 404 || r.status === 410) return { err: "verify", code: 400 };   // そんな購入は無い
+    if (!r.ok) return { err: "busy", code: 503 };   // Google に聞けなかった（アプリは購入を終わらせないので、次に開いた時にもう一度届く）
+    j = await r.json();
+  } catch (e) { return { err: "busy", code: 503 }; }
+  if (!j || (j.purchaseState | 0) !== 0) return { err: (j && (j.purchaseState | 0) === 2) ? "pending" : "revoked", code: 400 };   // 0＝買えた、1＝取り消し、2＝支払い待ち
+  const at = Number(j.purchaseTimeMillis);
+  return { bundleId: IAP_BUNDLE, productId: pid, transactionId: "gp" + (await sha("gp:" + tok)).slice(0, 40),
+    environment: j.purchaseType == null ? "Production" : "Sandbox",   // purchaseType がある＝試し買い・プロモなど（お金は動かない）
+    purchaseDate: Number.isFinite(at) && at > 0 ? at : now, appAccountToken: String(j.obfuscatedExternalAccountId || ""),
+    storefront: String(j.regionCode || ""), gp: 1, order: String(j.orderId || "") };
+}
 const PKC = new Set();   // この入れ物の中で、もう索引を書いたプロフィールの鍵
 async function pkOf(st, id) { const pk = (await sha("pf:" + id)).slice(0, 16); if (!PKC.has(pk)) { PKC.add(pk); await st.put("px:" + pk, id); } return pk; }   // プロフィールを開くための鍵（アカウントの番号そのものは出さない）
 async function sha(s) { const b = new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(s))); return [...b].map(x => x.toString(16).padStart(2, "0")).join(""); }
@@ -2671,7 +2706,11 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   }
   // iap：アプリから届いた購入の証明を確かめて、ジェム（またはパスのアップグレード）を付ける。同じ購入は 1 回だけ。足すだけで、ほかの中身は変えない
   if (action === "iap") {
-    const t = await appleJws(b.jws, now);
+    let t;
+    if (b.gp) {   // Android：Google Play の購入トークン（gp）と商品の番号（pid）
+      t = await playBuy(env, String(b.pid || ""), String(b.gp), now * 1000);
+      if (t.err) return J({ err: t.err }, t.code || 400);
+    } else t = await appleJws(b.jws, now);
     if (!t || t.bundleId !== IAP_BUNDLE) return J({ err: "verify" }, 400);
     const pk = SS_IAP[String(t.productId || "")], P = pk && SS_PACKS[pk], tid = String(t.transactionId || "");
     if (!P || !tid) return J({ err: "product" }, 400);
@@ -2688,14 +2727,14 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     // 持ち主の「課金の一覧」ページ用の記録（新しい順ではなく、起きた順に足す。最新 500 件）。記録に失敗しても購入の処理には影響しない
     try {
       const L = (await st.get("iaplog")) || [];
-      L.push({ t: now, pk, yen: P.yen, gem: P.gem, bpu: P.bpu ? 1 : 0, sb: sb ? 1 : 0, nm: String(A.nm || "").slice(0, 20), sf: String(t.storefront || "").slice(0, 3), pr: t.price != null ? +t.price || 0 : null, cur: String(t.currency || "").slice(0, 3) });
+      L.push({ t: now, pk, yen: P.yen, gem: P.gem, bpu: P.bpu ? 1 : 0, sb: sb ? 1 : 0, nm: String(A.nm || "").slice(0, 20), sf: String(t.storefront || "").slice(0, 3), pr: t.price != null ? +t.price || 0 : null, cur: String(t.currency || "").slice(0, 3), ...(t.gp ? { gp: 1 } : {}) });
       await st.put("iaplog", L.slice(-500));
       // 持ち主のスマホへの通知（ntfy）。設定 IAP_NTFY_TOPIC がある時だけ。中身は品物と値段だけ（名前は載せない）
       if (env.IAP_NTFY_TOPIC) {
         const yen = n => "¥" + (n | 0).toLocaleString("en-US"), real = L.filter(x => !x.sb && jstMon(x.t) === jstMon(now));
         const net = n => Math.floor(n * 0.85), msum = real.reduce((v, x) => v + (x.yen | 0), 0);   // 手取りの目安：Apple の手数料 15%（App Store Small Business Program）を引いた額
         const w = fetch("https://ntfy.sh/", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ topic: String(env.IAP_NTFY_TOPIC).trim(),
-          title: sb ? "テスト購入（お金は動いていません）" : "iPhone で課金がありました", tags: [sb ? "test_tube" : "moneybag"],
+          title: sb ? "テスト購入（お金は動いていません）" : (t.gp ? "Android で課金がありました" : "iPhone で課金がありました"), tags: [sb ? "test_tube" : "moneybag"],
           message: (P.bpu ? "バトルパスのアップグレード" : "ジェム" + P.gem + "個") + "　" + yen(P.yen) + (sb ? "" : "（手取り 約" + yen(net(P.yen)) + "）\n今月：" + real.length + "件　" + yen(msum) + "（手取り 約" + yen(net(msum)) + "）"),
           click: "https://sausagesmash.com/sales/" }) }).catch(() => {});
         if (obj.ctx.waitUntil) obj.ctx.waitUntil(w);
