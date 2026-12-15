@@ -572,6 +572,28 @@ let ok=0;$('go').onclick=async()=>{if(!ok){ok=1;$('go').textContent='もう一�
 $('go').disabled=true;$('msg').textContent='送っています…';try{const r=await fetch(A+'msend',{method:'POST',body:JSON.stringify({code:$('pw').value,title:$('ti').value,body:$('bo').value})});const j=await r.json();try{if(j.err==='auth')localStorage.removeItem('orpw');else localStorage.setItem('orpw',$('pw').value);}catch(e){}$('msg').textContent=j.ok?'送りました':j.err==='auth'?'合言葉がちがいます':'送れませんでした（'+(j.err||r.status)+'）';}catch(e){$('msg').textContent='送れませんでした';}$('go').disabled=false;};</script>`;
     return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
   }
+  if (req.method === "GET" && action === "ocl") {   // 持ち主：クランの名前を運営が変えるページ（不適切な名前の対応）
+    const html = `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>クランの名前を変える</title><style>body{font:15px system-ui;margin:14px;background:#151022;color:#fff}input,button{font:15px system-ui;padding:9px;border-radius:8px;border:1px solid #666;box-sizing:border-box}button{background:#ffd23f;color:#222;font-weight:700;border:0}.r{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid #3a3350}.n{flex:1 1 150px;font-weight:700;word-break:break-all}.s{font-size:12px;color:#b9b0d8}.ng{color:#ff8a8a}.w{background:#ff6b6b;color:#fff}</style>
+<h2>クランの名前を変える</h2><p class=s>名前を変えると、そのクランのリーダーは24時間、名前を変えられません。新しい名前を空のままにすると「クラン＋数字」になります。</p>
+<div class=r><input id=pw type=password placeholder="合言葉" autocomplete=current-password style="flex:1"><button id=go>一覧を読み込む</button></div>
+<div class=r><input id=q placeholder="名前でしぼる" style="flex:1"><label class=s><input type=checkbox id=on> 禁止語に当たるものだけ</label></div><p id=msg class=s></p><div id=list></div>
+<script>const $=i=>document.getElementById(i),A=location.pathname.replace(/ocl$/,'');let L=[];
+try{$('pw').value=localStorage.getItem('orpw')||'';}catch(e){}
+const post=async(a,b)=>{const r=await fetch(A+a,{method:'POST',body:JSON.stringify(Object.assign({code:$('pw').value},b))});return r.json();};
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+function draw(){const q=$('q').value.trim().toLowerCase(),on=$('on').checked;const V=L.filter(x=>(!q||x.n.toLowerCase().includes(q))&&(!on||x.ng));
+ $('msg').textContent='クラン '+L.length+' 件（表示 '+V.length+' 件、禁止語に当たるもの '+L.filter(x=>x.ng).length+' 件）';
+ $('list').innerHTML=V.slice(0,400).map(x=>'<div class=r data-id="'+esc(x.id)+'"><div class=n>'+(x.ng?'<span class=ng>【禁止語】</span> ':'')+esc(x.n)+'<div class=s>'+x.c+'人'+(x.old?'　前の名前：'+esc(x.old):'')+'</div></div><input class=nn maxlength=12 placeholder="新しい名前（空でもよい）" style="flex:1 1 150px"><button class=b>名前を変える</button></div>').join('');}
+async function load(){$('msg').textContent='読み込んでいます…';const j=await post('ocll',{});if(!j.list){$('msg').textContent=j.err==='auth'?'合言葉が違います':'読み込めませんでした';return;}try{localStorage.setItem('orpw',$('pw').value);}catch(e){}L=j.list;draw();}
+$('go').onclick=load;$('q').oninput=draw;$('on').onchange=draw;
+$('list').onclick=async e=>{const b=e.target.closest('.b');if(!b)return;const row=b.closest('.r'),id=row.dataset.id,x=L.find(v=>v.id===id);
+ if(!b.dataset.sure){b.dataset.sure='1';b.textContent='本当に変える（もう一度押す）';b.className='b w';setTimeout(()=>{if(b.isConnected){delete b.dataset.sure;b.textContent='名前を変える';b.className='b';}},5000);return;}
+ b.disabled=true;const j=await post('ocln',{cid:id,name:row.querySelector('.nn').value});
+ if(j.ok){x.old=x.n;x.n=j.n;x.ng=0;draw();$('msg').textContent='「'+x.old+'」を「'+j.n+'」に変えました';}
+ else{b.disabled=false;$('msg').textContent=j.err==='taken'?'その名前はもう使われています':j.err==='name'?'その名前は使えません（2文字以上・禁止語なし）':j.err==='none'?'そのクランはもうありません':'変えられませんでした';}};
+</script>`;
+    return new Response(html, { headers: { ...h, "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
+  }
   if (req.method === "GET" && action === "orest") {
     const html = `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>データを戻す</title><style>body{font:16px system-ui;margin:16px;background:#151022;color:#fff}input,button{font:16px system-ui;padding:10px;border-radius:8px;border:1px solid #666;margin:4px 0;width:100%;box-sizing:border-box}button{background:#ffd23f;color:#222;font-weight:700;border:0}.c{background:#241a3a;border-radius:10px;padding:10px;margin:10px 0}.s{opacity:.75;font-size:13px}</style>
 <h2>データを控えに戻す</h2><input id=pw type=password placeholder="合言葉" autocomplete=current-password><input id=fid placeholder="フレンド番号（8けた）か名前"><button id=go>見る</button><p id=msg></p><div id=out></div><div class=c><b>まとめて直す</b><div class=s>1行に1人。合言葉を入れて「まとめて直す」を2回押すだけ。ジェムは前に送ってあれば送らない。レベル・バトルパスは今より上のときだけ上がる</div><textarea id=jb rows=5 style="width:100%;box-sizing:border-box;font:13px monospace;background:#151022;color:#fff;border:1px solid #666;border-radius:8px;padding:8px">81227103 bp=10 give=rk:87,rk:98   # A-TP：バトルパス10段、オールラウンドEXとゴールデンフランク\n94485881 lv=26 gem=300 give=rk:65,sh:18,hd:7,ch:frank   # たくまっこり\n43962993 rt=64   # る：切断の負け2試合分</textarea><button id=jgo>まとめて直す</button><div id=jo class=s></div></div><div class=c><b>まとめて見る（データが消えた報告）</b><div class=s>1行に1人（フレンド番号）。今のデータと控えを並べ、控えの方が多いときだけ「戻す」ボタンが出ます。見るだけでは何も変わりません。戻すと今のデータは控えBに移ります</div><textarea id=ml rows=6 style="width:100%;box-sizing:border-box;font:13px monospace;background:#151022;color:#fff;border:1px solid #666;border-radius:8px;padding:8px">16249126 報告41・37・32\n25866399 報告38\n48309924 報告33\n30521551 報告24\n71779237 報告20\n81227103 報告19\n93509295 報告8\n69880591 報告27\n49934593 報告27の人が挙げた番号\n44161343 報告25\n97031929 報告25の人の別番号\n98644835 報告11\n45156183 報告31\n62711292 報告9\n45728580 報告12</textarea><button id=mgo>まとめて見る</button><div id=mo></div></div>
@@ -1063,6 +1085,20 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     await st.put("a:" + a.id, a);
     const L = (await st.get("seahold")) || []; L.push({ t: now, id: a.id, cc: String(b.cc || "?"), pack: String(b.pack || ""), ch: String(b.ch || ""), sub: String(b.sub || ""), live: !!b.live });
     await st.put("seahold", L.slice(-200)); return J({ ok: 1 });
+  }
+  if (action === "ocll" || action === "ocln") {   // 持ち主：クランの一覧／クランの名前を運営が変える（不適切な名前の対応）
+    const cd = String(b.code || "").trim().toLowerCase(), d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ss-owner:" + cd));
+    if (!cd || [...new Uint8Array(d)].map(x => x.toString(16).padStart(2, "0")).join("") !== MAIL_OWNH) { await new Promise(r => setTimeout(r, 300)); return J({ err: "auth" }, 401); }
+    const I = (await st.get("clidx")) || {};
+    if (action === "ocll") return J({ list: Object.entries(I).map(([id, v]) => ({ id, n: String(v[0] || ""), c: v[1] | 0, ng: ngBad(v[0]) ? 1 : 0 })).sort((x, y) => y.ng - x.ng || y.c - x.c) });
+    const c = await st.get("cl:" + String(b.cid || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 12)); if (!c) return J({ err: "none" }, 404);
+    const taken = n => Object.entries(I).some(([k, v]) => k !== c.id && String(v[0]).toLowerCase() === n.toLowerCase());
+    let n = String(b.name || "").replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, 12);
+    if (n) { if (n.length < 2 || ngBad(n)) return J({ err: "name" }, 400); if (taken(n)) return J({ err: "taken" }, 409); }
+    else { do { n = "クラン" + rnd(4, "0123456789"); } while (taken(n)); }
+    c.nfx = { t: now, old: c.n }; c.n = n; c.nt = now;   // nt＝リーダーが名前を変えた時刻と同じ欄。24時間は変えられない
+    await st.put("cl:" + c.id, c); if (I[c.id]) { I[c.id][0] = n; await st.put("clidx", I); }
+    return J({ ok: 1, n });
   }
   if (action === "clreps") {   // 持ち主：クランのチャットの通報の一覧
     const c = String(b.code || "").trim().toLowerCase(), d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ss-owner:" + c));
