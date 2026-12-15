@@ -161,7 +161,7 @@ async function sha(s) { const b = new Uint8Array(await crypto.subtle.digest("SHA
 function rnd(n, a) { const r = crypto.getRandomValues(new Uint8Array(n)); let s = ""; for (const x of r) s += a[x % a.length]; return s; }
 const ID_A = "abcdefghijkmnopqrstuvwxyz23456789", CODE_A = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 /* 名前の禁止ワード（暴言・下ネタ・差別など）。正規化してから部分一致で見る */
-const NG_W="しね,ころす,ぶっころ,だまれ,くたばれ,ざこ,きも,きめえ,ころしてやる,きえろ,うざ,うぜ,きもい,きしょい,ばか,あほ,まぬけ,ぶす,でぶ,くそ,ごみくず,くずやろう,きちがい,がいじ,つんぼ,めくら,かたわ,しなじん,ちゃんころ,にが,ちんこ,ちんぽ,ちんちん,まんこ,ちくび,おっぱい,せっくす,おなに,せんずり,ふぇら,くんに,ぱいずり,なかだし,やりまん,やりちん,びっち,ぺにす,れいぷ,ごうかん,ちかん,うんこ,うんち,ちんかす,まんかす,ぼっき,しゃせい,せいし,ばいしゅん,へんたい,fuck,fuk,shit,bitch,dick,cock,pussy,cunt,nigger,nigga,faggot,whore,slut,asshole,bastard,retard,porn,penis,vagina,rape,sex,kuso,unko,unchi,chinko,chinpo,manko,oppai,kimoi,uzai,baka,ahou,shine,死ね,消えろ,雑魚,氏ね,殺す,殺し,糞,屑,池沼,基地外,気違い,支那,強姦,痴漢,射精,勃起,陰茎,膣,精子,売春,淫,犯す,乳首,変態,障害者,知恵遅れ,おっぱ,勃ち,おちん,おまん,けつあな,けつのあな,珍古,ちん棒,ちんぼう,ぽこちん,がちいき,ぺにばん,梅毒,ばいどく,ダウン症,だうんしょう,しょうがいず,しょうがいじ".split(",");
+const NG_W="しね,ころす,ぶっころ,だまれ,くたばれ,ざこ,きも,きめえ,ころしてやる,きえろ,うざ,うぜ,きもい,きしょい,ばか,あほ,まぬけ,ぶす,でぶ,くそ,ごみくず,くずやろう,きちがい,がいじ,つんぼ,めくら,かたわ,しなじん,ちゃんころ,にが,ちんこ,ちんぽ,ちんちん,まんこ,ちくび,おっぱい,せっくす,おなに,せんずり,ふぇら,くんに,ぱいずり,なかだし,やりまん,やりちん,びっち,ぺにす,れいぷ,ごうかん,ちかん,うんこ,うんち,ちんかす,まんかす,ぼっき,しゃせい,せいし,ばいしゅん,へんたい,fuck,fuk,shit,bitch,dick,cock,pussy,cunt,nigger,nigga,faggot,whore,slut,asshole,bastard,retard,porn,penis,vagina,rape,sex,kuso,unko,unchi,chinko,chinpo,manko,oppai,kimoi,uzai,baka,ahou,shine,死ね,消えろ,雑魚,氏ね,殺す,殺し,糞,屑,池沼,基地外,気違い,支那,強姦,痴漢,射精,勃起,陰茎,膣,精子,売春,淫,犯す,乳首,変態,障害者,知恵遅れ,おっぱ,勃ち,おちん,おまん,けつあな,けつのあな,珍古,ちん棒,ちんぼう,ぽこちん,がちいき,ダウン症,だうんしょう,しょうがいず,しょうがいじ".split(",");
 const NG_OK="きもの,きもも,ざこば,きもち,きもだめし,きもいり,きもつたま,しねま,すしね,ましね,しねん,ばかんす,あほうどり,きくそ,ぶすけ,にがて,にがい,にがお,にがう,ちかんせ,せいしゅん,せいしき,せいしん,せいしつ,shinee,sunshine,moonshine,essex,sussex,sexy,おまんじゅう,おまんじゆう,おちんぎん,たおちん".split(",");
 function ngNorm(s){s=String(s||"").normalize("NFKC").toLowerCase();
  s=s.replace(/[ァ-ヶ]/g,c=>String.fromCharCode(c.charCodeAt(0)-0x60));
@@ -1409,7 +1409,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const dropC = async c => { await st.delete("cl:" + c.id); await st.delete("clc:" + c.id); const I = (await st.get("clidx")) || {}; delete I[c.id]; await st.put("clidx", I); };
     // 12/15：不適切な名前のクラン（差別・下ネタ）を、運営が仮の名前に変える。1回だけ動く。名前がその時のままのクランだけ変える。
     // リーダーはすぐ付け直せる（nt を 0 にする）。クランの画面の上の「固定のお知らせ」に運営からの知らせを出す。
-    const CL_FIX = { ziihytst: "ダウン症対策クラブ", utc5999f: "国枝の集い♿️", tm4a335b: "CFK|ショウガイズ", n93v9re4: "おっぱ部", ketmi7sd: "おっぱびー", "8tnpkrcd": "俺等ソーセージは勃ちあが", xbfdacfu: "Chimpのち◯こ", xmdqi3a8: "皆のおちん", "4soafu3e": "たくまのけつあな", "72b6uuem": "珍古", "2dqwbdvh": "MANMANのおまんまん", "32pfr6nr": "おまん国際空港", "9vstqbmi": "ガチイキゲーミング", "2e9fah39": "う⭕️こ", vvye9wu6: "ビッグバンペニバン", "8ktw8b3p": "よこちゅかチン棒軍", "3w5sq2zm": "長岡ポコチン", "5mk6vkyo": "小田原高校ポコチン部", fub6qpqe: "EDの一族", "7npkpo3s": "梅poisonトレポネー", b2ipttnh: "tinzamu" };
+    const CL_FIX = { ziihytst: "ダウン症対策クラブ", utc5999f: "国枝の集い♿️", tm4a335b: "CFK|ショウガイズ", n93v9re4: "おっぱ部", ketmi7sd: "おっぱびー", "8tnpkrcd": "俺等ソーセージは勃ちあが", xbfdacfu: "Chimpのち◯こ", xmdqi3a8: "皆のおちん", "4soafu3e": "たくまのけつあな", "72b6uuem": "珍古", "2dqwbdvh": "MANMANのおまんまん", "32pfr6nr": "おまん国際空港", "9vstqbmi": "ガチイキゲーミング", "2e9fah39": "う⭕️こ", "8ktw8b3p": "よこちゅかチン棒軍", "3w5sq2zm": "長岡ポコチン", "5mk6vkyo": "小田原高校ポコチン部", fub6qpqe: "EDの一族", b2ipttnh: "tinzamu" };
     if (!(await st.get("clfix1"))) {
       await st.put("clfix1", now); const I = (await st.get("clidx")) || {}; let n9 = 0;
       for (const [id, old] of Object.entries(CL_FIX)) {
@@ -1417,6 +1417,17 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
         let n; do { n = "クラン" + rnd(4, "0123456789"); } while (Object.values(I).some(v => v[0] === n));
         x.nfx = { t: now, old }; x.n = n; x.nt = 0; x.pin = { nm: "運営", m: CL_FIX_MSG, t: now };
         await st.put("cl:" + id, x); if (I[id]) I[id][0] = n; n9++;
+      }
+      if (n9) await st.put("clidx", I);
+    }
+    // 12/15：上の直しのうち2件は、不適切かどうかまだ決まっていないので元の名前に戻す。1回だけ動く。リーダーが自分で付け直した後なら触らない。
+    if (!(await st.get("clfix2"))) {
+      await st.put("clfix2", now); const I = (await st.get("clidx")) || {}; let n9 = 0;
+      for (const [id, old] of Object.entries({ vvye9wu6: "ビッグバンペニバン", "7npkpo3s": "梅poisonトレポネー" })) {
+        const x = await st.get("cl:" + id); if (!x || !x.nfx || x.nfx.old !== old || !/^クラン\d{4}$/.test(x.n)) continue;
+        if (Object.entries(I).some(([k, v]) => k !== id && v[0] === old)) continue;
+        x.n = old; delete x.nfx; if (x.pin && x.pin.nm === "運営" && x.pin.m === CL_FIX_MSG) delete x.pin;
+        await st.put("cl:" + id, x); if (I[id]) I[id][0] = old; n9++;
       }
       if (n9) await st.put("clidx", I);
     }
