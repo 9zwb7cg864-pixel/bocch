@@ -161,8 +161,8 @@ async function sha(s) { const b = new Uint8Array(await crypto.subtle.digest("SHA
 function rnd(n, a) { const r = crypto.getRandomValues(new Uint8Array(n)); let s = ""; for (const x of r) s += a[x % a.length]; return s; }
 const ID_A = "abcdefghijkmnopqrstuvwxyz23456789", CODE_A = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 /* 名前の禁止ワード（暴言・下ネタ・差別など）。正規化してから部分一致で見る */
-const NG_W="しね,ころす,ぶっころ,だまれ,くたばれ,ざこ,きも,きめえ,ころしてやる,きえろ,うざ,うぜ,きもい,きしょい,ばか,あほ,まぬけ,ぶす,でぶ,くそ,ごみくず,くずやろう,きちがい,がいじ,つんぼ,めくら,かたわ,しなじん,ちゃんころ,にが,ちんこ,ちんぽ,ちんちん,まんこ,ちくび,おっぱい,せっくす,おなに,せんずり,ふぇら,くんに,ぱいずり,なかだし,やりまん,やりちん,びっち,ぺにす,れいぷ,ごうかん,ちかん,うんこ,うんち,ちんかす,まんかす,ぼっき,しゃせい,せいし,ばいしゅん,へんたい,fuck,fuk,shit,bitch,dick,cock,pussy,cunt,nigger,nigga,faggot,whore,slut,asshole,bastard,retard,porn,penis,vagina,rape,sex,kuso,unko,unchi,chinko,chinpo,manko,oppai,kimoi,uzai,baka,ahou,shine,死ね,消えろ,雑魚,氏ね,殺す,殺し,糞,屑,池沼,基地外,気違い,支那,強姦,痴漢,射精,勃起,陰茎,膣,精子,売春,淫,犯す,乳首,変態,障害者,知恵遅れ".split(",");
-const NG_OK="きもの,きもも,ざこば,きもち,きもだめし,きもいり,きもつたま,しねま,すしね,ましね,しねん,ばかんす,あほうどり,きくそ,ぶすけ,にがて,にがい,にがお,にがう,ちかんせ,せいしゅん,せいしき,せいしん,せいしつ,shinee,sunshine,moonshine,essex,sussex,sexy".split(",");
+const NG_W="しね,ころす,ぶっころ,だまれ,くたばれ,ざこ,きも,きめえ,ころしてやる,きえろ,うざ,うぜ,きもい,きしょい,ばか,あほ,まぬけ,ぶす,でぶ,くそ,ごみくず,くずやろう,きちがい,がいじ,つんぼ,めくら,かたわ,しなじん,ちゃんころ,にが,ちんこ,ちんぽ,ちんちん,まんこ,ちくび,おっぱい,せっくす,おなに,せんずり,ふぇら,くんに,ぱいずり,なかだし,やりまん,やりちん,びっち,ぺにす,れいぷ,ごうかん,ちかん,うんこ,うんち,ちんかす,まんかす,ぼっき,しゃせい,せいし,ばいしゅん,へんたい,fuck,fuk,shit,bitch,dick,cock,pussy,cunt,nigger,nigga,faggot,whore,slut,asshole,bastard,retard,porn,penis,vagina,rape,sex,kuso,unko,unchi,chinko,chinpo,manko,oppai,kimoi,uzai,baka,ahou,shine,死ね,消えろ,雑魚,氏ね,殺す,殺し,糞,屑,池沼,基地外,気違い,支那,強姦,痴漢,射精,勃起,陰茎,膣,精子,売春,淫,犯す,乳首,変態,障害者,知恵遅れ,おっぱ,勃ち,おちん,おまん,けつあな,けつのあな,珍古,ちん棒,ちんぼう,ぽこちん,がちいき,ぺにばん,梅毒,ばいどく,ダウン症,だうんしょう,しょうがいず,しょうがいじ".split(",");
+const NG_OK="きもの,きもも,ざこば,きもち,きもだめし,きもいり,きもつたま,しねま,すしね,ましね,しねん,ばかんす,あほうどり,きくそ,ぶすけ,にがて,にがい,にがお,にがう,ちかんせ,せいしゅん,せいしき,せいしん,せいしつ,shinee,sunshine,moonshine,essex,sussex,sexy,おまんじゅう,おまんじゆう,おちんぎん,たおちん".split(",");
 function ngNorm(s){s=String(s||"").normalize("NFKC").toLowerCase();
  s=s.replace(/[ァ-ヶ]/g,c=>String.fromCharCode(c.charCodeAt(0)-0x60));
  s=s.replace(/[ぁぃぅぇぉっゃゅょゎ]/g,c=>({"ぁ":"あ","ぃ":"い","ぅ":"う","ぇ":"え","ぉ":"お","っ":"つ","ゃ":"や","ゅ":"ゆ","ょ":"よ","ゎ":"わ"})[c]);
@@ -411,6 +411,7 @@ const OMAIL_BO = "いつもSausage Smashで遊んでいただき、ありがと�
 //           u:リンク先, ul:リンクのボタンの文字, p:{ max:1人が選べる数, show:途中の票数を見せるなら1, o:[[鍵,名前,説明], …] }（p があれば投票） }
 // 投票の票は bnc:<id> に鍵ごとの数、アカウントの a.bn[<id>] に自分が選んだ鍵。締め切りまで変えられる。id は英数字で、使い回さない。
 export const BNS = [];
+const CL_FIX_MSG = "クラン名が利用の決まりに合わなかったため、運営が仮の名前に変えました。リーダーの方は、設定から新しい名前を付けてください。";
 const bnAct = now => BNS.filter(x => x && x.id && now >= (x.t0 | 0) && now < (x.t1 | 0));
 const bnView = (a, now) => bnAct(now).map(x => ({ id: x.id, e: x.t1 | 0, c: x.c || null, t: x.t || "", s: x.s || "", h: x.h || x.t || "", b: x.b || [], u: x.u || "", ul: x.ul || "",
   p: x.p ? { max: x.p.max | 0 || 1, show: x.p.show ? 1 : 0, o: x.p.o || [] } : null, my: x.p ? ((a.bn && a.bn[x.id]) || []) : null }));
@@ -574,7 +575,7 @@ $('go').disabled=true;$('msg').textContent='送っています…';try{const r=a
   }
   if (req.method === "GET" && action === "ocl") {   // 持ち主：クランの名前を運営が変えるページ（不適切な名前の対応）
     const html = `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>クランの名前を変える</title><style>body{font:15px system-ui;margin:14px;background:#151022;color:#fff}input,button{font:15px system-ui;padding:9px;border-radius:8px;border:1px solid #666;box-sizing:border-box}button{background:#ffd23f;color:#222;font-weight:700;border:0}.r{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid #3a3350}.n{flex:1 1 150px;font-weight:700;word-break:break-all}.s{font-size:12px;color:#b9b0d8}.ng{color:#ff8a8a}.w{background:#ff6b6b;color:#fff}</style>
-<h2>クランの名前を変える</h2><p class=s>名前を変えると、そのクランのリーダーは24時間、名前を変えられません。新しい名前を空のままにすると「クラン＋数字」になります。</p>
+<h2>クランの名前を変える</h2><p class=s>名前を変えると、クランの画面の上に「運営が仮の名前に変えました。リーダーは新しい名前を付けてください」と出ます。リーダーはすぐ付け直せます。新しい名前を空のままにすると「クラン＋数字」になります。</p>
 <div class=r><input id=pw type=password placeholder="合言葉" autocomplete=current-password style="flex:1"><button id=go>一覧を読み込む</button></div>
 <div class=r><input id=q placeholder="名前でしぼる" style="flex:1"><label class=s><input type=checkbox id=on> 禁止語に当たるものだけ</label></div><p id=msg class=s></p><div id=list></div>
 <script>const $=i=>document.getElementById(i),A=location.pathname.replace(/ocl$/,'');let L=[];
@@ -1096,7 +1097,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     let n = String(b.name || "").replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, 12);
     if (n) { if (n.length < 2 || ngBad(n)) return J({ err: "name" }, 400); if (taken(n)) return J({ err: "taken" }, 409); }
     else { do { n = "クラン" + rnd(4, "0123456789"); } while (taken(n)); }
-    c.nfx = { t: now, old: c.n }; c.n = n; c.nt = now;   // nt＝リーダーが名前を変えた時刻と同じ欄。24時間は変えられない
+    c.nfx = { t: now, old: c.n }; c.n = n; c.nt = 0; c.pin = { nm: "運営", m: CL_FIX_MSG, t: now };   // リーダーはすぐ付け直せる。クランの画面の上に運営からの知らせを出す
     await st.put("cl:" + c.id, c); if (I[c.id]) { I[c.id][0] = n; await st.put("clidx", I); }
     return J({ ok: 1, n });
   }
@@ -1406,6 +1407,19 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       const I = (await st.get("clidx")) || {}; I[c.id] = [c.n, c.mem.length, c.jm, c.em, c.rs, c.rq | 0]; await st.put("clidx", I);
     };
     const dropC = async c => { await st.delete("cl:" + c.id); await st.delete("clc:" + c.id); const I = (await st.get("clidx")) || {}; delete I[c.id]; await st.put("clidx", I); };
+    // 12/15：不適切な名前のクラン（差別・下ネタ）を、運営が仮の名前に変える。1回だけ動く。名前がその時のままのクランだけ変える。
+    // リーダーはすぐ付け直せる（nt を 0 にする）。クランの画面の上の「固定のお知らせ」に運営からの知らせを出す。
+    const CL_FIX = { ziihytst: "ダウン症対策クラブ", utc5999f: "国枝の集い♿️", tm4a335b: "CFK|ショウガイズ", n93v9re4: "おっぱ部", ketmi7sd: "おっぱびー", "8tnpkrcd": "俺等ソーセージは勃ちあが", xbfdacfu: "Chimpのち◯こ", xmdqi3a8: "皆のおちん", "4soafu3e": "たくまのけつあな", "72b6uuem": "珍古", "2dqwbdvh": "MANMANのおまんまん", "32pfr6nr": "おまん国際空港", "9vstqbmi": "ガチイキゲーミング", "2e9fah39": "う⭕️こ", vvye9wu6: "ビッグバンペニバン", "8ktw8b3p": "よこちゅかチン棒軍", "3w5sq2zm": "長岡ポコチン", "5mk6vkyo": "小田原高校ポコチン部", fub6qpqe: "EDの一族", "7npkpo3s": "梅poisonトレポネー", b2ipttnh: "tinzamu" };
+    if (!(await st.get("clfix1"))) {
+      await st.put("clfix1", now); const I = (await st.get("clidx")) || {}; let n9 = 0;
+      for (const [id, old] of Object.entries(CL_FIX)) {
+        const x = await st.get("cl:" + id); if (!x || x.n !== old) continue;
+        let n; do { n = "クラン" + rnd(4, "0123456789"); } while (Object.values(I).some(v => v[0] === n));
+        x.nfx = { t: now, old }; x.n = n; x.nt = 0; x.pin = { nm: "運営", m: CL_FIX_MSG, t: now };
+        await st.put("cl:" + id, x); if (I[id]) I[id][0] = n; n9++;
+      }
+      if (n9) await st.put("clidx", I);
+    }
     let c = a.cl ? await st.get("cl:" + a.cl) : null;
     if (a.cl && (!c || !c.mem.some(m => m.id === a.id))) { delete a.cl; c = null; await st.put("a:" + a.id, a); }
     const me = c ? c.mem.find(m => m.id === a.id) : null; let role = me ? me.r : -1;
@@ -1461,7 +1475,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     }
     if (action === "cl_new") {
       if (c) return J({ err: "in" }, 409);
-      const n = cs(b.name, 12); if (n.length < 2 || ngBad(n)) return J({ err: "name" }, 400);
+      const n = cs(b.name, 12); if (n.length < 2 || ngBad(n) || /[◯○〇⭕]/.test(n)) return J({ err: "name" }, 400);   // 丸の伏せ字（ち◯こ など）は、クラン名では使えない
       const I = (await st.get("clidx")) || {}; if (Object.values(I).some(v => v[0].toLowerCase() === n.toLowerCase())) return J({ err: "taken" }, 409);
       if ((a.gem | 0) < COST) return J({ err: "gem", need: COST - (a.gem | 0) }, 402);
       let id; do { id = rnd(8, ID_A); } while (await st.get("cl:" + id));
@@ -1559,7 +1573,7 @@ await dropReq(a.clq, t.id);
       if (role !== 2) return J({ err: "role" }, 403);
       if (b.ds != null) { const ds = cs(b.ds, 100); if (ngBad(ds)) return J({ err: "ds" }, 400); c.ds = ds; }
       if (b.name != null && cs(b.name, 12) !== c.n) {   // クラン名を変える（リーダーだけ。名前の決まりは作るときと同じ。1日1回まで）
-        const n = cs(b.name, 12); if (n.length < 2 || ngBad(n)) return J({ err: "name" }, 400);
+        const n = cs(b.name, 12); if (n.length < 2 || ngBad(n) || /[◯○〇⭕]/.test(n)) return J({ err: "name" }, 400);   // 丸の伏せ字（ち◯こ など）は、クラン名では使えない
         const I = (await st.get("clidx")) || {}; if (Object.entries(I).some(([k, v]) => k !== c.id && v[0].toLowerCase() === n.toLowerCase())) return J({ err: "taken" }, 409);
         if (c.nt && now - c.nt < 86400) return J({ err: "nwait", left: 86400 - (now - c.nt) }, 429);
         c.n = n; c.nt = now;
