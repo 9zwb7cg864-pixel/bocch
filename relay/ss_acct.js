@@ -202,7 +202,11 @@ async function sysmList(st, m, now) {   // 対象者の一覧（出した瞬間�
 const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
-const SRV_VER = "12/14-t1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/15-w1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+// 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
+// 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
+// gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
+const ffWhy = y => { const s = String(y || ""); return /gap|stopped|nohb/.test(s) ? "gap" : /away/.test(s) ? "away" : /^done/.test(s) ? "done" : /^score/.test(s) ? "score" : ""; };
 const RHB = new Map();   // 対戦中の合図：試合の番号 → { アカウント: { t: 最後に届いた時刻, g: 途切れに気づいた時刻 } }（メモリだけ）
 const SQ = new Map(), SQM = new Map(), SQT = new Map();   // シングルスのランダムマッチの列：待っている人、決まった組み合わせ、待ち始めた時刻（メモリだけ）
 const DQ = new Map(), DQM = new Map();   // ダブルスのランダムマッチ：待っている人と、決まった組み合わせ（メモリだけ）   // オンライン表示・預かりの有無（メモリだけ）
@@ -1898,7 +1902,7 @@ await dropReq(a.clq, t.id);
     const m = String(b.m || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 24), k = "rf:" + m, r = await st.get(k);
     if (!r || !r.b || (r.a !== a.id && r.b !== a.id) || now - r.t > 3600) return J({ err: "no" }, 404);
     if (r.v) return J({ ...view(a, now, CC), void: 1 });
-    if (r.w) return J({ ...view(a, now, CC), d: r.w === a.id ? r.d : r.p === a.id ? 0 : -r.d, prot: r.p === a.id ? 1 : 0, cap: r.d ? 0 : 1 });
+    if (r.w) return J({ ...view(a, now, CC), d: r.w === a.id ? r.d : r.p === a.id ? 0 : -r.d, prot: r.p === a.id ? 1 : 0, cap: r.d ? 0 : 1, why: ffWhy(r.y) });
     // どちらが抜けたかは、申し出の早さではなく「サーバーへの合図（rhb、5秒おき）が途切れていたか」で決める。
     // 回線を切った側は、その間サーバーにも合図を送れない。切られた側は送り続けている
     const hb = RHB.get(m) || {}, stale = x => !!x && now - x.t > 12, oid = r.a === a.id ? r.b : r.a;   // 「切った」のは、いま合図が止まっている人だけ（過去の一瞬の途切れや、サーバーの入れかえで記録が消えたことでは決めない）
@@ -1919,7 +1923,7 @@ await dropReq(a.clq, t.id);
     const gap = x => !!x && !!x.g && now - x.g <= 25;   // 少し前まで、合図が12秒より長く止まっていた
     // どちらが切ったか分からない時（両方ともサーバーとはつながっている／記録が無い）は、無効にせず、その時の点数で決める。
     // 少し待って（相手の合図が途切れれば、ふつうに相手の負け）、16秒たっても分からなければ：点数が上の側の勝ち、同点ならサーブ権を持っていた側の勝ち
-    let wid = a.id, lid = oid, prot = 0;
+    let wid = a.id, lid = oid, prot = 0, y = "";   // y：どの道で決まったか（12/15）。記録（rf の y・e）に残し、画面に出す理由（why）のもとにする
     // 画面を離れていた側（別のタブに移った・画面が止まっていた）は、サーバーへの合図が届いていても「切った側」にする。両方とも離れていた時は、これまでどおり点数で決める
     const away = x => !!x && !!x.aw && now - x.aw.t <= 12, opAway = away(hb[oid]) && !away(hb[a.id]), meAway = away(hb[a.id]) && !away(hb[oid]) && !!hb[oid] && !stale(hb[oid]);
     const opGap = gap(hb[oid]) && !gap(hb[a.id]), meGap = gap(hb[a.id]) && !gap(hb[oid]) && !!hb[oid] && !stale(hb[oid]);   // 合図が止まっていた側は、戻ってきても「切った側」（両方とも止まっていた時は点数で決める）
@@ -1932,8 +1936,8 @@ await dropReq(a.clq, t.id);
     // 相手の合図が止まっていても、申し出た人も少し前まで止まっていた時（両方とも途切れた）は、すぐには決めない。16秒待っても相手が戻らなければ相手の負け、戻ってくれば点数で決める
     const stCut = stale(hb[oid]) && (!gap(hb[a.id]) || (!!r.c && r.c.id === a.id && now - r.c.t >= 16));
     const opCut = !done && (stCut || opAway || opGap || (!hb[oid] && hb[a.id] && r.c && r.c.id === a.id && now - r.c.t >= 16));   // 相手の合図が止まっている／16秒待っても相手の記録だけ無い（相手がもう結果を送っていれば、切ったとはみなさない）
-    if (rq !== null) { if (!rq) { wid = oid; lid = a.id; } await ffc(rq ? "done_win" : "done_lose"); await st.delete("rm:" + m); }
-    else if (!opCut && (meAway || meGap)) { wid = oid; lid = a.id; await ffc(meAway ? "lose_away" : "lose_gap"); }
+    if (rq !== null) { if (!rq) { wid = oid; lid = a.id; } y = rq ? "done_win" : "done_lose"; await ffc(y); await st.delete("rm:" + m); }
+    else if (!opCut && (meAway || meGap)) { wid = oid; lid = a.id; y = meAway ? "lose_away" : "lose_gap"; await ffc(y); }
     else if (!opCut) {
       if (!r.c || r.c.id !== a.id) { if (!r.c) { r.c = { id: a.id, t: now }; await st.put(k, r); } return J({ wait: 1 }); }
       if (now - r.c.t < 16) return J({ wait: 1 });
@@ -1943,8 +1947,8 @@ await dropReq(a.clq, t.id);
       if (!sc) { r.v = 1; await st.put(k, r); await ffc("void_noinfo"); return J({ ...view(a, now, CC), void: 1 }); }   // 点数がどこにも無い（まず起きない）
       const aw = sc.my > sc.op || (sc.my === sc.op && sc.sv);
       if (!aw) { wid = oid; lid = a.id; } prot = 1;   // どちらが切ったか分からない時は、点数が下だった側もレートは減らさない（残った側を守る。他の対戦ゲームと同じ）
-      await ffc(sc.my === sc.op ? "score_serve" : "score");
-    } else await ffc(!hb[oid] ? "win_nohb" : stale(hb[oid]) ? "win_stopped" : opAway ? "win_away" : "win_gap");
+      y = sc.my === sc.op ? "score_serve" : "score"; await ffc(y);
+    } else { y = !hb[oid] ? "win_nohb" : stale(hb[oid]) ? "win_stopped" : opAway ? "win_away" : "win_gap"; await ffc(y); }
     const o = await st.get("a:" + oid);
     if (!o) return J({ err: "no op" }, 404);
     season(o, now);
@@ -1963,9 +1967,9 @@ await dropReq(a.clq, t.id);
     const ks = Object.keys(lb); if (ks.length > 1600) { ks.sort((p, q) => lb[q][0] - lb[p][0]).slice(1500).forEach(kk => delete lb[kk]); }
     await st.put(lk, lb);
     await susNote(st, day, W_, L_, fpn + 1, now);
-    r.w = wid; r.d = d; if (prot) r.p = lid; await st.put(k, r);
+    r.w = wid; r.d = d; if (prot) r.p = lid; r.y = y; r.e = now; await st.put(k, r);   // y・e：決まった道と時刻（あとから「なぜ負けになったか」を記録で答えられるように）
     await st.put("a:" + o.id, o); await st.put("a:" + a.id, a);
-    return J({ ...view(a, now, CC), d: wid === a.id ? d : prot ? 0 : -d, prot });
+    return J({ ...view(a, now, CC), d: wid === a.id ? d : prot ? 0 : -d, prot, why: ffWhy(y) });
   }
   if (action === "rate") {
     const m = String(b.m || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 24), op = String(b.op || "").slice(0, 20); let win = !!b.win;
