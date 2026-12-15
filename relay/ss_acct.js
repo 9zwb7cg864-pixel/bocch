@@ -1386,9 +1386,10 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       // 持ち主のスマホへの通知（ntfy）。設定 IAP_NTFY_TOPIC がある時だけ。中身は品物と値段だけ（名前は載せない）
       if (env.IAP_NTFY_TOPIC) {
         const yen = n => "¥" + (n | 0).toLocaleString("en-US"), real = L.filter(x => !x.sb && jstMon(x.t) === jstMon(now));
+        const net = n => Math.floor(n * 0.85), msum = real.reduce((v, x) => v + (x.yen | 0), 0);   // 手取りの目安：Apple の手数料 15%（App Store Small Business Program）を引いた額
         const w = fetch("https://ntfy.sh/", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ topic: String(env.IAP_NTFY_TOPIC).trim(),
           title: sb ? "テスト購入（お金は動いていません）" : "iPhone で課金がありました", tags: [sb ? "test_tube" : "moneybag"],
-          message: (P.bpu ? "バトルパスのアップグレード" : "ジェム" + P.gem + "個") + "　" + yen(P.yen) + (sb ? "" : "\n今月：" + real.length + "件　" + yen(real.reduce((v, x) => v + (x.yen | 0), 0))),
+          message: (P.bpu ? "バトルパスのアップグレード" : "ジェム" + P.gem + "個") + "　" + yen(P.yen) + (sb ? "" : "（手取り 約" + yen(net(P.yen)) + "）\n今月：" + real.length + "件　" + yen(msum) + "（手取り 約" + yen(net(msum)) + "）"),
           click: "https://sausagesmash.com/sales/" }) }).catch(() => {});
         if (obj.ctx.waitUntil) obj.ctx.waitUntil(w);
       }
