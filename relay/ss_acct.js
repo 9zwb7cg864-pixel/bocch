@@ -222,7 +222,7 @@ async function sysmList(st, m, now) {   // 対象者の一覧（出した瞬間�
 const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
-const SRV_VER = "12/17-x19";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/17-x20";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -1916,6 +1916,8 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     a.urd.n++; await st.put("a:" + a.id, a); return J({ ok: 1 });
   }
   if (action === "adel") {   // 本人がアカウントを削除する（App Storeの決まり）。クラン・ランキングからも外す。買った記録だけは帳簿のために残す
+    // 12/17：自動更新が残っている月パスがあると、削除した後も請求が続く。先に解約してもらう（解約済みで期限まで残っているだけなら消せる）
+    if (a.pass && a.pass.sub && a.pass.end > now && a.pass.st !== "canceled" && !a.pass.cancel) return J({ err: "pass", end: a.pass.end | 0 }, 409);
     if (a.cl) { const c = await st.get("cl:" + a.cl); if (c && Array.isArray(c.mem)) { const me = c.mem.find(m => m.id === a.id); c.mem = c.mem.filter(m => m.id !== a.id);
       const I = (await st.get("clidx")) || {};
       if (!c.mem.length) { await st.delete("cl:" + c.id); await st.delete("clc:" + c.id); delete I[c.id]; }
