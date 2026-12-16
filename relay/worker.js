@@ -1,3 +1,4 @@
+import { checkPass, digest } from "./security.js";
 // bocch 中継サーバー（クラウドフレア ワーカー＋Durable Object）
 // 部屋・ロビー・観戦一覧の「話題」ごとに1つのオブジェクトが、直近12時間のメッセージを保存して配る。
 //   POST /<話題>                       … メッセージを送る（本文はそのまま保存）
@@ -360,7 +361,8 @@ export class Topic extends DurableObject {
       return J([...m.values()]);
     }
     if ((action === "post" || action === "del") && req.method === "POST") {
-      if (!(await this.passOk(req))) { await new Promise(r => setTimeout(r, 800)); return new Response("forbidden\n", { status: 401, headers: h }); }
+      const status = await this.passStatus(req);
+      if (status !== 200) return new Response("forbidden\n", { status, headers: h });
       let b; try { b = JSON.parse(await req.text()); } catch (e) { return new Response("bad\n", { status: 400, headers: h }); }
       if (action === "del") { const id = String(b && b.id || ""); if (!/^n:\d{10}:[A-Za-z0-9]{12}$/.test(id)) return new Response("bad\n", { status: 400, headers: h }); await st.delete(id); return J({ ok: 1 }); }
       const title = String(b && b.title || "").trim().slice(0, 80), body = String(b && b.body || "").trim().slice(0, 2000), to = nmClean(b && b.to), fq = !!(b && b.fq && to);
@@ -438,7 +440,8 @@ export class Topic extends DurableObject {
       return J({ ...pub(p), blocks: p.blocks.map(x => x.k === "b" ? { k: "b", pos: x.pos, mv: x.mv, ar: x.ar || [], dt: x.dt || [], mk: x.mk || [], pair: !!x.pair } : { k: x.k }) });
     }
     if (action === "pq" || action === "prev") {
-      if (!(await this.passOk(req))) { await new Promise(r => setTimeout(r, 800)); return new Response("forbidden\n", { status: 401, headers: h }); }
+      const status = await this.passStatus(req);
+      if (status !== 200) return new Response("forbidden\n", { status, headers: h });
       if (action === "pq" && req.method === "GET") {
         const q = [...(await st.list({ prefix: "p:" })).values()].filter(p => p.st === "q").sort((a, b) => a.t - b.t);
         // 日本語以外は確認しやすいように日本語訳を付ける（保存はしない）
@@ -591,47 +594,82 @@ export class Topic extends DurableObject {
       // Sausage Smash の支払い（支払いリンクで見分ける）は、ss-v1-acct に回す
       {
         const ss = this.env.TOPIC.get(this.env.TOPIC.idFromName("ss-v1-acct"));
-        const call = (a, body) => ss.fetch(new Request("https://relay/ss-v1-acct/" + a, { method: "POST", headers: { "X-In": env.STRIPE_WEBHOOK_SECRET }, body: JSON.stringify(body) }));
-        // 半額（東南アジア）のリンク：カードの発行国を確かめる（国は charge.succeeded の知らせに入っている。2つの知らせはどちらが先に来てもよい）。
-        // 対象外の国なら、ジェム・月パスは渡さずに保留にする（持ち主が確かめて返金する）
-        const seaDone = async (inf, cc, ch) => {
-          if (cc && !SEA_CC.includes(cc)) { await call("rfn", { id: inf.id, cc, pack: inf.pack, ch, sub: inf.sub || "", live: inf.live }); return; }
-          if (inf.sub) await call("credit", { id: inf.id, ev: inf.ev, pass: { sub: inf.sub, st: "active", end: now + 31 * 86400 }, pay: 1, sea: 1, live: inf.live });
-          else await call("credit", { id: inf.id, ev: "cs:" + inf.cs, pack: inf.pack, sea: 1, live: inf.live });
+        // 内部の付与に失敗したら通知を再送してもらう。応答が読めない時も成功扱いしない。
+        const call = async (action, body) => {
+          try {
+            const r = await ss.fetch(new Request("https://relay/ss-v1-acct/" + action, { method: "POST", headers: { "X-In": env.STRIPE_WEBHOOK_SECRET }, body: JSON.stringify(body) }));
+            if (!r.ok) return null;
+            const result = await r.json();
+            return action === "bysub" ? (typeof result?.id === "string" ? result : null) : (result?.ok === 1 ? result : null);
+          } catch { return null; }
         };
+        const failed = () => J({ err: "settlement" }, 503);
+        const done = () => J({ ok: true, ss: 1 });
+        const credit = (inf, sea) => {
+          const base = { id: inf.id, ev: "cs:" + inf.cs, live: inf.live, sea };
+          // 月パスも決済番号でまとめる。以前の通知番号は移行中の再送を確かめるために渡す。
+          return call("credit", inf.sub
+            ? { ...base, oldEv: inf.ev, pass: { sub: inf.sub, st: "active", end: now + 31 * 86400 }, pay: 1 }
+            : { ...base, pack: inf.pack });
+        };
+        // 半額のときだけカードの発行国を照合する。確定するまで照合用の控えを消さない。
+        const seaDone = (inf, cc, ch) => cc && !SEA_CC.includes(cc)
+          ? call("rfn", { id: inf.id, cc, pack: inf.pack, ch, sub: inf.sub || "", live: inf.live })
+          : credit(inf, 1);
         if (ev.type === "charge.succeeded") {
           const md = o.payment_method_details || {}, cc = String((md.card && md.card.country) || (md[md.type] && md[md.type].country) || "").toUpperCase();
-          for (const k of [o.payment_intent && "pi:" + o.payment_intent, o.customer && "cus:" + o.customer].filter(Boolean)) {
-            const w = await st.get("sp:" + k);
-            if (w) { await st.delete("sp:" + k); await seaDone(w, cc, o.id); return J({ ok: true, ss: 1 }); }
+          const keys = [o.payment_intent && "pi:" + o.payment_intent, o.customer && "cus:" + o.customer].filter(Boolean);
+          const retry = "sp:ch:" + o.id;
+          for (const k of [retry, ...keys.map(k => "sp:" + k)]) {
+            const w = await st.get(k);
+            if (!w) continue;
+            if (!await seaDone(w, cc, o.id)) {
+              await st.put(retry, w);
+              return failed();
+            }
+            await st.delete(retry);
+            for (const key of keys) if ((await st.get("sp:" + key))?.cs === w.cs) await st.delete("sp:" + key);
+            return done();
           }
-          for (const k of [o.payment_intent && "pi:" + o.payment_intent, o.customer && "cus:" + o.customer].filter(Boolean)) await st.put("sc:" + k, { cc, ch: o.id, t: now });
+          for (const k of keys) await st.put("sc:" + k, { cc, ch: o.id, t: now });
           return J({ ok: true });
         }
-        if (ev.type === "checkout.session.completed" && SS_SEA_PL[o.payment_link]) {
-          const id = String(o.client_reference_id || ""), pack = SS_SEA_PL[o.payment_link];
-          if (!id || (o.mode !== "subscription" && o.payment_status !== "paid")) return J({ ok: true, ss: 1 });
-          const inf = { id, pack, sub: o.mode === "subscription" ? o.subscription : "", cs: o.id, ev: ev.id, live: !!ev.livemode };
-          const ks = [o.payment_intent && "pi:" + o.payment_intent, o.customer && "cus:" + o.customer].filter(Boolean);
-          for (const k of ks) { const c = await st.get("sc:" + k); if (c && now - c.t < 3600) { await st.delete("sc:" + k); await seaDone(inf, c.cc, c.ch); return J({ ok: true, ss: 1 }); } }
-          if (!ks.length) { await seaDone(inf, "", ""); return J({ ok: true, ss: 1 }); }
-          for (const k of ks) await st.put("sp:" + k, inf);   // カードの知らせを待つ
+        const checkout = ev.type === "checkout.session.completed" || ev.type === "checkout.session.async_payment_succeeded";
+        if (checkout && (SS_SEA_PL[o.payment_link] || SS_PLINK[o.payment_link])) {
+          const sea = SS_SEA_PL[o.payment_link], pack = sea || SS_PLINK[o.payment_link];
+          if (o.mode !== "subscription" && o.payment_status !== "paid") return done();
+          const id = String(o.client_reference_id || ""), sub = o.mode === "subscription" ? o.subscription : "";
+          if (!id) return done();   // アカウントの番号が付いていない支払いは、送り直してもらっても付けられない（そのまま受け取る）
+          if (!o.id || (pack === "pass") !== !!sub) return failed();
+          const inf = { id, pack, sub, cs: o.id, ev: ev.id, live: !!ev.livemode };
+          if (!sea) return await credit(inf, 0) ? done() : failed();
+          // 支払い番号があれば同じ顧客の別の決済とは突き合わせない。
+          const k = o.payment_intent ? "pi:" + o.payment_intent : o.customer ? "cus:" + o.customer : "";
+          if (!k) return await seaDone(inf, "", "") ? done() : failed();
+          // 一度照合できた通知は、再送が遅れたり同じ顧客の別の決済が来ても取り違えない。
+          const retry = "sc:cs:" + inf.cs, matched = await st.get(retry);
+          const c = matched || await st.get("sc:" + k);
+          if (c && (matched || o.payment_intent || now - c.t < 3600)) {
+            if (!await seaDone(inf, c.cc, c.ch)) {
+              await st.put(retry, c);
+              return failed();
+            }
+            await st.delete(retry);
+            for (const key of [k, o.customer && "cus:" + o.customer].filter(Boolean)) {
+              if ((await st.get("sc:" + key))?.ch === c.ch) await st.delete("sc:" + key);
+            }
+            return done();
+          }
+          await st.put("sp:" + k, inf);
           return J({ ok: true, ss: 1, wait: 1 });
         }
-        if ((ev.type === "checkout.session.completed" || ev.type === "checkout.session.async_payment_succeeded") && SS_PLINK[o.payment_link]) {   // コンビニ払い・PayPayは、あとで「払った」知らせ（async_payment_succeeded）が来る
-          const id = String(o.client_reference_id || ""), pack = SS_PLINK[o.payment_link];
-          if (id && o.payment_status === "paid" || id && o.mode === "subscription") {
-            if (o.mode === "subscription") await call("credit", { id, ev: ev.id, pass: { sub: o.subscription, st: "active", end: now + 31 * 86400 }, pay: 1, live: !!ev.livemode });
-            else await call("credit", { id, ev: "cs:" + o.id, pack, live: !!ev.livemode });   // 同じ支払いに2回付けない（支払いの番号で見分ける）
-          }
-          return J({ ok: true, ss: 1 });
-        }
         if (/^customer\.subscription\.(updated|deleted|paused|resumed)$/.test(ev.type)) {
-          const r = await (await call("bysub", { sub: o.id })).json().catch(() => ({}));
-          if (r && r.id) {
+          const r = await call("bysub", { sub: o.id });
+          if (!r) return failed();
+          if (r.id) {
             const it = o.items && o.items.data && o.items.data[0] || {};
-            await call("credit", { id: r.id, pass: { sub: o.id, st: o.status, end: o.current_period_end || it.current_period_end || 0, cancel: !!o.cancel_at_period_end } });
-            return J({ ok: true, ss: 1 });
+            const ok = await call("credit", { id: r.id, pass: { sub: o.id, st: o.status, end: o.current_period_end || it.current_period_end || 0, cancel: !!o.cancel_at_period_end } });
+            return ok ? done() : failed();
           }
         }
       }
@@ -661,7 +699,8 @@ export class Topic extends DurableObject {
     }
     // 運営：解説の依頼
     if (action === "aq" || action === "adone") {
-      if (!(await this.passOk(req))) { await new Promise(r => setTimeout(r, 800)); return J({ err: "forbidden" }, 401); }
+      const status = await this.passStatus(req);
+      if (status !== 200) return J({ err: "forbidden" }, status);
       if (action === "aq") { const m = await st.list({ prefix: "a:" }); return J([...m.values()].sort((a, b) => b.t - a.t).slice(0, 200)); }
       let b; try { b = JSON.parse(await req.text()); } catch (e) { return J({ err: "bad" }, 400); }
       const a = await st.get("a:" + String(b && b.id || "")); if (!a) return J({ err: "not found" }, 404);
@@ -758,12 +797,14 @@ export class Topic extends DurableObject {
     return new Response("ok\n", { headers: h });
   }
   async featList(req, h) {
-    if (!(await this.passOk(req))) { await new Promise(r => setTimeout(r, 800)); return new Response("forbidden\n", { status: 401, headers: h }); }
+    const status = await this.passStatus(req);
+    if (status !== 200) return new Response("forbidden\n", { status, headers: h });
     const m = await this.ctx.storage.list({ prefix: "fo:" });
     return new Response(JSON.stringify([...m.values()]), { headers: { ...h, "Content-Type": "application/json", "Cache-Control": "no-store" } });
   }
   async kifuDump(req, h, url) {
-    if (!(await this.passOk(req))) { await new Promise(r => setTimeout(r, 800)); return new Response("forbidden\n", { status: 401, headers: h }); }
+    const status = await this.passStatus(req);
+    if (status !== 200) return new Response("forbidden\n", { status, headers: h });
     this.sql.exec("CREATE TABLE IF NOT EXISTS g (k TEXT PRIMARY KEY, time INTEGER, body TEXT)");
     const since = Number(url.searchParams.get("since")) || 0, lim = Math.max(1, Math.min(5000, Number(url.searchParams.get("limit")) || 5000));
     const rows = this.sql.exec("SELECT time, body FROM g WHERE time >= ? ORDER BY time LIMIT ?", since, lim).toArray();
@@ -780,7 +821,8 @@ export class Topic extends DurableObject {
     const env = this.env, st = this.ctx.storage;
     const J = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { ...h, "Content-Type": "application/json", "Cache-Control": "no-store" } });
     if (req.method !== "POST") return J({ err: "method" }, 405);
-    if (!(await this.passOk(req))) { await new Promise(r => setTimeout(r, 800)); return J({ err: "forbidden" }, 401); }
+    const status = await this.passStatus(req);
+    if (status !== 200) return J({ err: "forbidden" }, status);
     const CID = env.YT_CLIENT_ID || "546032639682-l3ker4o3ste96b3nsk78gr6asutnl9ce.apps.googleusercontent.com";
     const RED = "https://bocchgame.com/yt/";
     if (!env.YT_CLIENT_SECRET) return J({ err: "not ready: YT_CLIENT_SECRET" }, 503);
@@ -851,17 +893,16 @@ export class Topic extends DurableObject {
     }
     return J({ err: "action" }, 404);
   }
-  async passOk(req) {
-    const got = req.headers.get("X-Pass") || "";
-    const dg = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(got)))].map(x => x.toString(16).padStart(2, "0")).join("");
-    return got.length >= 6 && (dg === STATS_HASH || (!!this.env.STATS_PASS && got === this.env.STATS_PASS));
+  async passStatus(req) {
+    // 設定があれば古い照合値は使わない。既存の平文設定も引き続き使える。
+    const expected = this.env.STATS_HASH ?? (this.env.STATS_PASS != null ? await digest(this.env.STATS_PASS) : STATS_HASH);
+    const status = await checkPass(this.ctx.storage, req, "stats", req.headers.get("X-Pass") || "", expected, "", 6);
+    if (status === 401) await new Promise(r => setTimeout(r, 800));
+    return status;
   }
   async statView(req, h) {
-    // パスワードそのものは置かず、SHA-256 の値だけを持つ（秘密 STATS_PASS があればそちらでも可）
-    const got = req.headers.get("X-Pass") || "";
-    const dg = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(got)))].map(x => x.toString(16).padStart(2, "0")).join("");
-    let same = got.length >= 6 && (dg === STATS_HASH || (!!this.env.STATS_PASS && got === this.env.STATS_PASS));
-    if (!same) { await new Promise(r => setTimeout(r, 800)); return new Response("forbidden\n", { status: 401, headers: h }); }
+    const status = await this.passStatus(req);
+    if (status !== 200) return new Response("forbidden\n", { status, headers: h });
     const st = this.ctx.storage;
     const tot = (await st.get("tot")) || {};
     const days = {}; for (const [k, v] of await st.list({ prefix: "day:", reverse: true, limit: 60 })) days[k.slice(4)] = v;
