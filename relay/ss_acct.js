@@ -278,27 +278,25 @@ function pAhead(x, y) {
 // 1分に1試合ぶんを本当の進みとして残して、ほかの数（勝ち・経験値・ランクのポイント・パス・コイン）も同じ割合で引く
 const DFL_T0 = 1797127920;   // 2026-12-13 11:12 JST（土台を送って足し合わせる仕組みを入れた時）
 function dflPlan(pr, L, done) {   // done：前に引いた時刻（それまでの記録は2回引かない）
-  const ex = { g: 0, w: 0, xp: 0, lp: 0, bp: 0, c: 0 }, items = []; let n = 0; const sn = pr.bp && pr.bp.s;
-  const last = {};   // 端末ごとの、1つ前の保存の時刻
+  // 1分に1試合より30試合以上多く増えた保存（増えすぎ）を探し、最初の増えすぎの前の試合数から、そのあとの保存ごとに「その端末の前の保存から1分に1試合」までを本当の進みとして足し直す。
+  // 記録に残らなかった増え方（まとめられて抜けた所）も、この足し直しなら入らない。ほかの数（勝ち・経験値・ランクのポイント・パス・コイン）は試合数と同じ割合で減らす
+  const last = {}, items = []; let real = null, n = 0;
   for (const e of (L && L.e) || []) {
     if (!e || e.a !== "save") continue; const dv = e.dv || "", prev = last[dv]; last[dv] = e.t | 0;
     if (!e.s || !e.s.g || e.s.g[0] == null || (e.t | 0) <= (done | 0) || (e.t | 0) < DFL_T0 || prev == null) continue;   // 足し合わせ（12/13 11:12）より前と、その端末の最初の保存（引き継いだ時など）は見ない
-    const g0 = e.s.g[0] | 0, dg = (e.s.g[1] | 0) - g0; if (dg <= 0) continue;
-    const span = Math.max(60, (e.t | 0) - prev), r = Math.min(dg, Math.ceil(span / 60));   // その端末の前の保存からの時間で、1分に1試合までは本当の進み（つながらなかった間の分をまとめて送った時など）
-    if (!(dg - r > 30 && dg > 0.3 * Math.max(1, g0))) continue;
-    const k = (dg - r) / dg, up = f => e.s[f] && e.s[f][0] != null && (e.s[f][1] | 0) > (e.s[f][0] | 0) ? ((e.s[f][1] | 0) - (e.s[f][0] | 0)) * k : 0;
-    ex.g += dg - r; ex.w += up("w"); ex.lp += up("lp"); ex.bp += up("bp"); ex.c += up("c");
-    if (e.s.lv && e.s.lv[0] != null && (e.s.lv[1] | 0) > (e.s.lv[0] | 0)) ex.xp += (xpTot(e.s.lv[1], 0) - xpTot(e.s.lv[0], 0)) * k;
-    n++; items.push({ t: e.t, t0: e.t0 || 0, dv: e.dv || "", dg, r });
+    const g0 = e.s.g[0] | 0, dg = (e.s.g[1] | 0) - g0, r = Math.ceil(Math.max(60, (e.t | 0) - prev) / 60);
+    const bad = dg - r > 30; if (bad) { n++; items.push({ t: e.t, t0: e.t0 || 0, dv, dg, r }); if (real == null) real = g0; }
+    if (real != null && dg > 0) real += Math.min(dg, r);
   }
-  for (const f of Object.keys(ex)) ex[f] = Math.round(ex[f]);
   const P = JSON.parse(JSON.stringify(pr)), before = { g: P.games | 0, w: P.wins | 0, lv: P.lv | 0, lp: P.lp | 0, bp: (P.bp && P.bp.p) | 0, c: P.coin | 0 };
-  P.games = Math.max(0, (P.games | 0) - ex.g); P.wins = Math.max(0, Math.min(P.games, (P.wins | 0) - ex.w));
-  { const t0 = xpTot(P.lv || 1, P.xp), t1 = before.g > 0 ? Math.round(t0 * P.games / before.g) : Math.max(0, t0 - ex.xp); ex.xp = t0 - t1; const [lv, xp] = xpLv(t1); P.lv = lv; P.xp = xp; }   // 経験値は試合数と同じ割合で減らす（Lv500 で止まった人は記録にレベルの増え方が残らないため）
-  if (typeof P.lp === "number") P.lp = Math.max(0, P.lp - ex.lp);
-  if (P.bp && typeof P.bp === "object" && P.bp.s === sn) P.bp.p = Math.max(0, (P.bp.p | 0) - ex.bp);
-  if (typeof P.coin === "number") P.coin = Math.max(0, P.coin - ex.c);
+  if (!n || real == null || real >= before.g) return { n: 0, ex: {}, before, after: before, items: [], prof: P };
+  const k = real / Math.max(1, before.g), sc = v => Math.max(0, Math.round((+v || 0) * k)), t0 = xpTot(P.lv || 1, P.xp);
+  P.games = real; P.wins = Math.min(P.games, sc(P.wins)); { const [lv, xp] = xpLv(sc(t0)); P.lv = lv; P.xp = xp; }
+  if (typeof P.lp === "number") P.lp = sc(P.lp);
+  if (P.bp && typeof P.bp === "object") P.bp.p = sc(P.bp.p);
+  if (typeof P.coin === "number") P.coin = sc(P.coin);
   const after = { g: P.games, w: P.wins, lv: P.lv, lp: P.lp | 0, bp: (P.bp && P.bp.p) | 0, c: P.coin | 0 };
+  const ex = { g: before.g - after.g, w: before.w - after.w, xp: t0 - xpTot(P.lv, P.xp), lp: before.lp - after.lp, bp: before.bp - after.bp, c: before.c - after.c };
   return { n, ex, before, after, items, prof: P };
 }
 // 持ち主がサーバーの中身を減らした・控えに戻した時は、端末ごとの top（送った中でいちばん進んだ中身）を消す（古い top のせいで、その後の進みが足されなくなるのを防ぐ）
@@ -900,7 +898,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
           const m = await st.list({ prefix: "a:", startAfter: start || undefined, limit: 500 }); if (!m.size) break;
           for (const [k, v] of m) { start = k; n++; try {
             if (!v || !v.p || (v.pt | 0) < since) continue; const pr = lgProf(v.p); if (!pr || (pr.games | 0) < (+b.gmin || 40)) continue;
-            const pl = dflPlan(pr, (await st.get("lg:" + v.id)) || { e: [] }, v.dflT); if (pl.n) hit.push({ id: v.id, nm: v.nm || pr.name || "", fid: pr.fid || "", n: pl.n, ex: pl.ex, before: pl.before, after: pl.after });
+            const pl = dflPlan(pr, (await st.get("lg:" + v.id)) || { e: [] }, v.dflT); if (pl.n) hit.push({ id: v.id, nm: v.nm || pr.name || "", fid: pr.fid || "", n: pl.n, ex: pl.ex, before: pl.before, after: pl.after, cheat: (pr.wins | 0) > (pr.games | 0) ? 1 : 0 });
           } catch (e) {} }
           more = m.size === 500 ? 1 : 0; if (!more) break;
         }
