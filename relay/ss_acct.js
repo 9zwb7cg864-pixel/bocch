@@ -218,7 +218,7 @@ async function sysmList(st, m, now) {   // 対象者の一覧（出した瞬間�
 const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
-const SRV_VER = "12/16-x8";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/16-x9";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -310,7 +310,7 @@ async function dlTopClear(st, id) { const m = await st.list({ prefix: "dl:" + id
 // コインは1試合30＋ガチャのかぶり・ログインボーナスなどの分まで（どれも、ふつうに遊んでいて届かない量にしてある）。Lv500 より上は無い。
 // 減らした時は a.gdl に残し（記録 olg に cap として出る）、日ごとの数 mgs の cap と、まとめ gdlog（最新200件、持ち主の ogd で見る）にも残す。
 // 端末は返事の mg=1 でサーバーの中身を読み込み直すので、手元の増えすぎた数もサーバーの数に戻る
-const GD = { g: [1, 60, 600], x: [2, 1500, 4000], l: [0.2, 100, 300], b: [0.5, 300, 1000], c: [30, 30000, 50000] };   // [1分にたまる量, はじめの量, 上限]
+const GD = { g: [1, 60, 600], x: [2, 3000, 5000], l: [0.2, 100, 300], b: [1, 1200, 2000], c: [30, 30000, 50000] };   // [1分にたまる量, はじめの量, 上限]。パスは今週のミッション10個（1つ60）をまとめて受け取れる分、経験値・コインはパスの段をまとめて受け取れる分（x8 では少なすぎて、今週のミッションをまとめて受け取った人のパスが止まった）
 const GD_FIRST = { g: 1000, x: 20000, l: 1000, b: 3000, c: 50000 };   // サーバーにまだプロフィールが無い（作ったばかりのアカウントの最初の保存）：前から手元で遊んでいた分は、ここまで受け取る
 const GD_PER = { x: 120, l: 25, b: 12, c: 30 };   // 1試合で増えうる量（経験値 20＋点×2＋勝ち30、ランクのポイントはランダム対戦の勝ち25、パスは勝ち12、コインは勝ち30）
 function gdCheck(S, N, gd, now, t0) {   // S＝サーバーの今のプロフィール（無ければ null）、N＝保存する予定のプロフィール。返事 { N, gd, w }（w＝減らした所。無ければ null）
@@ -580,7 +580,7 @@ async function bugList(st) { const a = [...(await st.list({ prefix: "bug:", limi
 // lg:<id> = { day, days:[日ごとの控えの日付], pw:上書き前の控えの通し番号, e:[{ t, a:受け口, ... }] }（直近 LG_MAX 件）
 // hd:<id>:<日付> = その日の最初の保存の直前の中身（LG_DAYS 日分）／ pw:<id>:<0〜4> = 別の端末・持ち主の操作で置きかわる直前の中身（5世代）
 const LG_MAX = 400, LG_DAYS = 7, LG_PW = 5;
-const LG_ACT = new Set(["credit", "vote2", "rfn", "me", "mclaim", "gauth", "aauth", "glink", "take", "save", "buy", "daily", "mission", "rank", "gacha", "xclaim", "xshare", "bpc", "srack", "link", "iap", "adel", "olv", "ogear", "oadj", "obk", "odfl"]);
+const LG_ACT = new Set(["credit", "vote2", "rfn", "me", "mclaim", "gauth", "aauth", "glink", "take", "save", "buy", "daily", "mission", "rank", "gacha", "xclaim", "xshare", "bpc", "srack", "link", "iap", "adel", "olv", "ogear", "oadj", "obk", "odfl", "ogd"]);
 const lgProf = p => { try { const x = JSON.parse((p || {})["ss-prof"] || "null"); return x && typeof x === "object" ? x : null; } catch (e) { return null; } };
 const lgOwn = f => { const o = []; if (!f) return o; const ad = (k, x) => { if (x && x.own && typeof x.own === "object") for (const i of Object.keys(x.own)) o.push(k + ":" + i); }; ad("rk", f.rk); ad("ch", f.ch); if (f.gr && typeof f.gr === "object") for (const k of Object.keys(f.gr)) if (k !== "st") ad(k, f.gr[k]); return o; };
 const lgSum = p => { const f = lgProf(p); if (!f) return null; let fr = 0; try { const L = JSON.parse((p || {})["ss-friends"] || "[]"); fr = Array.isArray(L) ? L.length : 0; } catch (e) {} return { g: f.games | 0, w: f.wins | 0, lv: f.lv | 0, c: f.coin | 0, lp: f.lp | 0, bp: (f.bp && f.bp.p) | 0, own: lgOwn(f).length, fr }; };
@@ -895,6 +895,16 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   if (action === "ofind" || action === "ocode" || action === "oadj" || action === "olv" || action === "odfl" || action === "ogd" || action === "ogear" || action === "obk" || action === "olg" || action === "rpl" || action === "rpimg" || action === "rpst" || action === "svyl") {   // 持ち主：アカウントを名前で探す／そのアカウントの引き継ぎコードを作る（本人確認はDMで持ち主がする）
     const c = String(b.code || "").trim().toLowerCase(), d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ss-owner:" + c));
     if (!c || [...new Uint8Array(d)].map(x => x.toString(16).padStart(2, "0")).join("") !== MAIL_OWNH) { await new Promise(r => setTimeout(r, 300)); return J({ err: "auth" }, 401); }
+    if (action === "ogd" && b.id && b.add && typeof b.add === "object") {   // 持ち主：止めすぎた分を足して戻す { id, add: { g, w, x, l, b, c } }（試合・勝ち・経験値・ランクのポイント・パス・コイン）。本人が次に読み込む
+      const t = await st.get("a:" + String(b.id)); if (!t || !t.p) return J({ err: "none" }, 404);
+      let pr = {}; try { pr = JSON.parse(t.p["ss-prof"] || "{}"); } catch (e) {} const n = k => Math.max(0, Math.min(100000, +b.add[k] | 0)), before = lgSum(t.p);
+      if (n("g")) pr.games = (pr.games | 0) + n("g"); if (n("w")) pr.wins = (pr.wins | 0) + n("w"); if (n("l")) pr.lp = (+pr.lp || 0) + n("l"); if (n("c")) pr.coin = (+pr.coin || 0) + n("c");
+      if (n("x")) { const [lv, xp] = xpLv(xpTot(pr.lv || 1, pr.xp) + n("x")); pr.lv = lv; pr.xp = xp; }
+      if (n("b") && pr.bp && typeof pr.bp === "object") pr.bp = Object.assign({}, pr.bp, { p: (pr.bp.p | 0) + n("b") });
+      await st.put("pv:" + t.id, { p: t.p, pt: t.pt, pd: t.pd || "", t: now }); t.p = Object.assign({}, t.p, { "ss-prof": JSON.stringify(pr) }); t.pt = now; t.pd = "srv";
+      t.adj = [...(t.adj || []), { t: now, gd: b.add, why: String(b.why || "").slice(0, 60) }].slice(-30); await st.put("a:" + t.id, t); await dlTopClear(st, t.id);
+      return J({ ok: 1, before, after: lgSum(t.p) });
+    }
     if (action === "ogd") return J({ list: ((await st.get("gdlog")) || []).slice().reverse() });   // 持ち主：保存の増えすぎを止めた記録（新しい順、最新200件）。見るだけ
     if (action === "olg") {   // 持ち主：1つのアカウントの記録（いつ何が増減したか・保存のたびの中身）と、控えの世代の一覧を見る。見るだけ
       const id = String(b.id || "").slice(0, 20), t = await st.get("a:" + id); if (!t) return J({ err: "none" }, 404);
