@@ -216,7 +216,7 @@ async function sysmList(st, m, now) {   // 対象者の一覧（出した瞬間�
 const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
-const SRV_VER = "12/16-x4";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/16-x5";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -294,7 +294,7 @@ function dflPlan(pr, L, done) {   // done：前に引いた時刻（それまで
   for (const f of Object.keys(ex)) ex[f] = Math.round(ex[f]);
   const P = JSON.parse(JSON.stringify(pr)), before = { g: P.games | 0, w: P.wins | 0, lv: P.lv | 0, lp: P.lp | 0, bp: (P.bp && P.bp.p) | 0, c: P.coin | 0 };
   P.games = Math.max(0, (P.games | 0) - ex.g); P.wins = Math.max(0, Math.min(P.games, (P.wins | 0) - ex.w));
-  { const [lv, xp] = xpLv(Math.max(0, xpTot(P.lv || 1, P.xp) - ex.xp)); P.lv = lv; P.xp = xp; }
+  { const t0 = xpTot(P.lv || 1, P.xp), t1 = before.g > 0 ? Math.round(t0 * P.games / before.g) : Math.max(0, t0 - ex.xp); ex.xp = t0 - t1; const [lv, xp] = xpLv(t1); P.lv = lv; P.xp = xp; }   // 経験値は試合数と同じ割合で減らす（Lv500 で止まった人は記録にレベルの増え方が残らないため）
   if (typeof P.lp === "number") P.lp = Math.max(0, P.lp - ex.lp);
   if (P.bp && typeof P.bp === "object" && P.bp.s === sn) P.bp.p = Math.max(0, (P.bp.p | 0) - ex.bp);
   if (typeof P.coin === "number") P.coin = Math.max(0, P.coin - ex.c);
