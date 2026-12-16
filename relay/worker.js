@@ -663,12 +663,24 @@ export class Topic extends DurableObject {
           await st.put("sp:" + k, inf);
           return J({ ok: true, ss: 1, wait: 1 });
         }
+        // 初月は checkout で計上済み。更新時は同じ請求書に対して両方の通知が届くことがある。
+        if ((ev.type === "invoice.paid" || ev.type === "invoice.payment_succeeded") &&
+            o.billing_reason === "subscription_cycle" && ev.livemode && o.currency === "jpy" &&
+            o.amount_paid > 0 && o.paid !== false && (!o.status || o.status === "paid")) {
+          const ref = o.parent?.subscription_details?.subscription || o.subscription;
+          const sub = typeof ref === "string" ? ref : ref?.id;
+          if (sub) {
+            const result = await call("renew", { sub, invoice: o.id, yen: o.amount_paid, paidAt: o.status_transitions?.paid_at || ev.created });
+            if (!result) return failed();
+            if (!result.skip) return done();
+          }
+        }
         if (/^customer\.subscription\.(updated|deleted|paused|resumed)$/.test(ev.type)) {
           const r = await call("bysub", { sub: o.id });
           if (!r) return failed();
           if (r.id) {
             const it = o.items && o.items.data && o.items.data[0] || {};
-            const ok = await call("credit", { id: r.id, pass: { sub: o.id, st: o.status, end: o.current_period_end || it.current_period_end || 0, cancel: !!o.cancel_at_period_end } });
+            const ok = await call("credit", { id: r.id, pass: { sub: o.id, st: o.status, end: o.current_period_end || it.current_period_end || 0, cancel: !!o.cancel_at_period_end, changed: ev.created } });
             return ok ? done() : failed();
           }
         }
