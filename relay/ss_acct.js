@@ -562,7 +562,7 @@ async function apSub(cred) {
 // 控えるのは、その人の端末がこの仕組みを知っている版（合図に q:1）の時だけ：古い版は結果の画面で引いたことをサーバーに知らせないので、あとで新しい版にした時に二重に引いてしまう
 function lqAdd(o, m, now) { if (!o || !m) return; const q = (Array.isArray(o.lq) ? o.lq : []).filter(x => x && x.m && now - x.t < 30 * 86400 && x.m !== m); q.push({ m, t: now }); o.lq = q.slice(-20); }
 // 停止（BAN）：データを書きかえた人に「もう一度やったら停止」と伝えた上で、またやった時に持ち主が oban で付ける（12/16 ひろとさん）。ゲームは今のところ何も出さない（保存などがエラーになるだけ）
-const BAN_NO = new Set(["save", "rstart", "rate", "rff", "daily", "mission", "rank", "mclaim", "bpc", "srack", "gacha", "xclaim", "xshare"]);
+const BAN_NO = new Set(["save", "rstart", "rate", "rff", "daily", "mission", "rank", "mclaim", "bpc", "srack", "gacha", "ctk", "xclaim", "xshare"]);
 function view(a, now, cc = "") {
   const pass = !!(a.pass && a.pass.end > now && ["active", "trialing", "past_due"].includes(a.pass.st || "active"));
   const day = jstDay(now);
@@ -573,7 +573,7 @@ function view(a, now, cc = "") {
     daily: a.dDay === day ? 1 : 0, streak: a.streak | 0, mission: a.mDay === day ? 1 : 0, rank: a.rank | 0,
     code: a.code ? 1 : 0, of: offers(day), p: a.p || null, pt: a.pt | 0, pd: a.pd || "", links: Object.keys(SS_LINKS).length && !NO_SELL.includes(cc) ? 1 : 0,
     xc: xCode(a.id), xg: a.xg ? 1 : 0, xs: a.xsDay === day ? 1 : 0,
-    svy: 1, g: a.g ? 1 : 0, ap: a.ap ? 1 : 0, vt: a.vt == null ? -1 : a.vt, vte: VT_END, v2: a.v2 | 0, v2e: V2_END, rt: a.rt || RT0, rw: a.rw | 0, rl: a.rl | 0, rs: seaN(now), rend: seaEnd(seaN(now)), bpu: a.bpu === seaN(now) ? 1 : 0, cht: a.cht | 0, gtk: a.gtk | 0, bpc: a.bpc && a.bpc.s === seaN(now) ? a.bpc : null, rrew: a.rrew || null, drt: a.drt || RT0, drw: a.drw | 0, drl: a.drl | 0, drrew: a.drrew || null,
+    svy: 1, g: a.g ? 1 : 0, ap: a.ap ? 1 : 0, vt: a.vt == null ? -1 : a.vt, vte: VT_END, v2: a.v2 | 0, v2e: V2_END, rt: a.rt || RT0, rw: a.rw | 0, rl: a.rl | 0, rs: seaN(now), rend: seaEnd(seaN(now)), bpu: a.bpu === seaN(now) ? 1 : 0, cht: a.cht | 0, gtk: a.gtk | 0, ctkG: a.ctkG | 0, bpc: a.bpc && a.bpc.s === seaN(now) ? a.bpc : null, rrew: a.rrew || null, drt: a.drt || RT0, drw: a.drw | 0, drl: a.drl | 0, drrew: a.drrew || null,
     rg: seaOn(cc) ? "sea" : "", cc, rfn: a.rfn | 0, lq: Array.isArray(a.lq) ? a.lq.length : 0,
     ad: Math.max(0, AD_DAY - (a.ad && a.ad.d === day ? a.ad.n | 0 : 0)),   // 今日あと何回、広告でジェムをもらえるか（アプリだけ）
     bn: bnView(a, now),   // サーバーから出す帯（お知らせ・投票）
@@ -587,7 +587,7 @@ async function bugList(st) { const a = [...(await st.list({ prefix: "bug:", limi
 // lg:<id> = { day, days:[日ごとの控えの日付], pw:上書き前の控えの通し番号, e:[{ t, a:受け口, ... }] }（直近 LG_MAX 件）
 // hd:<id>:<日付> = その日の最初の保存の直前の中身（LG_DAYS 日分）／ pw:<id>:<0〜4> = 別の端末・持ち主の操作で置きかわる直前の中身（5世代）
 const LG_MAX = 400, LG_DAYS = 7, LG_PW = 5;
-const LG_ACT = new Set(["credit", "vote2", "rfn", "me", "mclaim", "gauth", "aauth", "glink", "take", "save", "buy", "daily", "mission", "rank", "gacha", "xclaim", "xshare", "bpc", "srack", "link", "iap", "adel", "olv", "ogear", "oadj", "obk", "odfl", "ogd", "oban"]);
+const LG_ACT = new Set(["credit", "vote2", "rfn", "me", "mclaim", "gauth", "aauth", "glink", "take", "save", "buy", "daily", "mission", "rank", "gacha", "ctk", "xclaim", "xshare", "bpc", "srack", "link", "iap", "adel", "olv", "ogear", "oadj", "obk", "odfl", "ogd", "oban"]);
 const lgProf = p => { try { const x = JSON.parse((p || {})["ss-prof"] || "null"); return x && typeof x === "object" ? x : null; } catch (e) { return null; } };
 const lgOwn = f => { const o = []; if (!f) return o; const ad = (k, x) => { if (x && x.own && typeof x.own === "object") for (const i of Object.keys(x.own)) o.push(k + ":" + i); }; ad("rk", f.rk); ad("ch", f.ch); if (f.gr && typeof f.gr === "object") for (const k of Object.keys(f.gr)) if (k !== "st") ad(k, f.gr[k]); return o; };
 const lgSum = p => { const f = lgProf(p); if (!f) return null; let fr = 0; try { const L = JSON.parse((p || {})["ss-friends"] || "[]"); fr = Array.isArray(L) ? L.length : 0; } catch (e) {} return { g: f.games | 0, w: f.wins | 0, lv: f.lv | 0, c: f.coin | 0, lp: f.lp | 0, bp: (f.bp && f.bp.p) | 0, own: lgOwn(f).length, fr }; };
@@ -609,6 +609,7 @@ function lgDiff(action, b, B, A_) {   // B＝前、A_＝後。変わった所だ
   }
   if (action === "credit" && b && b.pack) e.pack = String(b.pack).slice(0, 20);
   if (action === "gacha" && b) { e.kind = String(b.kind || "").slice(0, 4); e.n = b.n === 10 ? 10 : 1; }
+  if (action === "ctk" && b) e.n = b.n === 10 ? 10 : 1;
   if (action[0] === "o" && b && b.why) e.why = String(b.why).slice(0, 60);
   if (action === "obk" && b && b.restore) e.restore = String(b.restore).slice(0, 8);
   if (A_.gdl && (A_.gdl.t | 0) !== ((B.gdl && B.gdl.t) | 0)) { e.cap = A_.gdl.w; any = true; }   // 保存の増えすぎを止めた（12/16）
@@ -843,7 +844,7 @@ const ft=t=>t?new Date(t*1000).toLocaleString('ja-JP'):'—';const card=(k,x)=>x
 async function show(id){const j=await post(id?{id}:{fid:$('fid').value});if(j._s===401){$('out').textContent='合言葉がちがいます';return;}if(j.cands){$('out').innerHTML=j.cands.length?j.cands.map(c=>'<div class=c>'+c.nm+'（'+c.fid+'）<button data-id="'+c.id+'">これを見る</button></div>').join(''):'見つかりません';return;}if(!j.id){const v=$('fid').value.trim(),dg=v.replace(/\\s/g,''),k=/^\\d{8}$/.test(dg)?'fwho':'ofind';let L=[],nx='',tot=0,er='';for(let i=0;i<400;i++){$('out').textContent='全部のアカウントから探しています…（'+tot+'件見た）';let h={};try{const r=await fetch(A+k,{method:'POST',body:JSON.stringify(Object.assign(k==='fwho'?{code:$('pw').value,fid:dg}:{code:$('pw').value,q:v},{start:nx}))});h=await r.json();}catch(e){er='通信がとぎれました（'+tot+'件まで見た）';break;}if(h.err){er='エラー：'+h.err;break;}tot+=h.n|0;L=L.concat(h.hit||[]);nx=h.next||'';if(!nx||L.length>=40)break;}$('out').innerHTML=er&&!L.length?er:L.length?L.map(c=>'<div class=c>'+(c.nm||c.pnm||'')+'（'+(c.fid||dg)+'）'+(c.lv?' Lv '+c.lv:'')+'<button data-id="'+c.id+'">これを見る</button></div>').join(''):'見つかりません（'+tot+'件を全部見ました）';return;}try{localStorage.setItem('orpw',$('pw').value);}catch(e){}$('out').innerHTML='<p>'+(j.nm||'')+'</p>'+card('今のデータ',j.cur)+card('控えA（読み込み前の手元）',j.bk)+card('控えB（上書き前）',j.pv)+'<div class=c><b>レベルを直す・ジェムを送る</b><input id=lv2 type=number placeholder="直したいレベル（上げるときだけ）"><input id=gm2 type=number placeholder="送るジェムの数"><input id=gv2 placeholder="渡すアイテム（例 rk:65 sh:18 hd:7 ch:frank）"><input id=bp2 type=number placeholder="バトルパスの段（1〜50。今より上のときだけ上がる）"><input id=rt2 type=number placeholder="レートの足し引き（例 20、-15）"><button data-l="1">これで直す</button></div><div class=c><b>ほかのアカウントに分かれていないか探す</b><input id=q2 placeholder="名前の一部" value="'+(j.nm||'').replace(/"/g,'')+'"><button data-s="1">全部のアカウントから探す</button><div id=o2></div></div><div class=c><b>記録（いつ何が増減したか）</b><button data-g="1">記録を見る</button><div id=o3 class=s></div></div>';$('out').dataset.id=j.id;}
 async function scan(){const tg=$('out').dataset.id,v=$('q2').value.trim();if(!v)return;let L=[],nx='',tot=0,er='';for(let i=0;i<400;i++){$('o2').textContent='探しています…（'+tot+'件見た）';let h={};try{const r=await fetch(A+'ofind',{method:'POST',body:JSON.stringify({code:$('pw').value,q:v,start:nx})});h=await r.json();}catch(e){er='通信がとぎれました';break;}if(h.err){er='エラー：'+h.err;break;}tot+=h.n|0;L=L.concat(h.hit||[]);nx=h.next||'';if(!nx||L.length>=40)break;}
  L=L.filter(c=>c.id!==tg).sort((a,b)=>(b.lv|0)-(a.lv|0));$('o2').innerHTML=er||(L.length?L.map(c=>'<div class=c>'+(c.pnm||c.nm||'')+'（'+(c.fid||'')+'）Lv '+(c.lv|0)+'・コイン '+(c.coin|0)+'<br><span class=s>保存 '+ft(c.pt)+'</span><button data-m="'+c.id+'">このデータを移す</button></div>').join(''):'ほかには見つかりません（'+tot+'件を全部見ました）');}
-const LN={gem:'ジェム',gtk:'ガチャ券',cht:'キャラ券',spent:'課金額',rt:'レート',g:'試合数',w:'勝ち',lv:'Lv',c:'コイン',lp:'ポイント',bp:'パス',own:'持ち物',fr:'フレンド'},AN={credit:'購入',vote2:'投票',rfn:'返金',me:'起動',mclaim:'メール',gauth:'Google',glink:'Google',take:'引き継ぎ',save:'保存',buy:'ジェムで買う',daily:'ログボ',mission:'ミッション',rank:'ランク報酬',gacha:'ガチャ',xclaim:'X',xshare:'X',bpc:'パス受取',srack:'SR',link:'連携',olv:'持ち主：直す',ogear:'持ち主：ギア',oadj:'持ち主：レート',obk:'持ち主：戻す'};
+const LN={gem:'ジェム',gtk:'ガチャ券',cht:'キャラ券',spent:'課金額',rt:'レート',g:'試合数',w:'勝ち',lv:'Lv',c:'コイン',lp:'ポイント',bp:'パス',own:'持ち物',fr:'フレンド'},AN={credit:'購入',vote2:'投票',rfn:'返金',me:'起動',mclaim:'メール',gauth:'Google',glink:'Google',take:'引き継ぎ',save:'保存',buy:'ジェムで買う',daily:'ログボ',mission:'ミッション',rank:'ランク報酬',gacha:'ガチャ',ctk:'衣装チケット',xclaim:'X',xshare:'X',bpc:'パス受取',srack:'SR',link:'連携',olv:'持ち主：直す',ogear:'持ち主：ギア',oadj:'持ち主：レート',obk:'持ち主：戻す'};
 const he=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'),pr=(o)=>Object.keys(o||{}).filter(k=>LN[k]).map(k=>LN[k]+' '+(o[k][0]==null?'—':o[k][0])+'→'+o[k][1]).join('・');
 async function logs(){const id0=$('out').dataset.id;$('o3').textContent='読んでいます…';const r=await fetch(A+'olg',{method:'POST',body:JSON.stringify({code:$('pw').value,id:id0})}),j=await r.json().catch(()=>({}));if(!j.id){$('o3').textContent='読めませんでした（'+(j.err||r.status)+'）';return;}
  const sm=x=>x?('Lv '+x.lv+'・'+x.g+'試合・コイン '+x.c+'・持ち物 '+x.own+'・フレンド '+x.fr):'中身なし';
@@ -2209,6 +2210,14 @@ await dropReq(a.clq, t.id);
     (a.glog = a.glog || []).push({ t: now, kind, n }); a.glog = a.glog.slice(-50);
     if (a.gd && a.gd.v === GD_V) a.gd.gc = Math.min(60000, (+a.gd.gc || 0) + n * 280);   // かぶりのコイン（1回280まで）を、保存の使える分に足す（12/16）
     const v = await put(); const o = await v.json(); return J({ ...o, got });
+  }
+  if (action === "ctk") {   // 衣装チケットをジェムで買う（1枚40・10枚400）。衣装ガチャ自体は端末で引く（コインのガチャと同じ）。ctkG＝ジェムで買った枚数の合計（端末は前に見た数との差だけ足す）
+    const n = b.n === 10 ? 10 : 1, cost = 40 * n;
+    if ((a.gem | 0) < cost) return J({ err: "gem", need: cost - (a.gem | 0) }, 402);
+    a.gem -= cost; a.ctkG = (a.ctkG | 0) + n;
+    (a.glog = a.glog || []).push({ t: now, kind: "ctk", n }); a.glog = a.glog.slice(-50);
+    if (a.gd && a.gd.v === GD_V) a.gd.gc = Math.min(60000, (+a.gd.gc || 0) + n * 280);   // 衣装ガチャのかぶりのコイン（1回280まで）を、保存の使える分に足す
+    return put();
   }
   if (action === "xclaim") {
     if (a.xg) return J({ err: "done", ...view(a, now, CC) }, 409);
