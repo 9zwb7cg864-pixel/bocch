@@ -218,7 +218,7 @@ async function sysmList(st, m, now) {   // 対象者の一覧（出した瞬間�
 const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
-const SRV_VER = "12/16-x9";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/16-x10";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -311,10 +311,11 @@ async function dlTopClear(st, id) { const m = await st.list({ prefix: "dl:" + id
 // 減らした時は a.gdl に残し（記録 olg に cap として出る）、日ごとの数 mgs の cap と、まとめ gdlog（最新200件、持ち主の ogd で見る）にも残す。
 // 端末は返事の mg=1 でサーバーの中身を読み込み直すので、手元の増えすぎた数もサーバーの数に戻る
 const GD = { g: [1, 60, 600], x: [2, 3000, 5000], l: [0.2, 100, 300], b: [1, 1200, 2000], c: [30, 30000, 50000] };   // [1分にたまる量, はじめの量, 上限]。パスは今週のミッション10個（1つ60）をまとめて受け取れる分、経験値・コインはパスの段をまとめて受け取れる分（x8 では少なすぎて、今週のミッションをまとめて受け取った人のパスが止まった）
+const GD_V = 10;   // GD を変えたら進める（前の数でためた分を持ち越さない。x8 の少なすぎた分が x9 に残っていた）
 const GD_FIRST = { g: 1000, x: 20000, l: 1000, b: 3000, c: 50000 };   // サーバーにまだプロフィールが無い（作ったばかりのアカウントの最初の保存）：前から手元で遊んでいた分は、ここまで受け取る
 const GD_PER = { x: 120, l: 25, b: 12, c: 30 };   // 1試合で増えうる量（経験値 20＋点×2＋勝ち30、ランクのポイントはランダム対戦の勝ち25、パスは勝ち12、コインは勝ち30）
 function gdCheck(S, N, gd, now, t0) {   // S＝サーバーの今のプロフィール（無ければ null）、N＝保存する予定のプロフィール。返事 { N, gd, w }（w＝減らした所。無ければ null）
-  const first = !S, s = S || {}, run = gd && gd.t ? 1 : 0, el = Math.max(0, now - (run ? gd.t : (t0 || now))) / 60, bk = {};
+  const first = !S, s = S || {}, run = gd && gd.t && gd.v === GD_V ? 1 : 0, el = Math.max(0, now - (run ? gd.t : (t0 || now))) / 60, bk = {};
   for (const k of Object.keys(GD)) { const [r, s0, mx] = GD[k]; bk[k] = Math.min(mx, (run ? Math.max(0, +gd[k] || 0) : s0) + r * el); if (first) bk[k] = Math.max(bk[k], GD_FIRST[k]); }
   const sxp = first ? 0 : xpTot(s.lv || 1, s.xp), nxp = xpTot(N.lv || 1, N.xp);
   const nb = N.bp && typeof N.bp === "object" ? N.bp : null, sb = nb && s.bp && typeof s.bp === "object" && s.bp.s === nb.s ? s.bp : null;
@@ -323,7 +324,7 @@ function gdCheck(S, N, gd, now, t0) {   // S＝サーバーの今のプロフィ
   const g = Math.min(inc.g, Math.floor(bk.g)), k = inc.g > g ? g / inc.g : 1, sc = v => Math.floor(v * k);
   const ok = { g, w: Math.min(sc(inc.w), g) };
   for (const q of ["x", "l", "b", "c"]) ok[q] = Math.min(sc(inc[q]), g * GD_PER[q] + Math.floor(bk[q]));
-  const ngd = { t: now, g: Math.round((bk.g - g) * 100) / 100 };
+  const ngd = { v: GD_V, t: now, g: Math.round((bk.g - g) * 100) / 100 };
   for (const q of ["x", "l", "b", "c"]) ngd[q] = Math.round((bk[q] - Math.max(0, ok[q] - g * GD_PER[q])) * 100) / 100;
   const w = {}; let cut = false; for (const q of Object.keys(inc)) if (ok[q] < inc[q]) { w[q] = [inc[q], ok[q]]; cut = true; }
   if ((N.lv | 0) > 500) { w.lv = [N.lv | 0, 0]; cut = true; }
