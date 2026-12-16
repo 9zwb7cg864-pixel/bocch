@@ -216,7 +216,7 @@ async function sysmList(st, m, now) {   // 対象者の一覧（出した瞬間�
 const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
-const SRV_VER = "12/16-x1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/16-x2";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -267,6 +267,13 @@ function ssMerge(oldP, incP) {
 // 断ったり、どちらかを捨てたりせずに、土台からこの端末で増えた分（減った分）を、今のサーバーの中身に足す。
 // 2台で遊んでも、両方の端末で増えたコイン・試合数・経験値・持ち物が残る（前は、あとから保存した側に負けた方の分が消えていた）
 const xpTot = (lv, xp) => { const n = Math.max(0, Math.min(500, (lv | 0) - 1)); return 100 * n + 20 * n * (n + 1) + Math.max(0, xp | 0); };   // ゲームの xpNeed(l)=100+40l と同じ
+// 保存 x のプロフィールが y より進んでいるか（試合数・経験値・同じシーズンのパスのポイントのどれかが多い）。土台えらびに使う
+function pAhead(x, y) {
+  const P_ = v => { try { const o = JSON.parse((v && v["ss-prof"]) || "null"); return o && typeof o === "object" ? o : null; } catch (e) { return null; } };
+  const a = P_(x), b = P_(y); if (!a) return false; if (!b) return true;
+  if ((a.games | 0) > (b.games | 0) || xpTot(a.lv || 1, a.xp) > xpTot(b.lv || 1, b.xp)) return true;
+  return !!(a.bp && b.bp && a.bp.s === b.bp.s && (a.bp.p | 0) > (b.bp.p | 0));
+}
 const xpLv = t => { let lv = 1; t = Math.max(0, Math.floor(t)); while (lv < 500 && t >= 100 + 40 * lv) { t -= 100 + 40 * lv; lv++; } return [lv, t]; };
 const sjs = x => JSON.stringify(x === undefined ? null : x);
 const cp_ = x => x === undefined ? undefined : JSON.parse(JSON.stringify(x));
@@ -1293,7 +1300,9 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const bs = b.bs && typeof b.bs === "object" && !Array.isArray(b.bs) && JSON.stringify(b.bs).length <= 32000 ? b.bs : null, bq = Math.max(0, +b.bq || 0), nq = Math.max(0, +b.nq || 0);
     const isNew = !!(bs && nq && dv), behind = !!(dv && a.pt && a.pd && a.pd !== dv && !b.force && (!bpt || a.pt > bpt));
     let base = null, D = null; const dk = "dl:" + a.id + ":" + dv;
-    if (isNew) { D = await st.get(dk); base = D && D.p && (D.s | 0) > bq ? D.p : bs; }   // 前の保存の返事を端末が受け取れなかった（画面を閉じた時の保存など）：サーバーが受け取った方を土台にする（同じ分を2回足さない）
+    if (isNew) { D = await st.get(dk); base = D && D.p && (D.s | 0) > bq ? D.p : bs; if (D && D.top && pAhead(D.top, base)) base = D.top; }   // 前の保存の返事を端末が受け取れなかった（画面を閉じた時の保存など）：サーバーが受け取った方を土台にする（同じ分を2回足さない）
+    // 2026-12-16：届いた土台が、この端末がもう送って足し終えた中身（top）より古い時は top を土台にする。同じ端末で2つのタブを開いたままだと、
+    // 古いタブが古い中身を土台に書き、もう一方のタブの進みが保存のたびに足し直されて、試合数・レベル・パスのポイント・コインが何倍にもなっていた
     else if (behind && bpt) { try { base = await verAt(st, a.id, bpt, dv); } catch (e) { base = null; } }
     if (base) {
       let p3 = null; try { p3 = ssMerge3(a.p, p, base); if (JSON.stringify(p3).length > 32000) p3 = null; } catch (e) { p3 = null; }
@@ -1301,7 +1310,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
         if (a.p && a.pd !== dv) await st.put("pv:" + a.id, { p: a.p, pt: a.pt, pd: a.pd || "", t: now });   // 別の端末の保存と合わせる時は、1つ前を残す（戻せるように）
         try { const pr = JSON.parse(p3["ss-prof"] || "{}"), fid = String(pr.fid || ""); if (/^\d{8}$/.test(fid) && a.fidx !== fid) { await st.put("fx:" + fid, a.id); a.fidx = fid; } } catch (e) {}
         a.p = p3; a.pt = now; a.pd = dv; await st.put("a:" + a.id, a);
-        if (isNew && (!D || (D.s | 0) < nq)) await st.put(dk, { s: nq, p, t: now });
+        if (isNew) { const top = D && D.top && !pAhead(p, D.top) ? D.top : p; if (!D || (D.s | 0) < nq) await st.put(dk, { s: nq, p, t: now, top }); else if (top !== D.top) await st.put(dk, Object.assign({}, D, { top })); }   // top：この端末が送った中で、いちばん進んだ中身
         const nz = v => { try { return JSON.stringify(JSON.parse(v)); } catch (e) { return v; } };
         const mg = Object.keys(p3).some(k => p3[k] !== p[k] && nz(p3[k]) !== nz(p[k])) || Object.keys(p).some(k => p3[k] === undefined) ? 1 : 0;
         if (mg || !isNew) { try { const fk = "mgs:" + jstDay(now), f = (await st.get(fk)) || {}; if (isNew) f.m3 = (f.m3 | 0) + 1; else f.m3old = (f.m3old | 0) + 1; await st.put(fk, f); } catch (e) {} }   // 足し合わせた回数（日ごと）
