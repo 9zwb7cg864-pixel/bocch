@@ -276,12 +276,15 @@ function pAhead(x, y) {
 }
 // 2つのタブの不具合で増えすぎた分の見積もり：記録（lg）の保存1件で、1分に1試合より多く増えた所（30試合より多く、前の3割より多い）を「増えすぎ」とし、
 // 1分に1試合ぶんを本当の進みとして残して、ほかの数（勝ち・経験値・ランクのポイント・パス・コイン）も同じ割合で引く
+const DFL_T0 = 1797127920;   // 2026-12-13 11:12 JST（土台を送って足し合わせる仕組みを入れた時）
 function dflPlan(pr, L, done) {   // done：前に引いた時刻（それまでの記録は2回引かない）
   const ex = { g: 0, w: 0, xp: 0, lp: 0, bp: 0, c: 0 }, items = []; let n = 0; const sn = pr.bp && pr.bp.s;
+  const last = {};   // 端末ごとの、1つ前の保存の時刻
   for (const e of (L && L.e) || []) {
-    if (!e || e.a !== "save" || !e.s || !e.s.g || e.s.g[0] == null || (e.t | 0) <= (done | 0)) continue;
+    if (!e || e.a !== "save") continue; const dv = e.dv || "", prev = last[dv]; last[dv] = e.t | 0;
+    if (!e.s || !e.s.g || e.s.g[0] == null || (e.t | 0) <= (done | 0) || (e.t | 0) < DFL_T0 || prev == null) continue;   // 足し合わせ（12/13 11:12）より前と、その端末の最初の保存（引き継いだ時など）は見ない
     const g0 = e.s.g[0] | 0, dg = (e.s.g[1] | 0) - g0; if (dg <= 0) continue;
-    const span = Math.max(60, (e.t | 0) - ((e.t0 || e.t) | 0)), r = Math.min(dg, Math.ceil(span / 60));
+    const span = Math.max(60, (e.t | 0) - prev), r = Math.min(dg, Math.ceil(span / 60));   // その端末の前の保存からの時間で、1分に1試合までは本当の進み（つながらなかった間の分をまとめて送った時など）
     if (!(dg - r > 30 && dg > 0.3 * Math.max(1, g0))) continue;
     const k = (dg - r) / dg, up = f => e.s[f] && e.s[f][0] != null && (e.s[f][1] | 0) > (e.s[f][0] | 0) ? ((e.s[f][1] | 0) - (e.s[f][0] | 0)) * k : 0;
     ex.g += dg - r; ex.w += up("w"); ex.lp += up("lp"); ex.bp += up("bp"); ex.c += up("c");
