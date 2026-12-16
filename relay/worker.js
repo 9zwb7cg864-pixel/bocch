@@ -636,7 +636,8 @@ export class Topic extends DurableObject {
           const sea = SS_SEA_PL[o.payment_link], pack = sea || SS_PLINK[o.payment_link];
           if (o.mode !== "subscription" && o.payment_status !== "paid") return done();
           const id = String(o.client_reference_id || ""), sub = o.mode === "subscription" ? o.subscription : "";
-          if (!id || !o.id || (pack === "pass") !== !!sub) return failed();
+          if (!id) return done();   // アカウントの番号が付いていない支払いは、送り直してもらっても付けられない（そのまま受け取る）
+          if (!o.id || (pack === "pass") !== !!sub) return failed();
           const inf = { id, pack, sub, cs: o.id, ev: ev.id, live: !!ev.livemode };
           if (!sea) return await credit(inf, 0) ? done() : failed();
           // 支払い番号があれば同じ顧客の別の決済とは突き合わせない。

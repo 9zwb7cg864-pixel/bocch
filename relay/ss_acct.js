@@ -1412,6 +1412,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const pack = pass ? "pass" : b.pack;
     if (!b.ev || !Object.hasOwn(SS_PACKS, pack) || (pass ? !pass.sub || b.pack : SS_PACKS[pack].sub)) return J({ err: "bad" }, 400);
     const result = await settle(st, now, { id, key: b.ev, oldKey: b.oldEv, pack, pass, sea: !!b.sea, live: !!b.live });
+    if (result.held) return J({ ok: 1, held: 1, why: result.err });   // 保留（上限・2回目のパスなど）は記録済み。Stripe に送り直させない（持ち主が確かめて返金する）
     if (result.err) return J(result, result.status);
     return J({ ok: 1, dup: result.dup });
   }
