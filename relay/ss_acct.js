@@ -218,7 +218,7 @@ async function sysmList(st, m, now) {   // 対象者の一覧（出した瞬間�
 const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
-const SRV_VER = "12/16-x16";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/17-d1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -1958,9 +1958,19 @@ await dropReq(a.clq, t.id);
       x.ft = x.ft || {}; if (!x.ft[side]) x.ft[side] = now;
       const mine = side === "A" ? ra : rb; let okS = false;
       if (mine.length && mine.every(v => v === mine[0]) && now - x.ft[side] >= 20) {
+        const foe = side === "A" ? x.B : x.A, has = (h, i) => !!(h && h[i] && Array.isArray(h[i].s));
+        // 相手の合図：メモリ（RHB）に無い人は、ストレージ（hs:）の分を使う（サーバーの入れかえでメモリが空になっても見落とさない）
+        const hb = { ...(RHB.get(rk) || {}) }; if (!foe.every(i => has(hb, i))) { try { const hs = (await st.get("hs:" + rk)) || {}; for (const i of foe) if (!has(hb, i) && has(hs, i)) hb[i] = hs[i]; } catch (e) {} }
+        // 相手チームの2人とも、この試合の合図を一度も送っていない時（12/17）：相手は試合の前に抜けていて、「もう一度」でCPUと戦っていた。
+        // 前は「負けた」の申告だけ通り、CPUに負けるとレートが減り（抜けた相手は勝ち扱い）、CPUに勝っても証拠が無いので決まらなかった。人どうしの試合ではないので、レートは動かさない
+        if (!foe.some(i => has(hb, i))) {
+          x.done = 1; x.void = 1; await st.put("dqx:" + rk, x); await st.put("a:" + a.id, a); try { await st.delete("hs:" + rk); } catch (e) {}
+          try { const fk = "ffs:" + day, f = (await st.get(fk)) || {}; f.rate2_nofoe = (f.rate2_nofoe | 0) + 1; await st.put(fk, f); } catch (e) {}
+          return J({ ...view(a, now, CC), void: 1 });
+        }
         if (!mine[0]) okS = true;
-        else { let hb = RHB.get(rk); if (!hb || !Object.keys(hb).some(k => k !== "_t" && hb[k] && hb[k].s)) { try { hb = (await st.get("hs:" + rk)) || {}; } catch (e) { hb = {}; } }
-          let yes = 0, no = 0; for (const i of (side === "A" ? x.B : x.A)) { const ho = hb[i]; if (!ho || !Array.isArray(ho.s)) continue; if (ho.t >= x.ft[side] - 30 && ho.s[1] >= ho.s[0] && ho.s[1] >= 3) yes++; else no++; }
+        else {
+          let yes = 0, no = 0; for (const i of foe) { const ho = hb[i]; if (!ho || !Array.isArray(ho.s)) continue; if (ho.t >= x.ft[side] - 30 && ho.s[1] >= ho.s[0] && ho.s[1] >= 3) yes++; else no++; }
           okS = yes > 0 && no === 0; }
       }
       if (!okS) { await st.put("dqx:" + rk, x); await st.put("a:" + a.id, a); return J({ ...view(a, now, CC), wait: 1 }); }
