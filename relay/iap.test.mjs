@@ -1,12 +1,23 @@
-// node --test iap.test.mjs。実データ・外部通信は使わず、署名確認後の決済を模擬する。
+// node --test iap.test.mjs。実データ・外部通信は使わず、決済と署名付きの通知を模擬する。
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ssAcct, settle, SS_GEAR } from "./ss_acct.js";
+import { createHmac } from "node:crypto";
+import { registerHooks } from "node:module";
+import { ssAcct, settle, SS_GEAR, SS_PLINK, SS_SEA_PL } from "./ss_acct.js";
+
+// Worker の基底クラスだけ差し替え、署名確認とアカウントへの中継は本体を通す。
+const hooks = registerHooks({
+  resolve(spec, context, next) {
+    return spec === "cloudflare:workers" ? { shortCircuit: true, url: "data:text/javascript,export class DurableObject {}" } : next(spec, context);
+  }
+});
+const { Topic } = await import("./worker.js");
+hooks.deregister();
 
 const now = Date.parse("2026-12-17T00:00:00Z") / 1000, pack = "bp960";
 const profile = own => ({ "ss-prof": JSON.stringify({ rk: { own, eq: 0 } }) });
 
-async function fixture() {
+function memoryStorage() {
   let rows = new Map(), tail = Promise.resolve();
   const store = map => ({
     get: async key => structuredClone(map.get(key)),
@@ -27,6 +38,11 @@ async function fixture() {
       return pending;
     }
   };
+  return st;
+}
+
+async function fixture() {
+  const st = memoryStorage();
   async function post(action, data = {}, status = 200) {
     const req = new Request("https://local.invalid/", { method: "POST", body: JSON.stringify(data) });
     const response = await ssAcct({ ctx: { storage: st }, env: {} }, req, {}, action, now);
@@ -161,4 +177,155 @@ test("付与記録と今季の索引を残して履歴だけが消えた取引�
   assert.equal(a.spent, 960);
   assert.equal(a.mon["2026-12"], 960);
   assert.equal((await f.give("two")).held, 1);
+});
+
+async function payments() {
+  const f = await fixture(), secret = crypto.randomUUID();
+  const acct = { ctx: { storage: f.st }, env: { STRIPE_WEBHOOK_SECRET: secret } };
+  const target = { fetch: req => ssAcct(acct, req, {}, new URL(req.url).pathname.split("/").pop(), now) };
+  const pay = { ctx: { storage: memoryStorage() }, env: { ...acct.env, TOPIC: { idFromName: n => n, get: () => target } } };
+  async function send(type, object, { created = now, live = true, invalid = false, status = 200 } = {}) {
+    const body = JSON.stringify({ id: crypto.randomUUID(), type, created, livemode: live, data: { object } });
+    const sig = createHmac("sha256", invalid ? "invalid" : secret).update(now + "." + body).digest("hex");
+    const request = new Request("https://local.invalid/", { method: "POST", headers: { "Stripe-Signature": "t=" + now + ",v1=" + sig }, body });
+    const res = await Topic.prototype.pay.call(pay, request, {}, "hook", now);
+    assert.equal(res.status, status, type);
+    return res.json();
+  }
+  const link = (pack, sea) => Object.entries(sea ? SS_SEA_PL : SS_PLINK).find(([, k]) => k === pack)[0];
+  const start = (sub, sea = false) => send("checkout.session.completed", {
+    id: "cs_" + sub, subscription: sub, mode: "subscription", payment_link: link("pass", sea),
+    client_reference_id: f.id, customer: "cus_" + sub, payment_status: "paid"
+  });
+  return { ...f, send, start, link };
+}
+
+test("初回と更新を区別し、月をまたいだ再送や別の通知番号でも請求書ごとに1回だけ使用額に加算", async () => {
+  const f = await payments(), sub = "sub_test";
+  await f.update({ age: "u16", mon: { "2026-12": 4500 } });
+  await f.start(sub);
+  await f.start(sub);
+  const bill = { id: "in_cycle", subscription: sub, currency: "jpy", amount_paid: 480, status: "paid", billing_reason: "subscription_cycle" };
+  await f.send("invoice.paid", { ...bill, billing_reason: "subscription_create" });
+  assert.equal((await f.read()).mon["2026-12"], 4980);
+  const afterStart = await f.read();
+  await Promise.all([f.send("invoice.paid", bill), f.send("invoice.payment_succeeded", bill)]);
+  await f.send("invoice.paid", { ...bill, id: "in_previous", status_transitions: { paid_at: Date.parse("2026-11-30T14:59:59Z") / 1000 } });
+  assert.deepEqual(await f.read(), { ...afterStart, mon: { "2026-12": 5460, "2026-11": 480 } });
+  assert.equal((await f.api("iapchk", { pack: "p120" }, 403)).left, 0);
+  assert.equal((await f.give("after", { pack: "p120" })).err, "limit");
+});
+
+test("半額契約と新形式の請求書。署名不正、他の契約、未払い、初月、テスト通知は数えない", async () => {
+  const f = await payments(), sub = "sub_sea";
+  await f.start(sub, true);
+  await f.send("charge.succeeded", { id: "ch_sea", customer: "cus_" + sub, payment_method_details: { card: { country: "TH" } } });
+  const bill = { id: "in_sea", parent: { subscription_details: { subscription: { id: sub } } }, currency: "jpy", amount_paid: 240,
+    status_transitions: { paid_at: Date.parse("2026-11-30T15:00:00Z") / 1000 }, billing_reason: "subscription_cycle" };
+  await f.send("invoice.paid", bill, { invalid: true, status: 400 });
+  await f.send("invoice.paid", bill, { live: false });
+  for (const patch of [{ subscription: "else", parent: null }, { status: "open" }, { amount_paid: 0 }, { currency: "usd" }, { billing_reason: "subscription_create" }]) {
+    await f.send("invoice.paid", { ...bill, ...patch });
+  }
+  await f.send("invoice.payment_failed", bill);
+  assert.equal((await f.read()).mon["2026-12"], 240);
+  assert.equal((await f.api("renew", { sub, invoice: bill.id, yen: 240, paidAt: now }, 403)).err, "forbidden");
+  await f.send("invoice.payment_succeeded", bill);
+  assert.equal((await f.read()).mon["2026-12"], 480);
+  assert.equal((await f.read()).spent, 240);
+});
+
+test("ウェブの2件の購入を事前確認できても確定時に超過分は保留。再送でも付与しない", async () => {
+  const f = await payments();
+  await f.update({ age: "u20", mon: { "2026-12": 9880 } });
+  const pay = id => f.send("checkout.session.completed", { id, payment_link: f.link("p120"), payment_status: "paid", client_reference_id: f.id });
+  for (let i = 0; i < 2; i++) assert.ok((await f.api("link", { pack: "p120" })).url);
+  await Promise.all([pay("first"), pay("second")]);
+  await pay("first");
+  await pay("second");
+  const a = await f.read();
+  assert.equal(a.mon["2026-12"], 10000);
+  assert.equal(a.spent, 120);
+  assert.equal(a.log.length, 1);
+  assert.deepEqual(a.payHold.map(p => p.why), ["limit"]);
+});
+
+test("月パスの更新記録に失敗したら通知の再送を求め、再試行しても加算は1回", async () => {
+  const f = await payments(), sub = "sub_retry";
+  await f.start(sub);
+  const bill = { id: "in_retry", subscription: sub, currency: "jpy", amount_paid: 480, billing_reason: "subscription_cycle" };
+  const transaction = f.st.transaction;
+  f.st.transaction = fn => transaction(async tx => { await fn(tx); throw Error("write failed"); });
+  await f.send("invoice.paid", bill, { status: 503 });
+  f.st.transaction = transaction;
+  assert.equal((await f.read()).mon["2026-12"], 480);
+  assert.equal(await f.st.get("renew:" + bill.id), undefined);
+  await f.send("invoice.paid", bill);
+  await f.send("invoice.paid", bill);
+  assert.equal((await f.read()).mon["2026-12"], 960);
+});
+
+test("承認待ちの間に別の端末で購入。残額がなくなったら承認後も再送時も付与しない", async () => {
+  const f = await payments(), before = 4880;
+  await f.update({ age: "u16", mon: { "2026-12": before } });
+  const { appAccountToken } = await f.api("iapchk", { pack: "p120" });
+  await f.api("link", { pack: "p120" });
+  await f.send("checkout.session.completed", { id: "cs_second", payment_status: "paid", payment_link: f.link("p120"), client_reference_id: f.id });
+  const pending = { pack: "p120", appAccountToken };
+  const first = await f.give("pending", pending);
+  assert.equal(first.err, "limit");
+  assert.equal(first.held, 1);
+  assert.equal(first.id, undefined);
+  assert.equal((await f.give("pending", pending)).held, 1);
+  const a = await f.read();
+  assert.equal(a.mon["2026-12"], 5000);
+  assert.equal(a.gem, 120);
+  assert.equal(a.payHold.length, 1);
+});
+
+test("別端末の旧アプリと新アプリで同時に決済しても、上限に収まる1件だけ付与", async () => {
+  const f = await fixture();
+  await f.update({ age: "u20", mon: { "2026-12": 9390 } });
+  const { appAccountToken } = await f.api("iapchk", { pack: "p610" });
+  const old = () => f.give("old", { pack: "p610" });
+  const current = () => f.give("new", { pack: "p610", appAccountToken });
+  const results = await Promise.all([old(), current(), old(), current()]);
+  assert.equal(results.filter(x => x.held).length, 2);
+  assert.equal(results.filter(x => x.dup).length, 1);
+  const a = await f.read();
+  assert.equal(a.mon["2026-12"], 10000);
+  assert.equal(a.spent, 610);
+  assert.equal(a.gem, 380);
+  assert.equal(a.payHold.length, 1);
+});
+
+test("月末の購入が翌月に初めて届くときも決済月の枠を見る。再送で別の月に移さない", async () => {
+  const f = await payments(), paidAt = Date.parse("2026-11-30T14:59:59Z") / 1000;
+  await f.update({ age: "u16", mon: { "2026-11": 4880 } });
+  const session = { id: "cs_late", payment_link: f.link("p120"), client_reference_id: f.id, payment_status: "paid" };
+  await f.send("checkout.session.async_payment_succeeded", session, { created: paidAt });
+  await f.send("checkout.session.completed", session);
+  const held = await f.give("late", { pack: "p120", paidAt });
+  assert.equal(held.err, "limit");
+  assert.equal((await f.give("late", { pack: "p120" })).held, 1);
+  assert.deepEqual((await f.read()).mon, { "2026-11": 5000 });
+  assert.equal((await f.give("today", { pack: "p120", paidAt: paidAt + 1 })).a.mon["2026-12"], 120);
+});
+
+test("契約状態の通知では加算せず、更新後は承認待ちと新しい購入の両方で残額を確認する", async () => {
+  const f = await payments(), sub = "sub_pending", pk = "p120";
+  await f.update({ age: "u16", mon: { "2026-12": 4040 } });
+  await f.start(sub);
+  const { appAccountToken } = await f.api("iapchk", { pack: pk });
+  const status = () => f.send("customer.subscription.updated", { id: sub, status: "active", current_period_end: now + 32 * 86400 });
+  await status();
+  assert.equal((await f.api("me")).mon, 4520);
+  await f.send("invoice.paid", { id: "in_next", subscription: sub, currency: "jpy", amount_paid: 480, billing_reason: "subscription_cycle" });
+  await status();
+  assert.equal((await f.api("me")).mon, 5000);
+  for (const action of ["link", "iapchk"]) assert.equal((await f.api(action, { pack: pk }, 403)).left, 0);
+  const late = await f.give("pending", { pack: pk, appAccountToken });
+  assert.equal(late.held, 1);
+  assert.equal(late.err, "limit");
+  assert.equal((await f.read()).gem, 60);
 });

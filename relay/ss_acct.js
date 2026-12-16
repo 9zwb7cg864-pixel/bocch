@@ -222,7 +222,7 @@ async function sysmList(st, m, now) {   // 対象者の一覧（出した瞬間�
 const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
-const SRV_VER = "12/17-x20";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/17-x22";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -765,7 +765,11 @@ export async function settle(st, now, order) {
     if (entry && (entry.pack !== pack || !!entry.sb !== sb || entry.yen !== yen || (prev && prev.t !== entry.t))) {
       return { err: "mismatch", status: 409 };
     }
-    const at = prev?.t || entry?.t || now, month = jstMon(at), sn = seaN(at);
+    const at = prev?.t || entry?.t || now, sn = seaN(at);
+    // 初回の通知が翌月にずれたら、月の上限だけは署名で確認した決済日時で判定する。
+    // 既存の取引は元の計上月を維持する。旧記録は付与日時が計上日時。
+    const paidAt = Number.isSafeInteger(order.paidAt) && order.paidAt > 0 && order.paidAt <= now ? order.paidAt : now;
+    const month = prev?.month || entry?.month || jstMon(prev || entry ? at : paidAt);
     const hold = async why => {
       const item = { t: now, id, key, pack, yen, why, month, sn, sb: +sb, live: !!live, sub: pass?.sub };
       await tx.put(hk, item);
@@ -773,7 +777,7 @@ export async function settle(st, now, order) {
       await tx.put("a:" + id, a);
       return rejected(why);
     };
-    const receipt = { id, t: at, pack, yen, gem: P.gem, bpu: P.bpu ? sn : 0, sb: +sb, sub: pass?.sub };
+    const receipt = { id, t: at, month, pack, yen, gem: P.gem, bpu: P.bpu ? sn : 0, sb: +sb, sub: pass?.sub };
     if (entry && !prev?.pack) await tx.put(ek, receipt);
     const counted = entry || prev?.archived;
     if (P.bpu && sn !== seaN(now)) {
@@ -819,7 +823,7 @@ export async function settle(st, now, order) {
         await tx.put(bpKey(id, sn), key);
       }
       const source = tid ? { iap: tid, sb: +sb } : { sea: +sea, ev: key };
-      await appendPurchase(tx, a, { t: at, pack, yen, ...source, live: !!live });
+      await appendPurchase(tx, a, { t: at, month, pack, yen, ...source, live: !!live });
     }
     awardSR(a);
     await tx.put(ek, receipt);
@@ -1635,6 +1639,26 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     await st.delete("ct:" + code);
     return J({ id: a.id, sec, ...view(a, now, CC) });
   }
+  if (action === "renew") {
+    if (!env.STRIPE_WEBHOOK_SECRET || req.headers.get("X-In") !== env.STRIPE_WEBHOOK_SECRET) return J({ err: "forbidden" }, 403);
+    const { sub, invoice, yen, paidAt } = b;
+    if (!sub || !invoice || !Number.isSafeInteger(yen) || yen <= 0 || !Number.isSafeInteger(paidAt) || paidAt <= 0) return J({ err: "bad" }, 400);
+    // 署名済みの請求書の実額を支払月（日本時間）に1回だけ加算。更新を上限で止めず、累計・特典・利用権は変更しない。
+    const result = await st.transaction(async tx => {
+      const id = await tx.get("s:" + sub);
+      if (!id) return { skip: 1 };
+      const key = "renew:" + invoice;
+      if (await tx.get(key)) return { dup: 1 };
+      const a = await tx.get("a:" + id);
+      if (!a) return { skip: 1 };
+      const month = jstMon(paidAt);
+      a.mon = { ...a.mon, [month]: (a.mon?.[month] || 0) + yen };
+      await tx.put(key, { sub, month, yen });
+      await tx.put("a:" + id, a);
+      return {};
+    });
+    return J({ ok: 1, ...result });
+  }
   if (action === "credit") {
     // 中継の中（Stripe の知らせを確かめた側）からだけ。合図は知らせの署名の鍵
     if (!env.STRIPE_WEBHOOK_SECRET || req.headers.get("X-In") !== env.STRIPE_WEBHOOK_SECRET) return J({ err: "forbidden" }, 403);
@@ -1650,7 +1674,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     }
     const pack = pass ? "pass" : b.pack;
     if (!b.ev || !Object.hasOwn(SS_PACKS, pack) || (pass ? !pass.sub || b.pack : SS_PACKS[pack].sub)) return J({ err: "bad" }, 400);
-    const result = await settle(st, now, { id, key: b.ev, oldKey: b.oldEv, pack, pass, sea: !!b.sea, live: !!b.live });
+    const result = await settle(st, now, { id, key: b.ev, oldKey: b.oldEv, pack, pass, sea: !!b.sea, live: !!b.live, paidAt: b.paidAt });
     if (result.held) return J({ ok: 1, held: 1, why: result.err });   // 保留（上限・2回目のパスなど）は記録済み。Stripe に送り直させない（持ち主が確かめて返金する）
     if (result.err) return J(result, result.status);
     return J({ ok: 1, dup: result.dup });
@@ -2007,7 +2031,8 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     if (t.revocationDate) return J({ err: "revoked" }, 400);
     if (t.environment !== "Production" && t.environment !== "Sandbox") return J({ err: "verify" }, 400);
     const sb = t.environment === "Sandbox";   // 審査・試し買いも付与し、印を残す。課金額には含めない
-    const result = await settle(st, now, { id: a.id, key: "iap:" + tid, pack: pk, tid, sb, live: !sb, hh, appAccountToken: t.appAccountToken });
+    const paidAt = Math.floor(t.purchaseDate / 1000);   // Apple が署名したミリ秒。端末からの申告は使わない。
+    const result = await settle(st, now, { id: a.id, key: "iap:" + tid, pack: pk, tid, sb, live: !sb, hh, appAccountToken: t.appAccountToken, paidAt });
     // 旧版は id があるだけで取引を終了する。別人・保留・照合失敗には付けない。
     if (result.err) return J(result, result.status);
     const A = result.a;

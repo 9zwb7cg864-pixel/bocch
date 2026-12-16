@@ -606,7 +606,7 @@ export class Topic extends DurableObject {
         const failed = () => J({ err: "settlement" }, 503);
         const done = () => J({ ok: true, ss: 1 });
         const credit = (inf, sea) => {
-          const base = { id: inf.id, ev: "cs:" + inf.cs, live: inf.live, sea };
+          const base = { id: inf.id, ev: "cs:" + inf.cs, live: inf.live, sea, paidAt: inf.paidAt };
           // 月パスも決済番号でまとめる。以前の通知番号は移行中の再送を確かめるために渡す。
           return call("credit", inf.sub
             ? { ...base, oldEv: inf.ev, pass: { sub: inf.sub, st: "active", end: now + 31 * 86400 }, pay: 1 }
@@ -641,7 +641,8 @@ export class Topic extends DurableObject {
           const id = String(o.client_reference_id || ""), sub = o.mode === "subscription" ? o.subscription : "";
           if (!id) return done();   // アカウントの番号が付いていない支払いは、送り直してもらっても付けられない（そのまま受け取る）
           if (!o.id || (pack === "pass") !== !!sub) return failed();
-          const inf = { id, pack, sub, cs: o.id, ev: ev.id, live: !!ev.livemode };
+          // 決済完了の通知時刻をカード照合待ち・再送の後にも使う。購入画面を開いた日時は使わない。
+          const inf = { id, pack, sub, cs: o.id, ev: ev.id, live: !!ev.livemode, paidAt: ev.created };
           if (!sea) return await credit(inf, 0) ? done() : failed();
           // 支払い番号があれば同じ顧客の別の決済とは突き合わせない。
           const k = o.payment_intent ? "pi:" + o.payment_intent : o.customer ? "cus:" + o.customer : "";
@@ -662,6 +663,18 @@ export class Topic extends DurableObject {
           }
           await st.put("sp:" + k, inf);
           return J({ ok: true, ss: 1, wait: 1 });
+        }
+        // 初月は checkout で計上済み。更新時は同じ請求書に対して両方の通知が届くことがある。
+        if ((ev.type === "invoice.paid" || ev.type === "invoice.payment_succeeded") &&
+            o.billing_reason === "subscription_cycle" && ev.livemode && o.currency === "jpy" &&
+            o.amount_paid > 0 && o.paid !== false && (!o.status || o.status === "paid")) {
+          const ref = o.parent?.subscription_details?.subscription || o.subscription;
+          const sub = typeof ref === "string" ? ref : ref?.id;
+          if (sub) {
+            const result = await call("renew", { sub, invoice: o.id, yen: o.amount_paid, paidAt: o.status_transitions?.paid_at || ev.created });
+            if (!result) return failed();
+            if (!result.skip) return done();
+          }
         }
         if (/^customer\.subscription\.(updated|deleted|paused|resumed)$/.test(ev.type)) {
           const r = await call("bysub", { sub: o.id });
