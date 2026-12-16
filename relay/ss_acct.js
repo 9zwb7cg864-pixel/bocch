@@ -218,7 +218,7 @@ async function sysmList(st, m, now) {   // 対象者の一覧（出した瞬間�
 const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
-const SRV_VER = "12/16-x14";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/16-x15";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -899,7 +899,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const d0 = jstDay(now), d1 = jstDay(now - 86400), f = m => Object.entries(m || {}).map(([k, v]) => ({ k, ...v })).sort((x, y) => y.n - x.n);
     return J({ today: f(await st.get("sus:" + d0)), yday: f(await st.get("sus:" + d1)), ff: { today: (await st.get("ffs:" + d0)) || {}, yday: (await st.get("ffs:" + d1)) || {} }, sv: SRV_VER });
   }
-  if (action === "ofind" || action === "ocode" || action === "oadj" || action === "olv" || action === "odfl" || action === "ogd" || action === "oban" || action === "ogear" || action === "obk" || action === "olg" || action === "rpl" || action === "rpimg" || action === "rpst" || action === "svyl") {   // 持ち主：アカウントを名前で探す／そのアカウントの引き継ぎコードを作る（本人確認はDMで持ち主がする）
+  if (action === "ofind" || action === "ocode" || action === "oadj" || action === "olv" || action === "odfl" || action === "ogd" || action === "oban" || action === "ogear" || action === "obk" || action === "olg" || action === "obps" || action === "rpl" || action === "rpimg" || action === "rpst" || action === "svyl") {   // 持ち主：アカウントを名前で探す／そのアカウントの引き継ぎコードを作る（本人確認はDMで持ち主がする）
     const c = String(b.code || "").trim().toLowerCase(), d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ss-owner:" + c));
     if (!c || [...new Uint8Array(d)].map(x => x.toString(16).padStart(2, "0")).join("") !== MAIL_OWNH) { await new Promise(r => setTimeout(r, 300)); return J({ err: "auth" }, 401); }
     if (action === "oban") {   // 持ち主：アカウントを停止する { id, on: 1, why } ／ 解く { id, on: 0 }。停止の時はランキングからも外す
@@ -927,6 +927,25 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       await st.put("pv:" + t.id, { p: t.p, pt: t.pt, pd: t.pd || "", t: now }); t.p = Object.assign({}, t.p, { "ss-prof": JSON.stringify(pr) }); t.pt = now; t.pd = "srv";
       t.adj = [...(t.adj || []), { t: now, gd: b.add, why: String(b.why || "").slice(0, 60) }].slice(-30); await st.put("a:" + t.id, t); await dlTopClear(st, t.id);
       return J({ ok: 1, before, after: lgSum(t.p) });
+    }
+    if (action === "obps") {   // 持ち主：このシーズンにパスをアップグレードした人（買った記録 or bpu）の、有料の列の受け取りの様子を見る。見るだけ・何も変えない（start から2000件ずつ。next が空になるまで）
+      const sn = seaN(now), SRVT = [3, 5, 8, 10, 12, 13, 15, 20, 22, 23, 25, 28, 30, 35, 37, 38, 40, 42, 43, 45, 47, 48, 50];   // 有料の列でサーバーに受け取りが残る段（ジェム・チケット・キャラ券・靴・ガット）
+      const hit = []; let start = String(b.start || ""), n = 0, more = 0;
+      for (let g = 0; g < 4; g++) {
+        const m = await st.list({ prefix: "a:", startAfter: start || undefined, limit: 500 }); if (!m.size) break;
+        for (const [k, v] of m) { start = k; n++; try {
+          if (!v || !v.id) continue;
+          const buys = (v.log || []).filter(x => x && x.pack === "bp960" && seaN(x.t) === sn), rf = (v.log || []).filter(x => x && x.rf && x.pack === "bp960");
+          if (!buys.length && v.bpu !== sn && !rf.length) continue;
+          const pr = lgProf(v.p) || {}, bp = pr.bp && typeof pr.bp === "object" && pr.bp.s === sn ? pr.bp : null, tier = bp ? Math.min(50, Math.floor((bp.p | 0) / 150)) : 0;
+          const sp = v.bpc && v.bpc.s === sn ? (v.bpc.p || []).slice().sort((x, y) => x - y) : [], cp = bp && bp.cp ? Object.keys(bp.cp).filter(t => bp.cp[t]).map(Number).sort((x, y) => x - y) : [];
+          const due = SRVT.filter(t => t <= tier), miss = due.filter(t => !sp.includes(t)), markNoSrv = miss.filter(t => cp.includes(t));
+          hit.push({ id: v.id, nm: v.nm || pr.name || "", fid: pr.fid || "", bpu: v.bpu === sn ? 1 : 0, bpuRaw: v.bpu || 0, buys: buys.map(x => [x.t, x.iap ? "iap" : "web", x.sb ? 1 : 0]), rf: rf.map(x => [x.t, x.rf]),
+            tier, p: bp ? bp.p | 0 : -1, sp, cpN: cp.length, cpMax: cp.length ? cp[cp.length - 1] : 0, miss, markNoSrv, fN: v.bpc && v.bpc.s === sn ? (v.bpc.f || []).length : 0, pt: v.pt | 0, dfl: v.dflT || 0, gdl: v.gdl || null, ban: v.ban ? 1 : 0 });
+        } catch (e) {} }
+        more = m.size === 500 ? 1 : 0; if (!more) break;
+      }
+      return J({ n, sn, hit, next: more ? start : "" });
     }
     if (action === "ogd") return J({ list: ((await st.get("gdlog")) || []).slice().reverse() });   // 持ち主：保存の増えすぎを止めた記録（新しい順、最新200件）。見るだけ
     if (action === "olg") {   // 持ち主：1つのアカウントの記録（いつ何が増減したか・保存のたびの中身）と、控えの世代の一覧を見る。見るだけ
