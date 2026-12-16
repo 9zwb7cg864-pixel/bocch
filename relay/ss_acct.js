@@ -218,7 +218,7 @@ async function sysmList(st, m, now) {   // 対象者の一覧（出した瞬間�
 const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
-const SRV_VER = "12/16-x12";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/16-x13";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -347,7 +347,7 @@ async function gdApply(st, a, pOut, now) {   // pOut（保存する予定の中�
   const r = gdCheck(lgProf(a.p), N, a.gd, now, a.pt || a.t || now); a.gd = r.gd; if (!r.w) return null;
   pOut["ss-prof"] = JSON.stringify(r.N); a.gdl = { t: now, w: r.w };
   try { const fk = "mgs:" + jstDay(now), f = (await st.get(fk)) || {}; f.cap = (f.cap | 0) + 1; await st.put(fk, f); } catch (e) {}
-  try { const G = (await st.get("gdlog")) || []; G.push({ t: now, id: a.id, nm: a.nm || "", w: r.w }); await st.put("gdlog", G.slice(-200)); } catch (e) {}
+  try { const G = (await st.get("gdlog")) || []; G.push(Object.assign({ t: now, id: a.id, nm: a.nm || "", w: r.w }, a.warnT ? { warn: 1 } : {})); await st.put("gdlog", G.slice(-200)); } catch (e) {}
   return r.w;
 }
 const xpLv = t => { let lv = 1; t = Math.max(0, Math.floor(t)); while (lv < 500 && t >= 100 + 40 * lv) { t -= 100 + 40 * lv; lv++; } return [lv, t]; };
@@ -561,6 +561,8 @@ async function apSub(cred) {
 // 次にゲームを開いた時に端末が lqa で受け取り、負け1回ぶんを引く。30日・20件まで。
 // 控えるのは、その人の端末がこの仕組みを知っている版（合図に q:1）の時だけ：古い版は結果の画面で引いたことをサーバーに知らせないので、あとで新しい版にした時に二重に引いてしまう
 function lqAdd(o, m, now) { if (!o || !m) return; const q = (Array.isArray(o.lq) ? o.lq : []).filter(x => x && x.m && now - x.t < 30 * 86400 && x.m !== m); q.push({ m, t: now }); o.lq = q.slice(-20); }
+// 停止（BAN）：データを書きかえた人に「もう一度やったら停止」と伝えた上で、またやった時に持ち主が oban で付ける（12/16 ひろとさん）。ゲームは今のところ何も出さない（保存などがエラーになるだけ）
+const BAN_NO = new Set(["save", "rstart", "rate", "rff", "daily", "mission", "rank", "mclaim", "bpc", "srack", "gacha", "xclaim", "xshare"]);
 function view(a, now, cc = "") {
   const pass = !!(a.pass && a.pass.end > now && ["active", "trialing", "past_due"].includes(a.pass.st || "active"));
   const day = jstDay(now);
@@ -585,7 +587,7 @@ async function bugList(st) { const a = [...(await st.list({ prefix: "bug:", limi
 // lg:<id> = { day, days:[日ごとの控えの日付], pw:上書き前の控えの通し番号, e:[{ t, a:受け口, ... }] }（直近 LG_MAX 件）
 // hd:<id>:<日付> = その日の最初の保存の直前の中身（LG_DAYS 日分）／ pw:<id>:<0〜4> = 別の端末・持ち主の操作で置きかわる直前の中身（5世代）
 const LG_MAX = 400, LG_DAYS = 7, LG_PW = 5;
-const LG_ACT = new Set(["credit", "vote2", "rfn", "me", "mclaim", "gauth", "aauth", "glink", "take", "save", "buy", "daily", "mission", "rank", "gacha", "xclaim", "xshare", "bpc", "srack", "link", "iap", "adel", "olv", "ogear", "oadj", "obk", "odfl", "ogd"]);
+const LG_ACT = new Set(["credit", "vote2", "rfn", "me", "mclaim", "gauth", "aauth", "glink", "take", "save", "buy", "daily", "mission", "rank", "gacha", "xclaim", "xshare", "bpc", "srack", "link", "iap", "adel", "olv", "ogear", "oadj", "obk", "odfl", "ogd", "oban"]);
 const lgProf = p => { try { const x = JSON.parse((p || {})["ss-prof"] || "null"); return x && typeof x === "object" ? x : null; } catch (e) { return null; } };
 const lgOwn = f => { const o = []; if (!f) return o; const ad = (k, x) => { if (x && x.own && typeof x.own === "object") for (const i of Object.keys(x.own)) o.push(k + ":" + i); }; ad("rk", f.rk); ad("ch", f.ch); if (f.gr && typeof f.gr === "object") for (const k of Object.keys(f.gr)) if (k !== "st") ad(k, f.gr[k]); return o; };
 const lgSum = p => { const f = lgProf(p); if (!f) return null; let fr = 0; try { const L = JSON.parse((p || {})["ss-friends"] || "[]"); fr = Array.isArray(L) ? L.length : 0; } catch (e) {} return { g: f.games | 0, w: f.wins | 0, lv: f.lv | 0, c: f.coin | 0, lp: f.lp | 0, bp: (f.bp && f.bp.p) | 0, own: lgOwn(f).length, fr }; };
@@ -897,13 +899,21 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const d0 = jstDay(now), d1 = jstDay(now - 86400), f = m => Object.entries(m || {}).map(([k, v]) => ({ k, ...v })).sort((x, y) => y.n - x.n);
     return J({ today: f(await st.get("sus:" + d0)), yday: f(await st.get("sus:" + d1)), ff: { today: (await st.get("ffs:" + d0)) || {}, yday: (await st.get("ffs:" + d1)) || {} }, sv: SRV_VER });
   }
-  if (action === "ofind" || action === "ocode" || action === "oadj" || action === "olv" || action === "odfl" || action === "ogd" || action === "ogear" || action === "obk" || action === "olg" || action === "rpl" || action === "rpimg" || action === "rpst" || action === "svyl") {   // 持ち主：アカウントを名前で探す／そのアカウントの引き継ぎコードを作る（本人確認はDMで持ち主がする）
+  if (action === "ofind" || action === "ocode" || action === "oadj" || action === "olv" || action === "odfl" || action === "ogd" || action === "oban" || action === "ogear" || action === "obk" || action === "olg" || action === "rpl" || action === "rpimg" || action === "rpst" || action === "svyl") {   // 持ち主：アカウントを名前で探す／そのアカウントの引き継ぎコードを作る（本人確認はDMで持ち主がする）
     const c = String(b.code || "").trim().toLowerCase(), d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ss-owner:" + c));
     if (!c || [...new Uint8Array(d)].map(x => x.toString(16).padStart(2, "0")).join("") !== MAIL_OWNH) { await new Promise(r => setTimeout(r, 300)); return J({ err: "auth" }, 401); }
+    if (action === "oban") {   // 持ち主：アカウントを停止する { id, on: 1, why } ／ 解く { id, on: 0 }。停止の時はランキングからも外す
+      const t = await st.get("a:" + String(b.id || "")); if (!t) return J({ err: "none" }, 404);
+      if (b.on) { t.ban = { t: now, why: String(b.why || "").slice(0, 60) }; for (const k of ["lb:", "lbd:"]) { const lk = k + seaN(now), lb = await st.get(lk); if (lb && lb[t.id]) { delete lb[t.id]; await st.put(lk, lb); } } }
+      else delete t.ban;
+      t.adj = [...(t.adj || []), { t: now, ban: b.on ? 1 : 0, why: String(b.why || "").slice(0, 60) }].slice(-30); await st.put("a:" + t.id, t);
+      return J({ ok: 1, id: t.id, nm: t.nm || "", ban: t.ban || null });
+    }
     if (action === "ogd" && b.id && b.set && typeof b.set === "object") {   // 持ち主：書きかえた数字を決めた値にする { id, set: { c: 0 } }（今はコインだけ）。pv に控え、本人が次に読み込む
       const t = await st.get("a:" + String(b.id)); if (!t || !t.p) return J({ err: "none" }, 404);
       let pr = {}; try { pr = JSON.parse(t.p["ss-prof"] || "{}"); } catch (e) {} const before = lgSum(t.p);
       if (b.set.c != null) pr.coin = Math.max(0, Math.min(1000000, +b.set.c | 0));
+      if (b.warn) t.warnT = now;   // 「もう一度やったら停止」と伝えた印。このあと保存の増えすぎで止まったら gdlog に warn:1 が付く
       await st.put("pv:" + t.id, { p: t.p, pt: t.pt, pd: t.pd || "", t: now }); t.p = Object.assign({}, t.p, { "ss-prof": JSON.stringify(pr) }); t.pt = now; t.pd = "srv";
       t.adj = [...(t.adj || []), { t: now, gdset: b.set, why: String(b.why || "").slice(0, 60) }].slice(-30); await st.put("a:" + t.id, t); await dlTopClear(st, t.id);
       return J({ ok: 1, before, after: lgSum(t.p) });
@@ -1325,6 +1335,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   const hh = await sha(String(b.sec || ""));   // 鍵の計算を先にする（アカウントを読んだ後に待ちが入ると、その間に別の処理が書いたレートなどを古い中身で上書きしてしまう）
   const a = await st.get("a:" + String(b.id || "").slice(0, 20));
   if (!a || (a.sh !== hh && !(a.shs || []).includes(hh))) { await new Promise(r => setTimeout(r, 300)); return J({ err: "auth" }, 401); }
+  if (a.ban && BAN_NO.has(action)) return J({ err: "ban" }, 403);   // 停止したアカウント（持ち主の oban）：保存・ランダム対戦のレート・ごほうびの受け取り・ガチャを受け付けない（読み込み・購入・アカウント削除はできる）
   const put = async () => { await st.put("a:" + a.id, a); return J(view(a, now, CC)); };
   const day = jstDay(now);
 
