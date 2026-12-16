@@ -218,7 +218,7 @@ async function sysmList(st, m, now) {   // 対象者の一覧（出した瞬間�
 const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
-const SRV_VER = "12/16-x11";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/16-x12";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -900,6 +900,14 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   if (action === "ofind" || action === "ocode" || action === "oadj" || action === "olv" || action === "odfl" || action === "ogd" || action === "ogear" || action === "obk" || action === "olg" || action === "rpl" || action === "rpimg" || action === "rpst" || action === "svyl") {   // 持ち主：アカウントを名前で探す／そのアカウントの引き継ぎコードを作る（本人確認はDMで持ち主がする）
     const c = String(b.code || "").trim().toLowerCase(), d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ss-owner:" + c));
     if (!c || [...new Uint8Array(d)].map(x => x.toString(16).padStart(2, "0")).join("") !== MAIL_OWNH) { await new Promise(r => setTimeout(r, 300)); return J({ err: "auth" }, 401); }
+    if (action === "ogd" && b.id && b.set && typeof b.set === "object") {   // 持ち主：書きかえた数字を決めた値にする { id, set: { c: 0 } }（今はコインだけ）。pv に控え、本人が次に読み込む
+      const t = await st.get("a:" + String(b.id)); if (!t || !t.p) return J({ err: "none" }, 404);
+      let pr = {}; try { pr = JSON.parse(t.p["ss-prof"] || "{}"); } catch (e) {} const before = lgSum(t.p);
+      if (b.set.c != null) pr.coin = Math.max(0, Math.min(1000000, +b.set.c | 0));
+      await st.put("pv:" + t.id, { p: t.p, pt: t.pt, pd: t.pd || "", t: now }); t.p = Object.assign({}, t.p, { "ss-prof": JSON.stringify(pr) }); t.pt = now; t.pd = "srv";
+      t.adj = [...(t.adj || []), { t: now, gdset: b.set, why: String(b.why || "").slice(0, 60) }].slice(-30); await st.put("a:" + t.id, t); await dlTopClear(st, t.id);
+      return J({ ok: 1, before, after: lgSum(t.p) });
+    }
     if (action === "ogd" && b.id && b.add && typeof b.add === "object") {   // 持ち主：止めすぎた分を足して戻す { id, add: { g, w, x, l, b, c } }（試合・勝ち・経験値・ランクのポイント・パス・コイン）。本人が次に読み込む
       const t = await st.get("a:" + String(b.id)); if (!t || !t.p) return J({ err: "none" }, 404);
       let pr = {}; try { pr = JSON.parse(t.p["ss-prof"] || "{}"); } catch (e) {} const n = k => Math.max(0, Math.min(100000, +b.add[k] | 0)), before = lgSum(t.p);
