@@ -216,7 +216,7 @@ async function sysmList(st, m, now) {   // 対象者の一覧（出した瞬間�
 const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
-const SRV_VER = "12/16-w2";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/16-x1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -910,13 +910,13 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
           top.push([y, String(v.nm || ""), v.id]); } }
       top.sort((x, y) => y[0] - x[0]); return J({ n, payers, sum, tiers, by, top: top.slice(0, 10) });
     }
-    const q = fzN(b.q); if (!q) return J({ err: "bad" }, 400);
+    const q = fzN(b.q), lvMin = Math.max(0, +b.lvmin || 0), ptMin = Math.max(0, +b.ptmin || 0); if (!q && !lvMin) return J({ err: "bad" }, 400);   // lvmin：名前が分からない時、レベル（と最後の保存 ptmin）で探す
     const hit = []; let start = String(b.start || ""), n = 0, more = 0;
     for (let g = 0; g < 4; g++) {   // 1回で読むのは2000件まで。続きは next で
       const m = await st.list({ prefix: "a:", startAfter: start || undefined, limit: 500 }); if (!m.size) break;
       for (const [k, v] of m) { start = k; n++; try {
         const pr = v && v.p && v.p["ss-prof"] ? JSON.parse(v.p["ss-prof"]) : null, nm = String(v.nm || ""), pn = String(pr && pr.name || "");
-        if (fzN(nm).includes(q) || fzN(pn).includes(q)) hit.push({ id: v.id, nm, pnm: pn, fid: pr && pr.fid || "", lv: pr && pr.lv || 0, coin: pr && pr.coin || 0, rt: v.rt, rw: v.rw | 0, rl: v.rl | 0, gem: v.gem | 0, spent: v.spent | 0, buys: (v.log || []).map(x => [x.t, x.pack, x.yen]), made: v.t || 0, pt: v.pt | 0, devs: (v.shs || []).length, cl: v.cl || "" });
+        if (q ? (fzN(nm).includes(q) || fzN(pn).includes(q)) : ((pr && pr.lv | 0) >= lvMin && (v.pt | 0) >= ptMin)) hit.push({ id: v.id, nm, pnm: pn, fid: pr && pr.fid || "", lv: pr && pr.lv || 0, coin: pr && pr.coin || 0, rt: v.rt, rw: v.rw | 0, rl: v.rl | 0, gem: v.gem | 0, spent: v.spent | 0, buys: (v.log || []).map(x => [x.t, x.pack, x.yen]), made: v.t || 0, pt: v.pt | 0, devs: (v.shs || []).length, cl: v.cl || "" });
       } catch (e) {} }
       more = m.size === 500 ? 1 : 0; if (!more) break;
     }
