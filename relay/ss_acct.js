@@ -216,7 +216,7 @@ async function sysmList(st, m, now) {   // 対象者の一覧（出した瞬間�
 const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
-const SRV_VER = "12/16-x2";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/16-x3";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -274,6 +274,32 @@ function pAhead(x, y) {
   if ((a.games | 0) > (b.games | 0) || xpTot(a.lv || 1, a.xp) > xpTot(b.lv || 1, b.xp)) return true;
   return !!(a.bp && b.bp && a.bp.s === b.bp.s && (a.bp.p | 0) > (b.bp.p | 0));
 }
+// 2つのタブの不具合で増えすぎた分の見積もり：記録（lg）の保存1件で、1分に1試合より多く増えた所（30試合より多く、前の3割より多い）を「増えすぎ」とし、
+// 1分に1試合ぶんを本当の進みとして残して、ほかの数（勝ち・経験値・ランクのポイント・パス・コイン）も同じ割合で引く
+function dflPlan(pr, L, done) {   // done：前に引いた時刻（それまでの記録は2回引かない）
+  const ex = { g: 0, w: 0, xp: 0, lp: 0, bp: 0, c: 0 }, items = []; let n = 0; const sn = pr.bp && pr.bp.s;
+  for (const e of (L && L.e) || []) {
+    if (!e || e.a !== "save" || !e.s || !e.s.g || e.s.g[0] == null || (e.t | 0) <= (done | 0)) continue;
+    const g0 = e.s.g[0] | 0, dg = (e.s.g[1] | 0) - g0; if (dg <= 0) continue;
+    const span = Math.max(60, (e.t | 0) - ((e.t0 || e.t) | 0)), r = Math.min(dg, Math.ceil(span / 60));
+    if (!(dg - r > 30 && dg > 0.3 * Math.max(1, g0))) continue;
+    const k = (dg - r) / dg, up = f => e.s[f] && e.s[f][0] != null && (e.s[f][1] | 0) > (e.s[f][0] | 0) ? ((e.s[f][1] | 0) - (e.s[f][0] | 0)) * k : 0;
+    ex.g += dg - r; ex.w += up("w"); ex.lp += up("lp"); ex.bp += up("bp"); ex.c += up("c");
+    if (e.s.lv && e.s.lv[0] != null && (e.s.lv[1] | 0) > (e.s.lv[0] | 0)) ex.xp += (xpTot(e.s.lv[1], 0) - xpTot(e.s.lv[0], 0)) * k;
+    n++; items.push({ t: e.t, t0: e.t0 || 0, dv: e.dv || "", dg, r });
+  }
+  for (const f of Object.keys(ex)) ex[f] = Math.round(ex[f]);
+  const P = JSON.parse(JSON.stringify(pr)), before = { g: P.games | 0, w: P.wins | 0, lv: P.lv | 0, lp: P.lp | 0, bp: (P.bp && P.bp.p) | 0, c: P.coin | 0 };
+  P.games = Math.max(0, (P.games | 0) - ex.g); P.wins = Math.max(0, Math.min(P.games, (P.wins | 0) - ex.w));
+  { const [lv, xp] = xpLv(Math.max(0, xpTot(P.lv || 1, P.xp) - ex.xp)); P.lv = lv; P.xp = xp; }
+  if (typeof P.lp === "number") P.lp = Math.max(0, P.lp - ex.lp);
+  if (P.bp && typeof P.bp === "object" && P.bp.s === sn) P.bp.p = Math.max(0, (P.bp.p | 0) - ex.bp);
+  if (typeof P.coin === "number") P.coin = Math.max(0, P.coin - ex.c);
+  const after = { g: P.games, w: P.wins, lv: P.lv, lp: P.lp | 0, bp: (P.bp && P.bp.p) | 0, c: P.coin | 0 };
+  return { n, ex, before, after, items, prof: P };
+}
+// 持ち主がサーバーの中身を減らした・控えに戻した時は、端末ごとの top（送った中でいちばん進んだ中身）を消す（古い top のせいで、その後の進みが足されなくなるのを防ぐ）
+async function dlTopClear(st, id) { const m = await st.list({ prefix: "dl:" + id + ":", limit: 200 }); for (const [k, v] of m) if (v && v.top) { delete v.top; await st.put(k, v); } }
 const xpLv = t => { let lv = 1; t = Math.max(0, Math.floor(t)); while (lv < 500 && t >= 100 + 40 * lv) { t -= 100 + 40 * lv; lv++; } return [lv, t]; };
 const sjs = x => JSON.stringify(x === undefined ? null : x);
 const cp_ = x => x === undefined ? undefined : JSON.parse(JSON.stringify(x));
@@ -509,7 +535,7 @@ async function bugList(st) { const a = [...(await st.list({ prefix: "bug:", limi
 // lg:<id> = { day, days:[日ごとの控えの日付], pw:上書き前の控えの通し番号, e:[{ t, a:受け口, ... }] }（直近 LG_MAX 件）
 // hd:<id>:<日付> = その日の最初の保存の直前の中身（LG_DAYS 日分）／ pw:<id>:<0〜4> = 別の端末・持ち主の操作で置きかわる直前の中身（5世代）
 const LG_MAX = 400, LG_DAYS = 7, LG_PW = 5;
-const LG_ACT = new Set(["credit", "vote2", "rfn", "me", "mclaim", "gauth", "aauth", "glink", "take", "save", "buy", "daily", "mission", "rank", "gacha", "xclaim", "xshare", "bpc", "srack", "link", "iap", "adel", "olv", "ogear", "oadj", "obk"]);
+const LG_ACT = new Set(["credit", "vote2", "rfn", "me", "mclaim", "gauth", "aauth", "glink", "take", "save", "buy", "daily", "mission", "rank", "gacha", "xclaim", "xshare", "bpc", "srack", "link", "iap", "adel", "olv", "ogear", "oadj", "obk", "odfl"]);
 const lgProf = p => { try { const x = JSON.parse((p || {})["ss-prof"] || "null"); return x && typeof x === "object" ? x : null; } catch (e) { return null; } };
 const lgOwn = f => { const o = []; if (!f) return o; const ad = (k, x) => { if (x && x.own && typeof x.own === "object") for (const i of Object.keys(x.own)) o.push(k + ":" + i); }; ad("rk", f.rk); ad("ch", f.ch); if (f.gr && typeof f.gr === "object") for (const k of Object.keys(f.gr)) if (k !== "st") ad(k, f.gr[k]); return o; };
 const lgSum = p => { const f = lgProf(p); if (!f) return null; let fr = 0; try { const L = JSON.parse((p || {})["ss-friends"] || "[]"); fr = Array.isArray(L) ? L.length : 0; } catch (e) {} return { g: f.games | 0, w: f.wins | 0, lv: f.lv | 0, c: f.coin | 0, lp: f.lp | 0, bp: (f.bp && f.bp.p) | 0, own: lgOwn(f).length, fr }; };
@@ -820,7 +846,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const d0 = jstDay(now), d1 = jstDay(now - 86400), f = m => Object.entries(m || {}).map(([k, v]) => ({ k, ...v })).sort((x, y) => y.n - x.n);
     return J({ today: f(await st.get("sus:" + d0)), yday: f(await st.get("sus:" + d1)), ff: { today: (await st.get("ffs:" + d0)) || {}, yday: (await st.get("ffs:" + d1)) || {} }, sv: SRV_VER });
   }
-  if (action === "ofind" || action === "ocode" || action === "oadj" || action === "olv" || action === "ogear" || action === "obk" || action === "olg" || action === "rpl" || action === "rpimg" || action === "rpst" || action === "svyl") {   // 持ち主：アカウントを名前で探す／そのアカウントの引き継ぎコードを作る（本人確認はDMで持ち主がする）
+  if (action === "ofind" || action === "ocode" || action === "oadj" || action === "olv" || action === "odfl" || action === "ogear" || action === "obk" || action === "olg" || action === "rpl" || action === "rpimg" || action === "rpst" || action === "svyl") {   // 持ち主：アカウントを名前で探す／そのアカウントの引き継ぎコードを作る（本人確認はDMで持ち主がする）
     const c = String(b.code || "").trim().toLowerCase(), d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ss-owner:" + c));
     if (!c || [...new Uint8Array(d)].map(x => x.toString(16).padStart(2, "0")).join("") !== MAIL_OWNH) { await new Promise(r => setTimeout(r, 300)); return J({ err: "auth" }, 401); }
     if (action === "olg") {   // 持ち主：1つのアカウントの記録（いつ何が増減したか・保存のたびの中身）と、控えの世代の一覧を見る。見るだけ
@@ -841,8 +867,8 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       const t = await st.get("a:" + id); if (!t) return J({ err: "none" }, 404);
       const pf_ = x => { try { return JSON.parse((x.p || {})["ss-prof"] || "{}"); } catch (e) { return {}; } };
       const bk = await st.get("bk:" + id), pv = await st.get("pv:" + id), sum = x => { if (!x || !x.p) return null; const f = pf_(x), g = f.gr || {}; return { t: x.t, pt: x.pt, dv: x.dv || x.pd, coin: f.coin != null ? (f.coin | 0) : null, lv: f.lv | 0, g: f.games | 0, rk: Object.keys((f.rk && f.rk.own) || {}).length, nm: f.name || "", gear: ["sh", "gt", "hd"].reduce((s, k) => s + Object.keys((g[k] && g[k].own) || {}).length, 0), why: x.why || "", n: JSON.stringify(x.p).length }; };
-      if (b.restore === "acct") { const x = await st.get("a:" + String(b.src || "")); if (!x || !x.p || x.id === id) return J({ err: "none" }, 404); await st.put("pv:" + id, { p: t.p, pt: t.pt, pd: t.pd || "", t: now }); t.p = x.p; t.pt = now; t.pd = "srv"; await st.put("a:" + id, t); return J({ ok: 1 }); }   // 持ち主：別のアカウントに分かれたデータを、このアカウントに移す（今のデータは控えBへ）
-      if (b.restore === "bk" || b.restore === "pv") { const x = b.restore === "bk" ? bk : pv; if (!x || !x.p) return J({ err: "none" }, 404); await st.put("pv:" + id, { p: t.p, pt: t.pt, pd: t.pd || "", t: now }); t.p = x.p; t.pt = now; t.pd = "srv"; await st.put("a:" + id, t); return J({ ok: 1, restored: b.restore }); }
+      if (b.restore === "acct") { const x = await st.get("a:" + String(b.src || "")); if (!x || !x.p || x.id === id) return J({ err: "none" }, 404); await st.put("pv:" + id, { p: t.p, pt: t.pt, pd: t.pd || "", t: now }); t.p = x.p; t.pt = now; t.pd = "srv"; await st.put("a:" + id, t); await dlTopClear(st, id); return J({ ok: 1 }); }   // 持ち主：別のアカウントに分かれたデータを、このアカウントに移す（今のデータは控えBへ）
+      if (b.restore === "bk" || b.restore === "pv") { const x = b.restore === "bk" ? bk : pv; if (!x || !x.p) return J({ err: "none" }, 404); await st.put("pv:" + id, { p: t.p, pt: t.pt, pd: t.pd || "", t: now }); t.p = x.p; t.pt = now; t.pd = "srv"; await st.put("a:" + id, t); await dlTopClear(st, id); return J({ ok: 1, restored: b.restore }); }
       if (b.addGear && /^(rk|sh|gt|hd)$/.test(b.addGear.k || "") && /^\d{1,4}$/.test(String(b.addGear.id))) {   // 持ち主：ギアを1つ足す（サーバーの記録に入れるので、次に開いた時に手元にも入る）
         const k = b.addGear.k, gid = String(b.addGear.id); t.gear = t.gear || {}; const L = t.gear[k] = t.gear[k] || []; const had = L.includes(gid); if (!had) L.push(gid);
         if (!b.addCoin) { await st.put("a:" + id, t); return J({ ok: 1, gear: { k, id: gid, had } }); }
@@ -862,6 +888,30 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       t.pt = now; t.pd = "srv"; (t.adj = t.adj || []).push({ t: now, gear: "clear", gem: t.gem, why: "owner test" }); t.adj = t.adj.slice(-20);
       await st.put("a:" + t.id, t);
       return J({ id: t.id, nm: t.nm || "", before, after: { gem: t.gem, gear: 0 }, chars: t.chars || [] });
+    }
+    if (action === "odfl") {   // 持ち主：2つのタブの不具合（12/16）で増えすぎた分を引く。dry で見るだけ。scan で探す（start から2000件ずつ）
+      const now0 = now, since = Math.max(0, +b.since || 0);
+      if (b.scan) {
+        const hit = []; let start = String(b.start || ""), n = 0, more = 0;
+        for (let g = 0; g < 4; g++) {
+          const m = await st.list({ prefix: "a:", startAfter: start || undefined, limit: 500 }); if (!m.size) break;
+          for (const [k, v] of m) { start = k; n++; try {
+            if (!v || !v.p || (v.pt | 0) < since) continue; const pr = lgProf(v.p); if (!pr || (pr.games | 0) < (+b.gmin || 40)) continue;
+            const pl = dflPlan(pr, (await st.get("lg:" + v.id)) || { e: [] }, v.dflT); if (pl.n) hit.push({ id: v.id, nm: v.nm || pr.name || "", fid: pr.fid || "", n: pl.n, ex: pl.ex, before: pl.before, after: pl.after });
+          } catch (e) {} }
+          more = m.size === 500 ? 1 : 0; if (!more) break;
+        }
+        return J({ n, hit, next: more ? start : "" });
+      }
+      const t = await st.get("a:" + String(b.id || "")); if (!t) return J({ err: "none" }, 404);
+      const pr = lgProf(t.p); if (!pr) return J({ err: "noprof" }, 400);
+      const pl = dflPlan(pr, (await st.get("lg:" + t.id)) || { e: [] }, t.dflT);
+      if (b.dry || !pl.n) return J({ id: t.id, nm: t.nm || "", dry: 1, n: pl.n, ex: pl.ex, before: pl.before, after: pl.after, items: pl.items });
+      await st.put("pv:" + t.id, { p: t.p, pt: t.pt, pd: t.pd || "", t: now0 });
+      t.p = Object.assign({}, t.p, { "ss-prof": JSON.stringify(pl.prof) }); t.pt = now0; t.pd = "srv"; t.dflT = now0;   // 端末は次に開いた時に、減らした中身を読み込む（手元の分はその上に足す）
+      (t.adj = t.adj || []).push({ t: now0, dfl: pl.ex, why: String(b.why || "2つのタブで増えすぎた分を引く").slice(0, 60) }); t.adj = t.adj.slice(-20);
+      await st.put("a:" + t.id, t); await dlTopClear(st, t.id);
+      return J({ ok: 1, id: t.id, nm: t.nm || "", n: pl.n, ex: pl.ex, before: pl.before, after: pl.after });
     }
     if (action === "olv") {   // 持ち主：レベルを直す・ジェムを送る（データが消えた人への埋め合わせ）。本人が次に開いたときに読み込まれる
       const t = await st.get("a:" + String(b.id || "")); if (!t) return J({ err: "none" }, 404);
@@ -1300,7 +1350,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const bs = b.bs && typeof b.bs === "object" && !Array.isArray(b.bs) && JSON.stringify(b.bs).length <= 32000 ? b.bs : null, bq = Math.max(0, +b.bq || 0), nq = Math.max(0, +b.nq || 0);
     const isNew = !!(bs && nq && dv), behind = !!(dv && a.pt && a.pd && a.pd !== dv && !b.force && (!bpt || a.pt > bpt));
     let base = null, D = null; const dk = "dl:" + a.id + ":" + dv;
-    if (isNew) { D = await st.get(dk); base = D && D.p && (D.s | 0) > bq ? D.p : bs; if (D && D.top && pAhead(D.top, base)) base = D.top; }   // 前の保存の返事を端末が受け取れなかった（画面を閉じた時の保存など）：サーバーが受け取った方を土台にする（同じ分を2回足さない）
+    if (isNew) { D = await st.get(dk); base = D && D.p && (D.s | 0) > bq ? D.p : bs; if (D && D.top && pAhead(D.top, base) && !pAhead(D.top, a.p)) base = D.top; }   // top がサーバーの今の中身より進んでいる（持ち主が減らした後など）時は使わない   // 前の保存の返事を端末が受け取れなかった（画面を閉じた時の保存など）：サーバーが受け取った方を土台にする（同じ分を2回足さない）
     // 2026-12-16：届いた土台が、この端末がもう送って足し終えた中身（top）より古い時は top を土台にする。同じ端末で2つのタブを開いたままだと、
     // 古いタブが古い中身を土台に書き、もう一方のタブの進みが保存のたびに足し直されて、試合数・レベル・パスのポイント・コインが何倍にもなっていた
     else if (behind && bpt) { try { base = await verAt(st, a.id, bpt, dv); } catch (e) { base = null; } }
@@ -1310,7 +1360,11 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
         if (a.p && a.pd !== dv) await st.put("pv:" + a.id, { p: a.p, pt: a.pt, pd: a.pd || "", t: now });   // 別の端末の保存と合わせる時は、1つ前を残す（戻せるように）
         try { const pr = JSON.parse(p3["ss-prof"] || "{}"), fid = String(pr.fid || ""); if (/^\d{8}$/.test(fid) && a.fidx !== fid) { await st.put("fx:" + fid, a.id); a.fidx = fid; } } catch (e) {}
         a.p = p3; a.pt = now; a.pd = dv; await st.put("a:" + a.id, a);
-        if (isNew) { const top = D && D.top && !pAhead(p, D.top) ? D.top : p; if (!D || (D.s | 0) < nq) await st.put(dk, { s: nq, p, t: now, top }); else if (top !== D.top) await st.put(dk, Object.assign({}, D, { top })); }   // top：この端末が送った中で、いちばん進んだ中身
+        if (isNew) {   // top：この端末が送った中で、いちばん進んだ中身。ただしサーバーの中身（p3）に入りきっている物だけ（持ち主が減らした後の、増えたままの端末の中身は入れない）
+          let top = D && D.top && !pAhead(D.top, p3) ? D.top : null; if (!pAhead(p, p3) && (!top || pAhead(p, top))) top = p;
+          const nd = !D || (D.s | 0) < nq ? { s: nq, p, t: now } : Object.assign({}, D); if (top) nd.top = top; else delete nd.top;
+          if (nd !== D) await st.put(dk, nd);
+        }
         const nz = v => { try { return JSON.stringify(JSON.parse(v)); } catch (e) { return v; } };
         const mg = Object.keys(p3).some(k => p3[k] !== p[k] && nz(p3[k]) !== nz(p[k])) || Object.keys(p).some(k => p3[k] === undefined) ? 1 : 0;
         if (mg || !isNew) { try { const fk = "mgs:" + jstDay(now), f = (await st.get(fk)) || {}; if (isNew) f.m3 = (f.m3 | 0) + 1; else f.m3old = (f.m3old | 0) + 1; await st.put(fk, f); } catch (e) {} }   // 足し合わせた回数（日ごと）
