@@ -222,7 +222,7 @@ async function sysmList(st, m, now) {   // 対象者の一覧（出した瞬間�
 const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
-const SRV_VER = "12/17-d5";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/17-x19";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -419,11 +419,16 @@ function frJoin(out, sP, lP, bP, full) {   // フレンド：両方を合わせ�
   for (const q of [...P_(lP["ss-frq"]), ...P_(sP["ss-frq"])]) { if (!q || !/^\d{8}$/.test(String(q.id)) || F.has(q.id) || del.has(String(q.id)) || gone.has(String(q.id))) continue; if (full && bQ.has(String(q.id)) && lQs.has(String(q.id)) && !sQs.has(String(q.id))) continue; if (!Q.has(q.id)) Q.set(q.id, q); }
   if (Q.size || lP["ss-frq"] != null || sP["ss-frq"] != null) out["ss-frq"] = JSON.stringify([...Q.values()].slice(-30));
 }
-function ssMerge3(sP, lP, bP, full) {   // sP＝今のサーバー、lP＝届いた保存、bP＝その端末の土台。どれも {キー: 文字列}。full＝フレンドの印を土台と比べて合わせる新しい版の端末
+function ssMerge3(sP, lP, bP, full, gift) {   // sP＝今のサーバー、lP＝届いた保存、bP＝その端末の土台。どれも {キー: 文字列}。full＝フレンドの印を土台と比べて合わせる新しい版の端末
   sP = sP && typeof sP === "object" ? sP : {}; bP = bP && typeof bP === "object" ? bP : {};
   const out = fld3(sP, lP, bP);
   const P_ = v => { try { const x = JSON.parse(v); return x && typeof x === "object" ? x : null; } catch (e) { return null; } };
   const S = P_(sP["ss-prof"]), L = P_(lP["ss-prof"]), B = P_(bP["ss-prof"]);
+  // 2台が同じ初回特典を反映しても、その1本を持ち物の増分として再加算しない。
+  if (gift && B && S?.rk?.own?.[gift.id] >= gift.count && L?.rk?.own?.[gift.id] >= gift.count) {
+    const base = B.rk?.own || {};
+    B.rk = { ...B.rk, own: { ...base, [gift.id]: Math.max(base[gift.id] | 0, gift.count) } };
+  }
   if (S && L && B) out["ss-prof"] = JSON.stringify(prof3(S, L, B));
   else if (S && L) out["ss-prof"] = ssMerge({ "ss-prof": sP["ss-prof"] }, { "ss-prof": lP["ss-prof"] }).p["ss-prof"];   // 土台にプロフィールが無い：前のまとめ方
   else if (S && !L) out["ss-prof"] = sP["ss-prof"];   // 届いた保存にプロフィールが無い・壊れている：サーバー側を残す
@@ -587,6 +592,7 @@ function view(a, now, cc = "") {
     id: a.id, gem: a.gem | 0, spent: a.spent | 0, mon: (a.mon && a.mon[jstMon(now)]) | 0, age: a.age || "",
     pass, passEnd: (a.pass && a.pass.end) | 0, passCancel: !!(a.pass && a.pass.cancel),
     chars: a.chars || [], cos: cosOf(a, now), gear: a.gear || {}, sr: a.spent >= SR_LINE && !a.srGot ? 1 : 0,
+    srGift: a.srGift, srNotice: a.srGift && !a.srSeen ? 1 : 0,
     daily: a.dDay === day ? 1 : 0, streak: a.streak | 0, mission: a.mDay === day ? 1 : 0, rank: a.rank | 0,
     code: a.code ? 1 : 0, of: offers(day), p: saveFields(a.p), pt: a.pt | 0, pd: a.pd || "", links: Object.keys(SS_LINKS).length && !NO_SELL.includes(cc) ? 1 : 0,
     xc: xCode(a.id), xg: a.xg ? 1 : 0, xs: a.xsDay === day ? 1 : 0,
@@ -682,10 +688,36 @@ async function hkCheck(st, b, now) {
 // 課金と本人確認。通信・署名の検証は先に済ませ、ここでは保存先だけを読み書きする。
 const signedIn = (a, hh) => !!a && (a.sh === hh || (a.shs || []).includes(hh));
 const ageKnown = band => typeof band === "string" && Object.hasOwn(LIMIT, band);
-const paidBP = (a, sn) => a.bpu === sn || (a.log || []).some(x => x.pack === "bp960" && !x.rf && seaN(x.t) === sn);
+const paidBP = (a, sn) => a.bpu === sn || (a.log || []).some(x => x?.pack === "bp960" && !x.rf && !x.held && Number.isFinite(x.t) && seaN(x.t) === sn);
 
 const bpKey = (id, sn) => "bpPaid:" + id + ":" + sn;
 const hasBP = async (st, a, sn) => paidBP(a, sn) || !!await st.get(bpKey(a.id, sn));
+
+// 購入前に本人のアカウント専用の UUID を返す。端末の変更や引き継ぎでも同じ値を使う。
+async function iapToken(st, id) {
+  const key = "iapToken:" + id;
+  return st.transaction(async tx => {
+    const prev = await tx.get(key);
+    if (prev) return prev;
+    const token = crypto.randomUUID();
+    await tx.put(key, token);
+    return token;
+  });
+}
+
+// 購入と同じ保存で1本を確定する。通常の一覧にはパス限定のラケットを含めない。
+function awardSR(a) {
+  if (!(a.spent >= SR_LINE) || a.srGot) return;
+  const gear = a.gear ||= {}, rackets = gear.rk ||= [], have = new Set(rackets.map(String));
+  const own = lgProf(a.p)?.rk?.own || {};
+  const pool = Object.keys(SS_GEAR.rk).filter(id => SS_GEAR.rk[id] === "SR");
+  const missing = pool.filter(id => !have.has(id) && !own[id]);
+  const choices = missing.length ? missing : pool;
+  const id = choices[crypto.getRandomValues(new Uint32Array(1))[0] % choices.length];
+  a.srGift = { id, count: Math.max(have.has(id) ? 1 : 0, own[id] | 0) + 1 };
+  if (!have.has(id)) rackets.push(id);
+  a.srGot = 1;
+}
 
 // 履歴から押し出した取引と、古い保存で付与ごと消えた取引を区別する。
 // 残高が減っていても、使ったジェムまで再送で補充しない。
@@ -700,7 +732,7 @@ async function appendPurchase(tx, a, item) {
 
 // 購入の合図と、付与先・商品・実際に付けた内容を同時に残す。途中で失敗したら全部を取り消す。
 // 同じ購入の再送は、月をまたいでも元の結果を使う。保留は付与済みと区別し、再送で解除しない。
-async function settle(st, now, order) {
+export async function settle(st, now, order) {
   const { id, key, pack, tid, sb = false, sea = false, pass, live, hh } = order;
   const P = SS_PACKS[pack], yen = sea ? Math.round(P.yen / 2) : P.yen;
   const ek = "e:" + key, hk = "payhold:" + key;
@@ -708,6 +740,13 @@ async function settle(st, now, order) {
     const a = await tx.get("a:" + id);
     if (!a) return { err: tid ? "gone" : "no account", status: 404 };
     if (tid && !signedIn(a, hh)) return { err: "auth", status: 401 };
+    // Apple の署名に含まれる値だけを照合。トークンのない旧版の取引は従来の照合を続ける。
+    if (tid && order.appAccountToken !== undefined) {
+      const token = order.appAccountToken;
+      if (typeof token !== "string" || token.toLowerCase() !== await tx.get("iapToken:" + id)) {
+        return { err: "account", status: 409 };
+      }
+    }
     const prev = await tx.get(ek);
     // 旧版のウェブ購入は時刻だけ。契約開始の旧通知は通知番号でも記録していた。
     if (!tid && (typeof prev === "number" || (!prev && order.oldKey && await tx.get("e:" + order.oldKey)))) return { dup: 1 };
@@ -755,6 +794,11 @@ async function settle(st, now, order) {
     }
     if (P.bpu) {
       const owner = await tx.get(bpKey(id, sn));
+      // 付与記録と今季の索引がともにこの取引を指す。履歴が消えても使用額を再加算しない。
+      if (tid && owner === key && prev?.pack) {
+        if (a.bpu !== sn) { a.bpu = sn; await tx.put("a:" + id, a); }
+        return { a, dup: 1 };
+      }
       if ((owner && owner !== key) || paidBP(a, sn)) return hold("already");
     }
     if (pass && a.pass?.sub === pass.sub) return { dup: 1 };
@@ -777,6 +821,7 @@ async function settle(st, now, order) {
       const source = tid ? { iap: tid, sb: +sb } : { sea: +sea, ev: key };
       await appendPurchase(tx, a, { t: at, pack, yen, ...source, live: !!live });
     }
+    awardSR(a);
     await tx.put(ek, receipt);
     await tx.put("a:" + id, a);
     return { a, repaired: !!prev };
@@ -1669,6 +1714,22 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
 
   if (!a.wel) { a.wel = 1; a.gem = (a.gem | 0) + WEL; await st.put("a:" + a.id, a); }
   if (season(a, now)) await st.put("a:" + a.id, a);
+  const checkBP = action === "me" || (action === "bpc" && b.row === "p") ||
+    ((action === "iapchk" || action === "link") && String(b.pack || "") === "bp960");
+  const sn = seaN(now);
+  if ((checkBP && a.bpu !== sn && await hasBP(st, a, sn)) ||
+      (action === "me" && a.spent >= SR_LINE && !a.srGot)) {
+    // 復元時には本人と最新の購入記録を読み直す。残高・月の使用額・受取済みの段は変えない。
+    a = await st.transaction(async tx => {
+      const current = await tx.get(accountKey);
+      if (!signedIn(current, hh)) return null;
+      if (checkBP && await hasBP(tx, current, sn)) current.bpu = sn;
+      if (action === "me") awardSR(current);
+      await tx.put(accountKey, current);
+      return current;
+    });
+    if (!a) return J({ err: "auth" }, 401);
+  }
   if (action === "me") {
     const cr = a.cwr, cg = await cwClaim(st, a, now); if (a.cwr !== cr) await st.put("a:" + a.id, a);
     const v = view(a, now, CC), c = CUR[CC]; if (cg) v.cwg = cg;
@@ -1779,7 +1840,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     // 古いタブが古い中身を土台に書き、もう一方のタブの進みが保存のたびに足し直されて、試合数・レベル・パスのポイント・コインが何倍にもなっていた
     else if (behind && bpt) { try { base = saveFields(await verAt(st, a.id, bpt, dv)); } catch (e) { base = null; } }
     if (base) {
-      let p3 = null; try { p3 = ssMerge3(a.p, p, base, (+b.fm | 0) >= 2); if (JSON.stringify(p3).length > 32000) p3 = null; } catch (e) { p3 = null; }
+      let p3 = null; try { p3 = ssMerge3(a.p, p, base, (+b.fm | 0) >= 2, a.srGift); if (JSON.stringify(p3).length > 32000) p3 = null; } catch (e) { p3 = null; }
       if (p3) {
         try { await gdApply(st, a, p3, now); } catch (e) {}   // ありえない増え方を止める（12/16）
         if (a.p && a.pd !== dv) await st.put("pv:" + a.id, { p: a.p, pt: a.pt, pd: a.pd || "", t: now });   // 別の端末の保存と合わせる時は、1つ前を残す（戻せるように）
@@ -1929,11 +1990,11 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   if (action === "iapchk") {
     const pk = String(b.pack || ""), P = SS_PACKS[pk];
     if (!P || P.sub || !Object.values(SS_IAP).includes(pk)) return J({ err: "not ready" }, 503);
+    if (P.bpu && a.bpu === sn) return J({ err: "already" }, 409);
     if (!ageKnown(a.age)) return J({ err: "age" }, 400);
     const used = (a.mon && a.mon[jstMon(now)]) | 0;
     if (used + P.yen > LIMIT[a.age]) return J({ err: "limit", left: Math.max(0, LIMIT[a.age] - used) }, 403);
-    if (P.bpu && await hasBP(st, a, seaN(now))) return J({ err: "already" }, 409);
-    return J({ ok: 1 });
+    return J({ ok: 1, appAccountToken: await iapToken(st, a.id) });
   }
   // iap：アプリから届いた購入の証明を確かめて、ジェム（またはパスのアップグレード）を付ける。同じ購入は 1 回だけ。足すだけで、ほかの中身は変えない
   if (action === "iap") {
@@ -1944,7 +2005,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     if (t.revocationDate) return J({ err: "revoked" }, 400);
     if (t.environment !== "Production" && t.environment !== "Sandbox") return J({ err: "verify" }, 400);
     const sb = t.environment === "Sandbox";   // 審査・試し買いも付与し、印を残す。課金額には含めない
-    const result = await settle(st, now, { id: a.id, key: "iap:" + tid, pack: pk, tid, sb, live: !sb, hh });
+    const result = await settle(st, now, { id: a.id, key: "iap:" + tid, pack: pk, tid, sb, live: !sb, hh, appAccountToken: t.appAccountToken });
     // 旧版は id があるだけで取引を終了する。別人・保留・照合失敗には付けない。
     if (result.err) return J(result, result.status);
     const A = result.a;
@@ -2367,12 +2428,12 @@ await dropReq(a.clq, t.id);
   if (action === "link") {
     const pk = String(b.pack || ""), P = SS_PACKS[pk];
     if (!P || !SS_LINKS[pk] || NO_SELL.includes(CC)) return J({ err: "not ready" }, 503);
+    if (P.bpu && a.bpu === sn) return J({ err: "already" }, 409);
     if (!ageKnown(a.age)) return J({ err: "age" }, 400);
     const sea = seaOn(CC) && SS_SEA[pk], yen = sea ? Math.round(P.yen / 2) : P.yen;
     const used = (a.mon && a.mon[jstMon(now)]) | 0;
     if (used + yen > LIMIT[a.age]) return J({ err: "limit", left: Math.max(0, LIMIT[a.age] - used) }, 403);
     if (P.sub && a.pass && a.pass.end > now && a.pass.st !== "canceled") return J({ err: "already" }, 409);
-    if (P.bpu && await hasBP(st, a, seaN(now))) return J({ err: "already" }, 409);
     return J({ url: (sea || SS_LINKS[pk]) + "?client_reference_id=" + a.id });
   }
   if (action === "buy") {
@@ -2679,6 +2740,10 @@ await dropReq(a.clq, t.id);
     }
     const v = await put(); const o = await v.json(); return J({ ...o, gg, gc });
   }
-  if (action === "srack") { if (a.spent >= SR_LINE) a.srGot = 1; return put(); }
+  if (action === "srack") {
+    if (a.srGift) a.srSeen = 1;   // 通知だけ。端末側で抽選・加算しない
+    else if (a.spent >= SR_LINE) a.srGot = 1;   // 旧版が配布済みの特典
+    return put();
+  }
   return J({ err: "not found" }, 404);
 }
