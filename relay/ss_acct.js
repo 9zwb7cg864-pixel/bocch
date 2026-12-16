@@ -218,7 +218,7 @@ async function sysmList(st, m, now) {   // 対象者の一覧（出した瞬間�
 const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
-const SRV_VER = "12/16-x13";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/16-x14";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -325,7 +325,7 @@ function gdCheck(S, N, gd, now, t0) {   // S＝サーバーの今のプロフィ
     b: nb ? Math.max(0, (nb.p | 0) - (sb ? sb.p | 0 : 0)) : 0, c: Math.max(0, (+N.coin || 0) - (+s.coin || 0)) };
   const gc = run ? Math.max(0, +gd.gc || 0) : 0;   // ガチャのかぶりの分（gacha で足す。時間ではたまらない）
   const g = Math.min(inc.g, Math.floor(bk.g)), k = inc.g > g ? g / inc.g : 1, sc = v => Math.floor(v * k);
-  const ok = { g, w: Math.min(sc(inc.w), g) };
+  const ok = { g, w: Math.min(sc(inc.w), Math.max(g, (s.games | 0) + g - (s.wins | 0))) };   // 勝ちは試合数をこえない（負けがあとで勝ちに直ることがあるので、その保存の試合の増えより多いのはよい。x13 まではそこで止めていた）
   for (const q of ["x", "l", "b", "c"]) ok[q] = Math.min(sc(inc[q]), g * GD_PER[q] + Math.floor(bk[q] + (q === "c" ? gc : 0)));
   const r2 = v => Math.round(v * 100) / 100, ngd = { v: GD_V, t: now, g: r2(Math.min(GD.g[2], bk.g - g)) };   // 最初の保存で多めに受け取った分は、次に持ち越さない（上限まで）
   let uc = Math.max(0, ok.c - g * GD_PER.c); const fromGc = Math.min(gc, uc); uc -= fromGc; if (gc - fromGc > 0) ngd.gc = r2(gc - fromGc);
