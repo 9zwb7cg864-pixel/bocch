@@ -218,7 +218,7 @@ async function sysmList(st, m, now) {   // 対象者の一覧（出した瞬間�
 const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
-const SRV_VER = "12/16-x10";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/16-x11";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -310,9 +310,11 @@ async function dlTopClear(st, id) { const m = await st.list({ prefix: "dl:" + id
 // コインは1試合30＋ガチャのかぶり・ログインボーナスなどの分まで（どれも、ふつうに遊んでいて届かない量にしてある）。Lv500 より上は無い。
 // 減らした時は a.gdl に残し（記録 olg に cap として出る）、日ごとの数 mgs の cap と、まとめ gdlog（最新200件、持ち主の ogd で見る）にも残す。
 // 端末は返事の mg=1 でサーバーの中身を読み込み直すので、手元の増えすぎた数もサーバーの数に戻る
-const GD = { g: [1, 60, 600], x: [2, 3000, 5000], l: [0.2, 100, 300], b: [1, 1200, 2000], c: [30, 30000, 50000] };   // [1分にたまる量, はじめの量, 上限]。パスは今週のミッション10個（1つ60）をまとめて受け取れる分、経験値・コインはパスの段をまとめて受け取れる分（x8 では少なすぎて、今週のミッションをまとめて受け取った人のパスが止まった）
-const GD_V = 10;   // GD を変えたら進める（前の数でためた分を持ち越さない。x8 の少なすぎた分が x9 に残っていた）
+const GD = { g: [1, 60, 600], x: [2, 3000, 5000], l: [0.2, 100, 300], b: [1, 1200, 2000], c: [3, 15000, 15000] };   // [1分にたまる量, はじめの量, 上限]。パスは今週のミッション10個（1つ60）をまとめて受け取れる分、経験値・コインはパスの段をまとめて受け取れる分（x8 では少なすぎて、今週のミッションをまとめて受け取った人のパスが止まった）
+const GD_V = 11;   // GD を変えたら進める（前の数でためた分を持ち越さない。x8 の少なすぎた分が x9 に残っていた）
 const GD_FIRST = { g: 1000, x: 20000, l: 1000, b: 3000, c: 50000 };   // サーバーにまだプロフィールが無い（作ったばかりのアカウントの最初の保存）：前から手元で遊んでいた分は、ここまで受け取る
+// コインのたまり方（x11）：1分に3（毎日のミッション・ログインボーナス・広告・今週のミッション 2000/週の分）、はじめと上限 15000（パスの段のコインをまとめて受け取る分 約11000）。
+// ガチャのかぶりのコインは、サーバーでガチャを引いた時に 1回280 ずつ足す（gacha）。x8〜x10 は1分に30で、コインを書きかえた人が1日4万まで増やせた
 const GD_PER = { x: 120, l: 25, b: 12, c: 30 };   // 1試合で増えうる量（経験値 20＋点×2＋勝ち30、ランクのポイントはランダム対戦の勝ち25、パスは勝ち12、コインは勝ち30）
 function gdCheck(S, N, gd, now, t0) {   // S＝サーバーの今のプロフィール（無ければ null）、N＝保存する予定のプロフィール。返事 { N, gd, w }（w＝減らした所。無ければ null）
   const first = !S, s = S || {}, run = gd && gd.t && gd.v === GD_V ? 1 : 0, el = Math.max(0, now - (run ? gd.t : (t0 || now))) / 60, bk = {};
@@ -321,11 +323,13 @@ function gdCheck(S, N, gd, now, t0) {   // S＝サーバーの今のプロフィ
   const nb = N.bp && typeof N.bp === "object" ? N.bp : null, sb = nb && s.bp && typeof s.bp === "object" && s.bp.s === nb.s ? s.bp : null;
   const inc = { g: Math.max(0, (N.games | 0) - (s.games | 0)), w: Math.max(0, (N.wins | 0) - (s.wins | 0)), x: Math.max(0, nxp - sxp), l: Math.max(0, (+N.lp || 0) - (+s.lp || 0)),
     b: nb ? Math.max(0, (nb.p | 0) - (sb ? sb.p | 0 : 0)) : 0, c: Math.max(0, (+N.coin || 0) - (+s.coin || 0)) };
+  const gc = run ? Math.max(0, +gd.gc || 0) : 0;   // ガチャのかぶりの分（gacha で足す。時間ではたまらない）
   const g = Math.min(inc.g, Math.floor(bk.g)), k = inc.g > g ? g / inc.g : 1, sc = v => Math.floor(v * k);
   const ok = { g, w: Math.min(sc(inc.w), g) };
-  for (const q of ["x", "l", "b", "c"]) ok[q] = Math.min(sc(inc[q]), g * GD_PER[q] + Math.floor(bk[q]));
-  const ngd = { v: GD_V, t: now, g: Math.round((bk.g - g) * 100) / 100 };
-  for (const q of ["x", "l", "b", "c"]) ngd[q] = Math.round((bk[q] - Math.max(0, ok[q] - g * GD_PER[q])) * 100) / 100;
+  for (const q of ["x", "l", "b", "c"]) ok[q] = Math.min(sc(inc[q]), g * GD_PER[q] + Math.floor(bk[q] + (q === "c" ? gc : 0)));
+  const r2 = v => Math.round(v * 100) / 100, ngd = { v: GD_V, t: now, g: r2(Math.min(GD.g[2], bk.g - g)) };   // 最初の保存で多めに受け取った分は、次に持ち越さない（上限まで）
+  let uc = Math.max(0, ok.c - g * GD_PER.c); const fromGc = Math.min(gc, uc); uc -= fromGc; if (gc - fromGc > 0) ngd.gc = r2(gc - fromGc);
+  for (const q of ["x", "l", "b", "c"]) ngd[q] = r2(Math.min(GD[q][2], bk[q] - (q === "c" ? uc : Math.max(0, ok[q] - g * GD_PER[q]))));
   const w = {}; let cut = false; for (const q of Object.keys(inc)) if (ok[q] < inc[q]) { w[q] = [inc[q], ok[q]]; cut = true; }
   if ((N.lv | 0) > 500) { w.lv = [N.lv | 0, 0]; cut = true; }
   if (!cut) return { N, gd: ngd, w: null };
@@ -2040,6 +2044,7 @@ await dropReq(a.clq, t.id);
     if (useT) a.gtk--; else a.gem -= cost; a.gear = a.gear || {}; const have = new Set(a.gear[kind] || []);
     for (const [id] of got) have.add(id); a.gear[kind] = [...have];
     (a.glog = a.glog || []).push({ t: now, kind, n }); a.glog = a.glog.slice(-50);
+    if (a.gd && a.gd.v === GD_V) a.gd.gc = Math.min(60000, (+a.gd.gc || 0) + n * 280);   // かぶりのコイン（1回280まで）を、保存の使える分に足す（12/16）
     const v = await put(); const o = await v.json(); return J({ ...o, got });
   }
   if (action === "xclaim") {
