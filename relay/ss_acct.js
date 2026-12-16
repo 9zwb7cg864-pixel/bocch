@@ -218,7 +218,7 @@ async function sysmList(st, m, now) {   // 対象者の一覧（出した瞬間�
 const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
-const SRV_VER = "12/17-d1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/17-d2";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -1038,35 +1038,42 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     if (action === "odqfix") {   // 持ち主（12/17）：ダブルスのランダムの「もう一度」（2試合目から）で、相手の2人が抜けていて相手の席がCPUだったのに、片方のチームの「負けた」だけで決まった試合のレートを戻す
       // dry:1＝見積もりだけ。mode "both"＝負けにされた側に戻し、抜けていた側に入った勝ちとレートも引く／"lose"＝負けにされた側だけ。ids を付けると、その人だけを動かす
       // 1回で dqx: を start のあとから300件まで読み、next で続ける。戻した人は試合の記録の rvd に印を付けて、2回は戻さない。このシーズンの試合だけ
+      // 試合ごとに、その試合の記録・関係するアカウント・順位表を1回の put（複数キー＝まとめて保存される）で書く：途中で失敗しても、印だけ付いて戻らない人が出ない
       const mode = b.mode === "lose" ? "lose" : "both", dry = !!b.dry, only = Array.isArray(b.ids) ? new Set(b.ids.map(x => String(x).replace(/[^A-Za-z0-9]/g, "").slice(0, 20))) : null, sea = seaN(now);
       const m = await st.list({ prefix: "dqx:", startAfter: b.start ? String(b.start) : undefined, limit: 300 });
-      const adj = {}, todo = [];
+      const adj = {}, todo = [], r0 = v => v == null ? RT0 : v;   // レート0の人は0のまま（未設定の時だけ初期値）
       let last = "";
       for (const [k, x] of m) {
         last = k;
-        if (!/r\d+$/.test(k) || !x || !x.done || !x.one || x.bad || x.void || !x.d || seaN(x.t) !== sea) continue;
+        // 部屋の番号は「q＋9文字」の固定長。その後ろが「r数字」の時だけ2試合目から（番号の末尾がたまたま r数字 の1試合目を拾わない）
+        const c = k.slice(4); if (c.length <= 10 || !/^r\d+$/.test(c.slice(10))) continue;
+        if (!x || !x.done || !x.one || x.bad || x.void || !x.d || seaN(x.t) !== sea) continue;
         const sides = ["A", "B"].filter(sd => (x[sd] || []).some(i => x.rp && x.rp[i] != null)); if (sides.length !== 1) continue;
         const me = x[sides[0]], foe = sides[0] === "A" ? x.B : x.A; if (!me.some(i => (x.d[i] | 0) < 0)) continue;
         const rvd = x.rvd || {}, mv = [];
         for (const i of me) if ((x.d[i] | 0) < 0) mv.push([i, -x.d[i], 0, -1]);
         if (mode === "both") for (const i of foe) if ((x.d[i] | 0) > 0) mv.push([i, -x.d[i], -1, 0]);
         const go = mv.filter(([i]) => !rvd[i] && (!only || only.has(i))); if (!go.length) continue;
-        todo.push([k, x, go.map(([i]) => i)]);
+        todo.push([k, x, go]);
         for (const [i, dr, dw, dl] of go) { const o = adj[i] = adj[i] || { drt: 0, drw: 0, drl: 0 }; o.drt += dr; o.drw += dw; o.drl += dl; }
       }
-      const out = [];
+      const out = {};
       if (!dry && todo.length) {
-        const lk = "lbd:" + sea, lb = (await st.get(lk)) || {};
-        for (const [k, x, ids] of todo) { x.rvd = x.rvd || {}; for (const i of ids) x.rvd[i] = now; await st.put(k, x); }
-        for (const [i, v] of Object.entries(adj)) {
-          const o = await st.get("a:" + i); if (!o) continue; season(o, now);
-          const before = [o.drt || RT0, o.drw | 0, o.drl | 0];
-          o.drt = Math.max(0, before[0] + v.drt); o.drw = Math.max(0, before[1] + v.drw); o.drl = Math.max(0, before[2] + v.drl);
-          (o.adj = o.adj || []).push({ t: now, drt: v.drt, drw: v.drw, drl: v.drl, why: "odqfix " + mode }); o.adj = o.adj.slice(-20);
-          await st.put("a:" + i, o); if (lb[i]) lb[i] = [o.drt, o.nm || "", o.ch || "", o.drw | 0, o.drl | 0];
-          out.push([i, o.nm || "", before, [o.drt, o.drw, o.drl]]);
+        const lk = "lbd:" + sea, lb = (await st.get(lk)) || {}, acc = {}, note = {};
+        for (const [k, x, go] of todo) {
+          const ent = {};
+          for (const [i, dr, dw, dl] of go) {
+            if (!(i in acc)) { const o = await st.get("a:" + i); acc[i] = o || null; if (o) { season(o, now); out[i] = { nm: o.nm || "", before: [r0(o.drt), o.drw | 0, o.drl | 0] }; } }
+            const o = acc[i]; if (!o) continue;
+            o.drt = Math.max(0, r0(o.drt) + dr); o.drw = Math.max(0, (o.drw | 0) + dw); o.drl = Math.max(0, (o.drl | 0) + dl);
+            if (!note[i]) { note[i] = { t: now, drt: 0, drw: 0, drl: 0, why: "odqfix " + mode }; (o.adj = o.adj || []).push(note[i]); o.adj = o.adj.slice(-20); }   // 控えは1回の呼び出しで1人1行（ほかの控えを押し出さない）
+            note[i].drt += dr; note[i].drw += dw; note[i].drl += dl;
+            if (lb[i]) lb[i] = [o.drt, o.nm || "", o.ch || "", o.drw | 0, o.drl | 0];
+            ent["a:" + i] = o; out[i].after = [o.drt, o.drw, o.drl];
+          }
+          x.rvd = x.rvd || {}; for (const [i] of go) x.rvd[i] = now;
+          ent[k] = x; ent[lk] = lb; await st.put(ent);
         }
-        await st.put(lk, lb);
       }
       const sum = Object.values(adj).reduce((s0, v) => (s0.up += v.drt > 0 ? v.drt : 0, s0.down += v.drt < 0 ? -v.drt : 0, s0), { up: 0, down: 0 });
       return J({ n: m.size, games: todo.length, people: Object.keys(adj).length, sum, dry: dry ? 1 : 0, adj: dry ? adj : undefined, done: dry ? undefined : out, next: m.size === 300 ? last : "" });
@@ -1999,9 +2006,10 @@ await dropReq(a.clq, t.id);
         const hb = { ...(RHB.get(rk) || {}) }; if (!foe.every(i => has(hb, i))) { try { const hs = (await st.get("hs:" + rk)) || {}; for (const i of foe) if (!has(hb, i) && has(hs, i)) hb[i] = hs[i]; } catch (e) {} }
         // 相手チームの2人とも、この試合の合図を一度も送っていない時（12/17）：相手は試合の前に抜けていて、「もう一度」でCPUと戦っていた。
         // 前は「負けた」の申告だけ通り、CPUに負けるとレートが減り（抜けた相手は勝ち扱い）、CPUに勝っても証拠が無いので決まらなかった。人どうしの試合ではないので、レートは動かさない
+        // 決まった（done）にはしない：あとから相手の合図や結果が届けば、今までの道で決まる（「もう一度」が始まる前に、次の番号へ「負けた」を送って無効にしておく、をさせない）
         if (!foe.some(i => has(hb, i))) {
-          x.done = 1; x.void = 1; await st.put("dqx:" + rk, x); await st.put("a:" + a.id, a); try { await st.delete("hs:" + rk); } catch (e) {}
-          try { const fk = "ffs:" + day, f = (await st.get(fk)) || {}; f.rate2_nofoe = (f.rate2_nofoe | 0) + 1; await st.put(fk, f); } catch (e) {}
+          if (!x.nf) { x.nf = now; try { const fk = "ffs:" + day, f = (await st.get(fk)) || {}; f.rate2_nofoe = (f.rate2_nofoe | 0) + 1; await st.put(fk, f); } catch (e) {} }
+          await st.put("dqx:" + rk, x); await st.put("a:" + a.id, a);
           return J({ ...view(a, now, CC), void: 1 });
         }
         if (!mine[0]) okS = true;
