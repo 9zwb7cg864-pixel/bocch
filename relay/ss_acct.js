@@ -222,7 +222,7 @@ async function sysmList(st, m, now) {   // 対象者の一覧（出した瞬間�
 const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
-const SRV_VER = "12/17-x22";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/17-x23";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -585,12 +585,127 @@ async function apSub(cred) {
 function lqAdd(o, m, now) { if (!o || !m) return; const q = (Array.isArray(o.lq) ? o.lq : []).filter(x => x && x.m && now - x.t < 30 * 86400 && x.m !== m); q.push({ m, t: now }); o.lq = q.slice(-20); }
 // 停止（BAN）：データを書きかえた人に「もう一度やったら停止」と伝えた上で、またやった時に持ち主が oban で付ける（12/16 ひろとさん）。ゲームは今のところ何も出さない（保存などがエラーになるだけ）
 const BAN_NO = new Set(["save", "rstart", "rate", "rff", "daily", "mission", "rank", "mclaim", "bpc", "srack", "gacha", "xclaim", "xshare"]);
+// 利用権 (pass) と請求の有無 (passSubs) は別。利用期限を過ぎても未払いの再試行や更新通知の遅れがある。
+const ended = p => p.st === "canceled" || p.st === "incomplete_expired";
+const mayBill = p => !ended(p) && !(p.cancel === true && ["active", "trialing"].includes(p.st));
+// 解約予約の期日を過ぎて終了通知も届かない時は、古い予約だけを頼りにしない。
+const needsCheck = (p, now) => mayBill(p) || (!ended(p) && !(p.end > now));
+function subscriptions(a) {
+  const bySub = new Map();
+  for (const h of a.payHold || []) if (h.sub) bySub.set(h.sub, { sub: h.sub });
+  if (a.pass?.sub) bySub.set(a.pass.sub, a.pass);
+  for (const p of a.passSubs || []) bySub.set(p.sub, p);
+  return [...bySub.values()];
+}
+
+// 状態通知の逆順・再送に対応する。終了は確定。同じ秒の矛盾は請求が残る側に倒す。
+function passChange(old, p) {
+  if (old && ended(old)) return old;
+  if (old && !ended(p)) {
+    if ((p.changed || 0) < (old.changed || 0)) return old;
+    if (p.changed && p.changed === old.changed && mayBill(old) && !mayBill(p)) return old;
+  }
+  return { ...old, ...p, end: p.end || old?.end || 0 };
+}
+async function rememberSub(tx, a, sub) {
+  const owner = await tx.get("s:" + sub);
+  if (owner && owner !== a.id) throw Error("subscription owner mismatch");
+  const all = subscriptions(a);
+  let p = all.find(x => x.sub === sub);
+  if (!p) { p = { sub }; all.push(p); }
+  const early = await tx.get("subEvent:" + sub);
+  if (early) {
+    Object.assign(p, passChange(p, early));
+    await tx.delete("subEvent:" + sub);
+  }
+  a.passSubs = all;
+  if (!owner) await tx.put("s:" + sub, a.id);
+  return p;
+}
+async function updateSub(st, pass) {
+  return st.transaction(async tx => {
+    const id = await tx.get("s:" + pass.sub);
+    if (!id) {
+      // 状態変更が購入通知や以前の保留記録の読み込みより先に届く場合。契約状態だけを控える。
+      const key = "subEvent:" + pass.sub;
+      await tx.put(key, passChange(await tx.get(key), pass));
+      return "";
+    }
+    const a = await tx.get("a:" + id);
+    if (a) {
+      const p = await rememberSub(tx, a, pass.sub);
+      Object.assign(p, passChange(p, pass));
+      if (a.pass?.sub === p.sub) a.pass = { ...a.pass, ...p };
+      await tx.put("a:" + id, a);
+    }
+    return id;
+  });
+}
+
+// 旧版でカード照合を待っている間は、決済側だけが契約番号を知っている。
+async function pendingSubs(env, id) {
+  try {
+    const pay = env.TOPIC.get(env.TOPIC.idFromName("bocch-v1-pay"));
+    const r = await pay.fetch(new Request("https://relay/bocch-v1-pay/pendingSubs", {
+      method: "POST", headers: { "X-In": env.STRIPE_WEBHOOK_SECRET }, body: JSON.stringify({ id })
+    }));
+    if (!r.ok) return null;
+    const { subs } = await r.json();
+    return Array.isArray(subs) && subs.every(s => typeof s === "string" && s) ? subs : null;
+  } catch { return null; }
+}
+
+// 旧版の契約は最後の1件しか pass にない。本人の削除確認時に一度だけ、以前の契約番号と保留分も拾う。
+async function loadSubs(tx, a, pending) {
+  if (a.subsIndexed) return;
+  const ids = new Set([...pending, ...subscriptions(a).map(p => p.sub)]);
+  for (const prefix of ["s:", "payhold:"]) {
+    let startAfter;
+    for (;;) {
+      const rows = await tx.list({ prefix, startAfter, limit: 128 });
+      for (const [k, v] of rows) {
+        if (prefix === "s:" && v === a.id) ids.add(k.slice(2));
+        if (v?.id === a.id && v.sub) ids.add(v.sub);
+        startAfter = k;
+      }
+      if (rows.size < 128) break;
+    }
+  }
+  for (const h of await tx.get("seahold") || []) if (h.id === a.id && h.sub) ids.add(h.sub);
+  for (const sub of ids) await rememberSub(tx, a, sub);
+  a.subsIndexed = 1;
+  await tx.put("a:" + a.id, a);
+}
+
+// 読み取り用の鍵がある時は、解約予約の取り消しなど未着の通知にも備えて最新状態を照合する。
+// 失敗・不明なら削除しない。外部通信は保存の取引の外で行う。
+async function canDelete(env, list, now) {
+  let signal;
+  for (const p of list) {
+    if (ended(p)) continue;
+    if (!env.STRIPE_SECRET) {
+      if (needsCheck(p, now)) return false;
+      continue;
+    }
+    try {
+      signal ||= AbortSignal.timeout(5000);
+      const r = await fetch("https://api.stripe.com/v1/subscriptions/" + encodeURIComponent(p.sub), {
+        headers: { Authorization: "Bearer " + env.STRIPE_SECRET }, signal, redirect: "error"
+      });
+      if (!r.ok) return false;
+      const v = await r.json();
+      if (v.id !== p.sub || mayBill({ st: v.status, cancel: v.cancel_at_period_end === true })) return false;
+    } catch { return false; }
+  }
+  return true;
+}
+
 function view(a, now, cc = "") {
   const pass = !!(a.pass && a.pass.end > now && ["active", "trialing", "past_due"].includes(a.pass.st || "active"));
   const day = jstDay(now);
   return {
     id: a.id, gem: a.gem | 0, spent: a.spent | 0, mon: (a.mon && a.mon[jstMon(now)]) | 0, age: a.age || "",
-    pass, passEnd: (a.pass && a.pass.end) | 0, passCancel: !!(a.pass && a.pass.cancel),
+    pass, passRenewing: subscriptions(a).some(p => needsCheck(p, now)), passEnd: (a.pass && a.pass.end) | 0, passCancel: !!(a.pass && a.pass.cancel),
     chars: a.chars || [], cos: cosOf(a, now), gear: a.gear || {}, sr: a.spent >= SR_LINE && !a.srGot ? 1 : 0,
     srGift: a.srGift, srNotice: a.srGift && !a.srSeen ? 1 : 0,
     daily: a.dDay === day ? 1 : 0, streak: a.streak | 0, mission: a.mDay === day ? 1 : 0, rank: a.rank | 0,
@@ -773,6 +888,7 @@ export async function settle(st, now, order) {
     const hold = async why => {
       const item = { t: now, id, key, pack, yen, why, month, sn, sb: +sb, live: !!live, sub: pass?.sub };
       await tx.put(hk, item);
+      if (pass) await rememberSub(tx, a, pass.sub);
       a.payHold = [...(a.payHold || []), item].slice(-30);
       await tx.put("a:" + id, a);
       return rejected(why);
@@ -814,8 +930,10 @@ export async function settle(st, now, order) {
       a.mon = { ...a.mon, [month]: used + yen };
     }
     if (pass) {
-      a.pass = { sub: pass.sub, st: pass.st || "active", end: pass.end || now + 31 * 86400, cancel: !!pass.cancel, sea };
-      await tx.put("s:" + pass.sub, id);
+      const p = await rememberSub(tx, a, pass.sub);
+      if (!p.st) Object.assign(p, { st: pass.st || "active", cancel: !!pass.cancel });
+      if (!ended(p) && !p.end) p.end = pass.end || now + 31 * 86400;
+      a.pass = { ...p, sea };
     } else {
       a.gem = (a.gem | 0) + P.gem;
       if (P.bpu) {
@@ -830,6 +948,12 @@ export async function settle(st, now, order) {
     await tx.put("a:" + id, a);
     return { a, repaired: !!prev };
   });
+}
+
+// アプリの WebView の送信元で判定する。同じアカウントでもブラウザから利用できる。
+export function isAppRequest(req) {
+  const origin = req.headers.get("Origin") || req.headers.get("Referer") || "";
+  return /^(capacitor|ionic):\/\//i.test(origin);
 }
 
 export async function ssAcct(obj, req, h, action, now) {
@@ -873,7 +997,15 @@ async function ssAcct0(obj, req, h, action, now) {
     return forbidden ? J({ err: "forbidden" }, 403) : J({ err: "auth" }, 401);
   };
   const CC = String(req.headers.get("X-CC") || "").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 2);
-  const J = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { ...h, "Content-Type": "application/json", "Cache-Control": "no-store" } });
+  const app = req.headers.get("X-App") === "1" || isAppRequest(req);
+  const J = (o, s = 200) => {
+    if (app && o && typeof o === "object") {
+      delete o.xc; delete o.xg; delete o.xs;
+      if (o.p && typeof o.p === "object") { delete o.p["ss-xs"]; delete o.p["ss-xseen"]; }
+    }
+    return new Response(JSON.stringify(o), { status: s, headers: { ...h, "Content-Type": "application/json", "Cache-Control": "no-store" } });
+  };
+  if (app && (action === "xclaim" || action === "xshare")) return J({ err: "forbidden" }, 403);
   // 持ち主：スマホからデータを控えに戻す画面（合言葉はこのページで入れ、サーバーで確かめる）
   if (req.method === "GET" && action === "omail") {   // 持ち主：ゲーム内のお知らせメールを全員に送るページ
     const html = `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>お知らせを送る</title><style>body{font:16px system-ui;margin:16px;background:#151022;color:#fff}input,textarea,button{font:16px system-ui;padding:10px;border-radius:8px;border:1px solid #666;margin:4px 0;width:100%;box-sizing:border-box}textarea{height:330px}button{background:#ffd23f;color:#222;font-weight:700;border:0}</style>
@@ -1073,6 +1205,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   // 公開してよい合計の数だけを返す（クランの数・クランの人数・𝕏感想キャンペーンの投稿数）。中身は一切返さない
   if (req.method === "GET" && action === "pubcnt") {
     const I = (await st.get("clidx")) || {}, V = Object.values(I);
+    if (app) return J({ clans: V.length, clanMembers: V.reduce((s, v) => s + (v[1] | 0), 0), t: now });
     let xs = 0, start; for (let g = 0; g < 40; g++) { const m = await st.list({ prefix: "xs:", startAfter: start, limit: 1000 }); if (!m.size) break; xs += m.size; start = [...m.keys()].pop(); if (m.size < 1000) break; }
     return J({ clans: V.length, clanMembers: V.reduce((s, v) => s + (v[1] | 0), 0), xPosts: xs, t: now });
   }
@@ -1607,7 +1740,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   if (action === "new") {
     let id; do { id = rnd(10, ID_A); } while (await st.get("a:" + id));
     const sec = rnd(24, ID_A + "ABCDEFGHJKLMNPQRSTUVWXYZ");
-    const a = { id, sh: await sha(sec), t: now, gem: WEL, spent: 0, wel: 1 };
+    const a = { id, sh: await sha(sec), t: now, gem: WEL, spent: 0, wel: 1, subsIndexed: 1 };
     await st.put("a:" + id, a);
     return J({ id, sec, ...view(a, now, CC) });
   }
@@ -1639,6 +1772,18 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     await st.delete("ct:" + code);
     return J({ id: a.id, sec, ...view(a, now, CC) });
   }
+  if (action === "subwait") {   // 半額カードの照合待ちでも契約は開始済み。付与は従来どおり settle だけ。
+    if (!env.STRIPE_WEBHOOK_SECRET || req.headers.get("X-In") !== env.STRIPE_WEBHOOK_SECRET) return J({ err: "forbidden" }, 403);
+    if (!b.id || !b.sub) return J({ err: "bad" }, 400);
+    const ok = await st.transaction(async tx => {
+      const a = await tx.get("a:" + b.id);
+      if (!a) return false;
+      await rememberSub(tx, a, b.sub);
+      await tx.put("a:" + a.id, a);
+      return true;
+    });
+    return ok ? J({ ok: 1 }) : J({ err: "no account" }, 404);
+  }
   if (action === "renew") {
     if (!env.STRIPE_WEBHOOK_SECRET || req.headers.get("X-In") !== env.STRIPE_WEBHOOK_SECRET) return J({ err: "forbidden" }, 403);
     const { sub, invoice, yen, paidAt } = b;
@@ -1665,11 +1810,8 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const id = String(b.id || ""), pass = b.pass;
     if (pass && !b.pay && !b.pack) {   // 契約の状態変更だけ。購入としては数えない
       if (!pass.sub) return J({ err: "bad" }, 400);
-      const a = await st.get("a:" + id);
-      if (!a) return J({ err: "no account" }, 404);
-      if (a.pass?.sub !== pass.sub) return J({ ok: 1, skip: 1 });
-      a.pass = { ...a.pass, st: pass.st || a.pass.st, end: pass.end || a.pass.end, cancel: !!pass.cancel };
-      await st.put("a:" + id, a);
+      if (await st.get("s:" + pass.sub) !== id) return J({ ok: 1, skip: 1 });
+      await updateSub(st, pass);
       return J({ ok: 1 });
     }
     const pack = pass ? "pass" : b.pack;
@@ -1686,6 +1828,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       const cc = String(b.cc || "?"), pack = String(b.pack || ""), ch = String(b.ch || "");
       const L = (await tx.get("seahold")) || [];
       if (ch && L.some(x => x.ch === ch && x.id === a.id)) return true;
+      if (b.sub) await rememberSub(tx, a, b.sub);
       a.rfn = now;
       await appendPurchase(tx, a, { t: now, rf: cc, pack });
       await tx.put("a:" + a.id, a);
@@ -1722,6 +1865,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   }
   if (action === "bysub") {
     if (!env.STRIPE_WEBHOOK_SECRET || req.headers.get("X-In") !== env.STRIPE_WEBHOOK_SECRET) return J({ err: "forbidden" }, 403);
+    if (b.pass && b.sub && b.pass.sub === b.sub) return J({ id: await updateSub(st, b.pass) });
     return J({ id: (await st.get("s:" + String(b.sub || ""))) || "" });
   }
 
@@ -1731,10 +1875,45 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   let a = await st.get(accountKey);
   // 外部の返事を待つ間に購入・連携解除・削除があり得る。保存前に本人確認もやり直す。
   const reloadAccount = async () => { a = await st.get(accountKey); return signedIn(a, hh); };
-  if (!signedIn(a, hh)) { await new Promise(r => setTimeout(r, 300)); return J({ err: "auth" }, 401); }
+  // 旧アプリの adel は auth を削除成功として扱う。アカウントがない場合も端末のデータを残す。
+  if (!signedIn(a, hh)) { await new Promise(r => setTimeout(r, 300)); return J({ err: action === "adel" ? "verify" : "auth" }, 401); }
   if (a.ban && BAN_NO.has(action)) return J({ err: "ban" }, 403);   // 停止したアカウント（持ち主の oban）：保存・ランダム対戦のレート・ごほうびの受け取り・ガチャを受け付けない（読み込み・購入・アカウント削除はできる）
   const put = async () => { await st.put("a:" + a.id, a); return J(view(a, now, CC)); };
   const day = jstDay(now);
+
+  if (action === "adel" || action === "passcheck") {
+    const denied = () => J({ err: "pass", end: a.pass?.end | 0 }, 409);
+    const pending = a.subsIndexed ? [] : await pendingSubs(env, a.id);
+    if (!pending) return denied();
+    const list = await st.transaction(async tx => {
+      const current = await tx.get(accountKey);
+      if (!signedIn(current, hh)) return null;
+      await loadSubs(tx, current, pending);
+      return subscriptions(current);
+    });
+    if (!list) return J({ err: "verify" }, 401);
+    if (!await canDelete(env, list, now)) return denied();
+    if (action === "passcheck") return J({ ok: 1 });
+
+    // 確認中に他の端末で契約や再開がなかったか、本人と全契約を削除と同じ取引で再確認する。
+    return st.transaction(async tx => {
+      const a = await tx.get(accountKey);
+      if (!signedIn(a, hh)) return J({ err: "verify" }, 401);
+      if (JSON.stringify(subscriptions(a)) !== JSON.stringify(list)) return denied();
+      if (a.cl) { const c = await tx.get("cl:" + a.cl); if (c && Array.isArray(c.mem)) { const me = c.mem.find(m => m.id === a.id); c.mem = c.mem.filter(m => m.id !== a.id);
+        const I = (await tx.get("clidx")) || {};
+        if (!c.mem.length) { await tx.delete("cl:" + c.id); await tx.delete("clc:" + c.id); delete I[c.id]; }
+        else { if (me && me.r === 2) { const nx = c.mem.filter(m => m.r === 1).sort((x, y) => x.t - y.t)[0] || c.mem.slice().sort((x, y) => x.t - y.t)[0]; nx.r = 2; } await tx.put("cl:" + c.id, c); if (I[c.id]) I[c.id][1] = c.mem.length; }
+        await tx.put("clidx", I); } }
+      for (const k of ["lb:", "lbd:"]) { const lk = k + seaN(now), lb = await tx.get(lk); if (lb && lb[a.id]) { delete lb[a.id]; await tx.put(lk, lb); } }
+      if (a.code) await tx.delete("c:" + a.code);
+      if ((a.spent | 0) > 0 || (a.log || []).length) await tx.put("del:" + a.id, { t: now, made: a.t || 0, spent: a.spent | 0, log: a.log || [] });
+      if (a.g) await tx.delete("g:" + a.g);   // Google とのひもづけも消す
+      if (a.ap) await tx.delete("ap:" + a.ap);   // Apple とのひもづけも消す
+      for (const k of ["bk:", "pv:", "svy:", "rh:", "rht:", "a:"]) await tx.delete(k + a.id);
+      return J({ ok: 1 });
+    });
+  }
 
   if (!a.wel) { a.wel = 1; a.gem = (a.gem | 0) + WEL; await st.put("a:" + a.id, a); }
   if (season(a, now)) await st.put("a:" + a.id, a);
@@ -1938,22 +2117,6 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const rid = now.toString(36) + Math.random().toString(36).slice(2, 6);
     await st.put("bug:" + rid, { id: rid, t: now, acc: a.id, nm: a.nm || "", fid: "", txt: "【通報：対戦相手】「" + onm + "」" + (oid ? "（" + oid + "）" : "") + (why ? "：" + why : ""), inf: JSON.stringify({ kind: "op", oid, onm }), img: 0, s: "new" });
     a.urd.n++; await st.put("a:" + a.id, a); return J({ ok: 1 });
-  }
-  if (action === "adel") {   // 本人がアカウントを削除する（App Storeの決まり）。クラン・ランキングからも外す。買った記録だけは帳簿のために残す
-    // 12/17：自動更新が残っている月パスがあると、削除した後も請求が続く。先に解約してもらう（解約済みで期限まで残っているだけなら消せる）
-    if (a.pass && a.pass.sub && a.pass.end > now && a.pass.st !== "canceled" && !a.pass.cancel) return J({ err: "pass", end: a.pass.end | 0 }, 409);
-    if (a.cl) { const c = await st.get("cl:" + a.cl); if (c && Array.isArray(c.mem)) { const me = c.mem.find(m => m.id === a.id); c.mem = c.mem.filter(m => m.id !== a.id);
-      const I = (await st.get("clidx")) || {};
-      if (!c.mem.length) { await st.delete("cl:" + c.id); await st.delete("clc:" + c.id); delete I[c.id]; }
-      else { if (me && me.r === 2) { const nx = c.mem.filter(m => m.r === 1).sort((x, y) => x.t - y.t)[0] || c.mem.slice().sort((x, y) => x.t - y.t)[0]; nx.r = 2; } await st.put("cl:" + c.id, c); if (I[c.id]) I[c.id][1] = c.mem.length; }
-      await st.put("clidx", I); } }
-    for (const k of ["lb:", "lbd:"]) { const lk = k + seaN(now), lb = await st.get(lk); if (lb && lb[a.id]) { delete lb[a.id]; await st.put(lk, lb); } }
-    if (a.code) await st.delete("c:" + a.code);
-    if ((a.spent | 0) > 0 || (a.log || []).length) await st.put("del:" + a.id, { t: now, made: a.t || 0, spent: a.spent | 0, log: a.log || [] });
-    if (a.g) await st.delete("g:" + a.g);   // Google とのひもづけも消す
-    if (a.ap) await st.delete("ap:" + a.ap);   // Apple とのひもづけも消す
-    for (const k of ["bk:", "pv:", "svy:", "rh:", "rht:", "a:"]) await st.delete(k + a.id);
-    return J({ ok: 1 });
   }
   if (action === "bk") {   // ほかの端末のデータを読み込む前に、手元のデータを控えとして残す（あとで戻せるように）
     const p = saveFields(b.p); if (!p || !Object.keys(p).length || JSON.stringify(p).length > 32000) return J({ err: "bad" }, 400);
@@ -2460,7 +2623,7 @@ await dropReq(a.clq, t.id);
     const sea = seaOn(CC) && SS_SEA[pk], yen = sea ? Math.round(P.yen / 2) : P.yen;
     const used = (a.mon && a.mon[jstMon(now)]) | 0;
     if (used + yen > LIMIT[a.age]) return J({ err: "limit", left: Math.max(0, LIMIT[a.age] - used) }, 403);
-    if (P.sub && a.pass && a.pass.end > now && a.pass.st !== "canceled") return J({ err: "already" }, 409);
+    if (P.sub && (subscriptions(a).some(p => needsCheck(p, now)) || (a.pass && a.pass.end > now && !ended(a.pass)))) return J({ err: "already" }, 409);
     return J({ url: (sea || SS_LINKS[pk]) + "?client_reference_id=" + a.id });
   }
   if (action === "buy") {

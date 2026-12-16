@@ -11,7 +11,7 @@ const hooks = registerHooks({
     return spec === "cloudflare:workers" ? { shortCircuit: true, url: "data:text/javascript,export class DurableObject {}" } : next(spec, context);
   }
 });
-const { Topic } = await import("./worker.js");
+const { Topic, default: worker } = await import("./worker.js");
 hooks.deregister();
 
 const now = Date.parse("2026-12-17T00:00:00Z") / 1000, pack = "bp960";
@@ -20,11 +20,14 @@ const profile = own => ({ "ss-prof": JSON.stringify({ rk: { own, eq: 0 } }) });
 function memoryStorage() {
   let rows = new Map(), tail = Promise.resolve();
   const store = map => ({
+    list: async ({ prefix, startAfter = "", limit = Infinity }) => new Map(
+      [...map].filter(([k]) => k.startsWith(prefix) && k > startAfter).sort(([a], [b]) => a < b ? -1 : 1).slice(0, limit)),
     get: async key => structuredClone(map.get(key)),
     put: async (key, value) => map.set(key, structuredClone(value)),
     delete: async key => map.delete(key)
   });
   const st = {
+    list: opts => store(rows).list(opts),
     get: k => store(rows).get(k),
     put: (k, v) => store(rows).put(k, v),
     delete: k => store(rows).delete(k),
@@ -41,11 +44,11 @@ function memoryStorage() {
   return st;
 }
 
-async function fixture() {
+async function fixture(env = {}) {
   const st = memoryStorage();
-  async function post(action, data = {}, status = 200) {
-    const req = new Request("https://local.invalid/", { method: "POST", body: JSON.stringify(data) });
-    const response = await ssAcct({ ctx: { storage: st }, env: {} }, req, {}, action, now);
+  async function post(action, data = {}, status = 200, headers = {}) {
+    const req = new Request("https://local.invalid/", { method: "POST", headers, body: JSON.stringify(data) });
+    const response = await ssAcct({ ctx: { storage: st }, env }, req, {}, action, now);
     assert.equal(response.status, status, action);
     return response.json();
   }
@@ -54,7 +57,7 @@ async function fixture() {
     await post("age", { id, sec, band: "adult" });
     const read = () => st.get("a:" + id);
     const update = async patch => st.put("a:" + id, { ...await read(), ...patch });
-    const api = (action, args, status) => post(action, { id, sec, ...args }, status);
+    const api = (action, args, status, headers) => post(action, { id, sec, ...args }, status, headers);
     const hh = (await read()).sh;
     const give = (tid, extra = {}) => settle(st, now, { id, hh, pack, key: "iap:" + tid, tid, live: true, ...extra });
     return { id, read, update, api, give };
@@ -179,11 +182,16 @@ test("付与記録と今季の索引を残して履歴だけが消えた取引�
   assert.equal((await f.give("two")).held, 1);
 });
 
-async function payments() {
-  const f = await fixture(), secret = crypto.randomUUID();
+async function payments(env = {}) {
+  const f = await fixture(env), secret = crypto.randomUUID();
   const acct = { ctx: { storage: f.st }, env: { STRIPE_WEBHOOK_SECRET: secret } };
   const target = { fetch: req => ssAcct(acct, req, {}, new URL(req.url).pathname.split("/").pop(), now) };
   const pay = { ctx: { storage: memoryStorage() }, env: { ...acct.env, TOPIC: { idFromName: n => n, get: () => target } } };
+  env.STRIPE_WEBHOOK_SECRET = secret;
+  env.TOPIC = { idFromName: n => n, get: name => {
+    assert.equal(name, "bocch-v1-pay");
+    return { fetch: req => Topic.prototype.pay.call(pay, req, {}, new URL(req.url).pathname.split("/").pop(), now) };
+  } };
   async function send(type, object, { created = now, live = true, invalid = false, status = 200 } = {}) {
     const body = JSON.stringify({ id: crypto.randomUUID(), type, created, livemode: live, data: { object } });
     const sig = createHmac("sha256", invalid ? "invalid" : secret).update(now + "." + body).digest("hex");
@@ -197,7 +205,7 @@ async function payments() {
     id: "cs_" + sub, subscription: sub, mode: "subscription", payment_link: link("pass", sea),
     client_reference_id: f.id, customer: "cus_" + sub, payment_status: "paid"
   });
-  return { ...f, send, start, link };
+  return { ...f, send, start, link, pay };
 }
 
 test("初回と更新を区別し、月をまたいだ再送や別の通知番号でも請求書ごとに1回だけ使用額に加算", async () => {
@@ -328,4 +336,164 @@ test("契約状態の通知では加算せず、更新後は承認待ちと新�
   assert.equal(late.held, 1);
   assert.equal(late.err, "limit");
   assert.equal((await f.read()).gem, 60);
+});
+
+test("削除時は利用期限を過ぎても自動更新を確認。解約予約後は削除でき、遅れて届いた通知では復活しない", async () => {
+  const f = await payments(), sub = "sub_del";
+  await f.start(sub);
+  const status = (cancel, created, state = "past_due") => f.send("customer.subscription.updated", {
+    id: sub, status: state, current_period_end: state === "active" ? now + 60 : now - 1, cancel_at_period_end: cancel
+  }, { created });
+  await status(false, now);
+  await status(true, now - 1);
+  await f.update({ cl: "team" });
+  const clan = { id: "team", mem: [{ id: f.id }] };
+  await f.st.put("cl:team", clan);
+  assert.equal((await f.api("me")).passRenewing, true);
+  assert.equal((await f.api("adel", {}, 409)).err, "pass");
+  assert.deepEqual(await f.st.get("cl:team"), clan);
+  await status(true, now + 1);
+  assert.equal((await f.api("adel", {}, 409)).err, "pass");
+  await status(true, now + 2, "active");
+  await status(false, now + 1, "active");
+  assert.equal((await f.api("me")).passRenewing, false);
+  assert.equal((await f.api("adel")).ok, 1);
+  assert.equal(await f.st.get("cl:team"), undefined);
+  await f.send("customer.subscription.deleted", { id: sub, status: "canceled" });
+  assert.equal(await f.read(), undefined);
+  assert.equal((await f.st.get("del:" + f.id)).spent, 480);
+});
+
+test("月パスが上限やカードの判定で保留でも、契約終了の通知まで削除しない", async () => {
+  for (const sea of [false, true]) {
+    const f = await payments(), sub = "sub_held";
+    await f.update({ age: "u16", mon: { "2026-12": 4900 } });
+    await f.start(sub, sea);
+    if (sea) await f.send("charge.succeeded", { id: "ch_hold", customer: "cus_" + sub, payment_method_details: { card: { country: "JP" } } });
+    assert.equal((await f.api("me")).pass, false);
+    assert.equal((await f.api("adel", {}, 409)).err, "pass");
+    await f.send("customer.subscription.deleted", { id: sub, status: "canceled" });
+    assert.equal((await f.api("adel")).ok, 1);
+  }
+});
+
+test("アプリの投稿特典は入口と受け取りを停止。ウェブで取得済みのキャラを残す", async () => {
+  const f = await fixture(), app = { Origin: "capacitor://localhost" };
+  assert.ok((await f.api("me")).xc);
+  for (const headers of [app, { Referer: "capacitor://localhost/" }]) {
+    const view = await f.api("me", {}, 200, headers);
+    for (const k of ["xc", "xg", "xs"]) assert.ok(!(k in view));
+  }
+  for (const action of ["xclaim", "xshare"]) assert.equal((await f.api(action, {}, 403, app)).err, "forbidden");
+  assert.equal((await f.api("xclaim", {}, 400)).err, "url");
+  await f.update({ chars: ["frank"], xg: 1 });
+  assert.deepEqual((await f.api("me", {}, 200, app)).chars, ["frank"]);
+});
+
+test("契約が複数あれば最後の解約まで削除を止める。契約のないアカウントはそのまま削除できる", async () => {
+  const f = await payments(), other = await f.user();
+  await f.start("sub_1");
+  await f.start("sub_2");
+  await f.send("customer.subscription.deleted", { id: "sub_2", status: "canceled" });
+  assert.equal((await f.api("adel", {}, 409)).err, "pass");
+  assert.equal((await other.api("adel")).ok, 1);
+  await f.send("customer.subscription.deleted", { id: "sub_1", status: "canceled" });
+  assert.equal((await f.api("adel")).ok, 1);
+});
+
+test("旧データの以前の契約、付与保留、カード対象外を拾い、個別に解約を確認する", async () => {
+  const f = await payments();
+  await f.update({ subsIndexed: undefined, pass: { sub: "sub_new", st: "canceled" }, payHold: [{ sub: "sub_hold" }] });
+  for (let n = 0; n < 130; n++) await f.st.put("s:other" + n, "other");
+  await f.st.put("s:sub_old", f.id);
+  await f.st.put("payhold:cs:test", { id: f.id, sub: "sub_archive" });
+  await f.st.put("seahold", [{ id: f.id, sub: "sub_card" }]);
+  await f.pay.ctx.storage.put("sp:cus:test", { id: f.id, sub: "sub_pending" });
+  await f.pay.ctx.storage.put("sp:ch:other", { id: "other", sub: "sub_other" });
+  for (const id of ["sub_old", "sub_hold", "sub_archive", "sub_card", "sub_pending"]) {
+    assert.equal((await f.api("adel", {}, 409)).err, "pass");
+    await f.send("customer.subscription.deleted", { id });
+  }
+  assert.equal((await f.api("passcheck")).ok, 1);
+  assert.equal((await f.api("adel")).ok, 1);
+  assert.equal((await f.api("adel", {}, 401)).err, "verify");
+});
+
+test("カードの確認待ちにも削除を拒否。終了の通知が購入より先でも再送で復活しない", async () => {
+  const f = await payments();
+  await f.start("sub_wait", true);
+  assert.equal((await f.api("adel", {}, 409)).err, "pass");
+  await f.send("customer.subscription.deleted", { id: "sub_wait" });
+  await f.send("customer.subscription.deleted", { id: "sub_early" });
+  await f.start("sub_early");
+  await f.start("sub_early");
+  await f.send("customer.subscription.updated", { id: "sub_early", status: "active" });
+  assert.equal((await f.read()).spent, 480);
+  assert.equal((await f.api("adel", { sec: "incorrect" }, 401)).err, "verify");
+  assert.equal((await f.api("adel")).ok, 1);
+});
+
+test("契約の照合失敗、再開通知の遅れ、照合中の別契約は削除を止める", async t => {
+  const f = await payments({ STRIPE_SECRET: crypto.randomUUID() });
+  await f.start("sub_test");
+  await f.send("customer.subscription.updated", { id: "sub_test", status: "active", cancel_at_period_end: true });
+  const calls = [];
+  let mode;
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    calls.push([url, init.method || "GET"]);
+    if (mode === "error") throw Error("offline");
+    if (mode === "new") await f.start("sub_other");
+    return Response.json({ id: "sub_test", status: "active", cancel_at_period_end: mode !== "resumed" });
+  });
+  for (mode of ["error", "resumed", "new"]) {
+    assert.equal((await f.api("adel", {}, 409)).err, "pass");
+    assert.ok(await f.read());
+  }
+  assert.deepEqual(calls, Array(3).fill(["https://api.stripe.com/v1/subscriptions/sub_test", "GET"]));
+  await f.send("customer.subscription.deleted", { id: "sub_other" });
+  mode = "cancel";
+  assert.equal((await f.api("adel")).ok, 1);
+});
+
+test("旧版のカード照合待ちを確認できない時は記録もアカウントも消さない", async () => {
+  const env = {}, f = await payments(env);
+  await f.update({ subsIndexed: undefined });
+  env.STRIPE_WEBHOOK_SECRET = "invalid";
+  assert.equal((await f.api("adel", {}, 409)).err, "pass");
+  assert.equal((await f.read()).subsIndexed, undefined);
+});
+
+test("中継でアプリの判定を上書きし、同じ端末のブラウザは投稿できる", async () => {
+  const f = await fixture();
+  await f.update({ p: { "ss-xs": "1", "ss-xseen": "1" } });
+  const env = { TOPIC: { idFromName: n => n, get: () => ({ fetch: req =>
+    f.api("me", {}, 200, req.headers) }) } };
+  const view = (origin, tag) => worker.fetch(new Request("https://local.invalid/ss-v1-acct/me", {
+    method: "POST", headers: { Origin: origin, "X-App": tag }
+  }), env);
+  const app = await view("capacitor://localhost", "0");
+  assert.equal(app.xc, undefined);
+  assert.equal(app.p?.["ss-xs"], undefined);
+  const web = await view("https://sausagesmash.com", "1");
+  assert.ok(web.xc);
+  assert.equal(web.p["ss-xs"], "1");
+  assert.equal(web.p["ss-xseen"], "1");
+});
+
+test("解約予約の期日を過ぎたが終了通知が来ない間は削除を止める", async () => {
+  const f = await payments();
+  await f.start("sub_late");
+  await f.send("customer.subscription.updated", { id: "sub_late", status: "active", cancel_at_period_end: true, current_period_end: now - 1 });
+  assert.equal((await f.api("adel", {}, 409)).err, "pass");
+  await f.send("customer.subscription.deleted", { id: "sub_late" });
+  assert.equal((await f.api("adel")).ok, 1);
+});
+
+test("ブラウザ版で半額のリンクを使うのは対象国のジェムと月パスだけ", async () => {
+  const f = await fixture();
+  for (const pack of ["p120", "pass", "bp960"]) {
+    const link = async cc => (await f.api("link", { pack }, 200, { "X-CC": cc })).url;
+    const normal = await link("JP");
+    for (const cc of ["ID", "TH"]) assert.equal((await link(cc)) === normal, pack === "bp960");
+  }
 });

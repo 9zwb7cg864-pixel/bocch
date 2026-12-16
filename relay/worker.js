@@ -33,7 +33,7 @@ import { checkPass, digest } from "./security.js";
 // フレンドの受信箱（bocch-v1-in-…）だけは30日保存する（12時間だと、開かない人に申請が届かない）
 // since は all / 90s / 15m / 3h / UNIX秒。
 import { DurableObject } from "cloudflare:workers";
-import { ssAcct, SS_PLINK, SS_SEA_PL, SEA_CC } from "./ss_acct.js";
+import { ssAcct, isAppRequest, SS_PLINK, SS_SEA_PL, SEA_CC } from "./ss_acct.js";
 
 const KEEP_SEC = 12 * 3600;     // 保存期間
 const KEEP_IN = 30 * 86400;     // フレンドの受信箱の保存期間
@@ -73,9 +73,13 @@ export default {
       const sp = parts[0].replace("-tally", "-stats");
       url.pathname = "/" + sp + "/hit"; req = new Request(url.toString(), req); parts = [sp, "hit"];
     }
-    // 集計には国（Cloudflare が判定）を付けて渡す
-    if (parts[0] === "ss-v1-acct") { const hd = new Headers(req.headers); hd.set("X-CC", String((req.cf && req.cf.country) || "")); req = new Request(req, { headers: hd }); }   // 国はこちらで付ける（送る側が書いた値は上書き）
-    if ((parts[0] === "bocch-v1-stats" || parts[0] === "ss-v1-stats") && parts[1] === "hit") { const hd = new Headers(req.headers); hd.set("X-CC", String((req.cf && req.cf.country) || "")); hd.set("X-App", /^(capacitor|ionic):\/\//.test(String(req.headers.get("Origin") || "")) ? "1" : "0"); req = new Request(req, { headers: hd }); }   // アプリ版（iPhoneのアプリ）は Origin が capacitor:// になる。送る側が書いた値は上書き
+    // 国とアプリの判定は中継側で付ける。送る側が書いた値は上書き。
+    if (parts[0] === "ss-v1-acct" || ((parts[0] === "bocch-v1-stats" || parts[0] === "ss-v1-stats") && parts[1] === "hit")) {
+      const hd = new Headers(req.headers);
+      hd.set("X-CC", String(req.cf?.country || ""));
+      hd.set("X-App", isAppRequest(req) ? "1" : "0");
+      req = new Request(req, { headers: hd });
+    }
     const topic = parts[0] || "";
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(topic)) {
       return new Response("bocch relay ok\n", { headers: { ...cors(req), "Content-Type": "text/plain; charset=utf-8" } });
@@ -585,6 +589,22 @@ export class Topic extends DurableObject {
     const PLINK = { plink_1UhSvwJtlikVXrFtpB6pM8mN: "month", plink_1UhSy3JtlikVXrFt2hX5ncgJ: "year" };
     const PORTAL = "https://billing.stripe.com/p/login/dRm7sM2kI6to3Ca8pqbEA00";
     const ready = !!env.STRIPE_WEBHOOK_SECRET;
+    if (action === "pendingSubs") {   // 旧版でカードと突き合わせる前の契約。削除の確認用に番号だけ返す
+      if (!ready || req.headers.get("X-In") !== env.STRIPE_WEBHOOK_SECRET) return J({ err: "forbidden" }, 403);
+      const { id } = await req.json();
+      if (!id) return J({ err: "bad" }, 400);
+      const subs = new Set();
+      let startAfter;
+      for (;;) {
+        const rows = await st.list({ prefix: "sp:", startAfter, limit: 128 });
+        for (const [k, v] of rows) {
+          if (v.id === id && v.sub) subs.add(v.sub);
+          startAfter = k;
+        }
+        if (rows.size < 128) break;
+      }
+      return J({ subs: [...subs] });
+    }
     if (action === "hook") {
       if (!ready) return J({ err: "not ready" }, 503);
       const raw = await req.text();
@@ -661,6 +681,7 @@ export class Topic extends DurableObject {
             }
             return done();
           }
+          if (sub && !await call("subwait", { id, sub })) return failed();
           await st.put("sp:" + k, inf);
           return J({ ok: true, ss: 1, wait: 1 });
         }
@@ -677,13 +698,12 @@ export class Topic extends DurableObject {
           }
         }
         if (/^customer\.subscription\.(updated|deleted|paused|resumed)$/.test(ev.type)) {
-          const r = await call("bysub", { sub: o.id });
+          const it = o.items?.data?.[0];
+          const pass = { sub: o.id, st: ev.type === "customer.subscription.deleted" ? "canceled" : o.status,
+            end: o.current_period_end || it?.current_period_end || 0, cancel: o.cancel_at_period_end === true, changed: ev.created };
+          const r = await call("bysub", { sub: o.id, pass });
           if (!r) return failed();
-          if (r.id) {
-            const it = o.items && o.items.data && o.items.data[0] || {};
-            const ok = await call("credit", { id: r.id, pass: { sub: o.id, st: o.status, end: o.current_period_end || it.current_period_end || 0, cancel: !!o.cancel_at_period_end } });
-            return ok ? done() : failed();
-          }
+          if (r.id) return done();
         }
       }
       if (ev.type === "checkout.session.completed" && o.mode === "subscription") {
