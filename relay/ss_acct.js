@@ -218,7 +218,7 @@ async function sysmList(st, m, now) {   // 対象者の一覧（出した瞬間�
 const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
-const SRV_VER = "12/16-u1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/16-x7";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -908,7 +908,11 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       }
       const t = await st.get("a:" + String(b.id || "")); if (!t) return J({ err: "none" }, 404);
       const pr = lgProf(t.p); if (!pr) return J({ err: "noprof" }, 400);
-      const pl = dflPlan(pr, (await st.get("lg:" + t.id)) || { e: [] }, t.dflT);
+      let pl = dflPlan(pr, (await st.get("lg:" + t.id)) || { e: [] }, t.dflT);
+      if (b.reset) {   // 改造した数字の人：試合数・勝ち・レベル・ランクのポイント・パスのポイント・コインを作ったばかりの状態にする（持ち物・レートはそのまま）
+        const P = JSON.parse(JSON.stringify(pr)); P.games = 0; P.wins = 0; P.lv = 1; P.xp = 0; if ("lp" in P) P.lp = 0; if (P.bp && typeof P.bp === "object") P.bp.p = 0; if ("coin" in P) P.coin = 0;
+        pl = { n: 1, ex: { reset: 1 }, before: pl.before, after: { g: 0, w: 0, lv: 1, lp: 0, bp: 0, c: 0 }, items: [], prof: P };
+      }
       if (b.dry || !pl.n) return J({ id: t.id, nm: t.nm || "", dry: 1, n: pl.n, ex: pl.ex, before: pl.before, after: pl.after, items: pl.items });
       await st.put("pv:" + t.id, { p: t.p, pt: t.pt, pd: t.pd || "", t: now0 });
       t.p = Object.assign({}, t.p, { "ss-prof": JSON.stringify(pl.prof) }); t.pt = now0; t.pd = "srv"; t.dflT = now0;   // 端末は次に開いた時に、減らした中身を読み込む（手元の分はその上に足す）
