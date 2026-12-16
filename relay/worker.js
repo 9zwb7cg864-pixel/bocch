@@ -1,3 +1,4 @@
+import { checkPass, digest } from "./security.js";
 // bocch 中継サーバー（クラウドフレア ワーカー＋Durable Object）
 // 部屋・ロビー・観戦一覧の「話題」ごとに1つのオブジェクトが、直近12時間のメッセージを保存して配る。
 //   POST /<話題>                       … メッセージを送る（本文はそのまま保存）
@@ -360,7 +361,8 @@ export class Topic extends DurableObject {
       return J([...m.values()]);
     }
     if ((action === "post" || action === "del") && req.method === "POST") {
-      if (!(await this.passOk(req))) { await new Promise(r => setTimeout(r, 800)); return new Response("forbidden\n", { status: 401, headers: h }); }
+      const status = await this.passStatus(req);
+      if (status !== 200) return new Response("forbidden\n", { status, headers: h });
       let b; try { b = JSON.parse(await req.text()); } catch (e) { return new Response("bad\n", { status: 400, headers: h }); }
       if (action === "del") { const id = String(b && b.id || ""); if (!/^n:\d{10}:[A-Za-z0-9]{12}$/.test(id)) return new Response("bad\n", { status: 400, headers: h }); await st.delete(id); return J({ ok: 1 }); }
       const title = String(b && b.title || "").trim().slice(0, 80), body = String(b && b.body || "").trim().slice(0, 2000), to = nmClean(b && b.to), fq = !!(b && b.fq && to);
@@ -438,7 +440,8 @@ export class Topic extends DurableObject {
       return J({ ...pub(p), blocks: p.blocks.map(x => x.k === "b" ? { k: "b", pos: x.pos, mv: x.mv, ar: x.ar || [], dt: x.dt || [], mk: x.mk || [], pair: !!x.pair } : { k: x.k }) });
     }
     if (action === "pq" || action === "prev") {
-      if (!(await this.passOk(req))) { await new Promise(r => setTimeout(r, 800)); return new Response("forbidden\n", { status: 401, headers: h }); }
+      const status = await this.passStatus(req);
+      if (status !== 200) return new Response("forbidden\n", { status, headers: h });
       if (action === "pq" && req.method === "GET") {
         const q = [...(await st.list({ prefix: "p:" })).values()].filter(p => p.st === "q").sort((a, b) => a.t - b.t);
         // 日本語以外は確認しやすいように日本語訳を付ける（保存はしない）
@@ -696,7 +699,8 @@ export class Topic extends DurableObject {
     }
     // 運営：解説の依頼
     if (action === "aq" || action === "adone") {
-      if (!(await this.passOk(req))) { await new Promise(r => setTimeout(r, 800)); return J({ err: "forbidden" }, 401); }
+      const status = await this.passStatus(req);
+      if (status !== 200) return J({ err: "forbidden" }, status);
       if (action === "aq") { const m = await st.list({ prefix: "a:" }); return J([...m.values()].sort((a, b) => b.t - a.t).slice(0, 200)); }
       let b; try { b = JSON.parse(await req.text()); } catch (e) { return J({ err: "bad" }, 400); }
       const a = await st.get("a:" + String(b && b.id || "")); if (!a) return J({ err: "not found" }, 404);
@@ -793,12 +797,14 @@ export class Topic extends DurableObject {
     return new Response("ok\n", { headers: h });
   }
   async featList(req, h) {
-    if (!(await this.passOk(req))) { await new Promise(r => setTimeout(r, 800)); return new Response("forbidden\n", { status: 401, headers: h }); }
+    const status = await this.passStatus(req);
+    if (status !== 200) return new Response("forbidden\n", { status, headers: h });
     const m = await this.ctx.storage.list({ prefix: "fo:" });
     return new Response(JSON.stringify([...m.values()]), { headers: { ...h, "Content-Type": "application/json", "Cache-Control": "no-store" } });
   }
   async kifuDump(req, h, url) {
-    if (!(await this.passOk(req))) { await new Promise(r => setTimeout(r, 800)); return new Response("forbidden\n", { status: 401, headers: h }); }
+    const status = await this.passStatus(req);
+    if (status !== 200) return new Response("forbidden\n", { status, headers: h });
     this.sql.exec("CREATE TABLE IF NOT EXISTS g (k TEXT PRIMARY KEY, time INTEGER, body TEXT)");
     const since = Number(url.searchParams.get("since")) || 0, lim = Math.max(1, Math.min(5000, Number(url.searchParams.get("limit")) || 5000));
     const rows = this.sql.exec("SELECT time, body FROM g WHERE time >= ? ORDER BY time LIMIT ?", since, lim).toArray();
@@ -815,7 +821,8 @@ export class Topic extends DurableObject {
     const env = this.env, st = this.ctx.storage;
     const J = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { ...h, "Content-Type": "application/json", "Cache-Control": "no-store" } });
     if (req.method !== "POST") return J({ err: "method" }, 405);
-    if (!(await this.passOk(req))) { await new Promise(r => setTimeout(r, 800)); return J({ err: "forbidden" }, 401); }
+    const status = await this.passStatus(req);
+    if (status !== 200) return J({ err: "forbidden" }, status);
     const CID = env.YT_CLIENT_ID || "546032639682-l3ker4o3ste96b3nsk78gr6asutnl9ce.apps.googleusercontent.com";
     const RED = "https://bocchgame.com/yt/";
     if (!env.YT_CLIENT_SECRET) return J({ err: "not ready: YT_CLIENT_SECRET" }, 503);
@@ -886,17 +893,16 @@ export class Topic extends DurableObject {
     }
     return J({ err: "action" }, 404);
   }
-  async passOk(req) {
-    const got = req.headers.get("X-Pass") || "";
-    const dg = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(got)))].map(x => x.toString(16).padStart(2, "0")).join("");
-    return got.length >= 6 && (dg === STATS_HASH || (!!this.env.STATS_PASS && got === this.env.STATS_PASS));
+  async passStatus(req) {
+    // 設定があれば古い照合値は使わない。既存の平文設定も引き続き使える。
+    const expected = this.env.STATS_HASH ?? (this.env.STATS_PASS != null ? await digest(this.env.STATS_PASS) : STATS_HASH);
+    const status = await checkPass(this.ctx.storage, req, "stats", req.headers.get("X-Pass") || "", expected, "", 6);
+    if (status === 401) await new Promise(r => setTimeout(r, 800));
+    return status;
   }
   async statView(req, h) {
-    // パスワードそのものは置かず、SHA-256 の値だけを持つ（秘密 STATS_PASS があればそちらでも可）
-    const got = req.headers.get("X-Pass") || "";
-    const dg = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(got)))].map(x => x.toString(16).padStart(2, "0")).join("");
-    let same = got.length >= 6 && (dg === STATS_HASH || (!!this.env.STATS_PASS && got === this.env.STATS_PASS));
-    if (!same) { await new Promise(r => setTimeout(r, 800)); return new Response("forbidden\n", { status: 401, headers: h }); }
+    const status = await this.passStatus(req);
+    if (status !== 200) return new Response("forbidden\n", { status, headers: h });
     const st = this.ctx.storage;
     const tot = (await st.get("tot")) || {};
     const days = {}; for (const [k, v] of await st.list({ prefix: "day:", reverse: true, limit: 60 })) days[k.slice(4)] = v;
