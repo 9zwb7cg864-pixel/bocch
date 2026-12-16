@@ -218,7 +218,7 @@ async function sysmList(st, m, now) {   // 対象者の一覧（出した瞬間�
 const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
-const SRV_VER = "12/16-x15";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/17-x16";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -662,6 +662,110 @@ async function hkCheck(st, b, now) {
   if (!(await hit(code, pw, c))) { const n = (now - tries.t < 3600 ? tries.n : 0) + 1; await st.put("ct:" + code, { n, t: now }); await new Promise(r => setTimeout(r, 600)); return { res: [{ err: "wrong", why: "pw", left: Math.max(0, 10 - n) }, 401] }; }
   return { c, code };
 }
+// 課金と本人確認。通信・署名の検証は先に済ませ、ここでは保存先だけを読み書きする。
+const signedIn = (a, hh) => !!a && (a.sh === hh || (a.shs || []).includes(hh));
+const ageKnown = band => typeof band === "string" && Object.hasOwn(LIMIT, band);
+const paidBP = (a, sn) => a.bpu === sn || (a.log || []).some(x => x.pack === "bp960" && !x.rf && seaN(x.t) === sn);
+
+const bpKey = (id, sn) => "bpPaid:" + id + ":" + sn;
+const hasBP = async (st, a, sn) => paidBP(a, sn) || !!await st.get(bpKey(a.id, sn));
+
+// 履歴から押し出した取引と、古い保存で付与ごと消えた取引を区別する。
+// 残高が減っていても、使ったジェムまで再送で補充しない。
+async function appendPurchase(tx, a, item) {
+  const log = a.log || [];
+  if (log.length >= 100 && log[0].iap) {
+    const key = "e:iap:" + log[0].iap, receipt = await tx.get(key);
+    if (receipt?.id === a.id) await tx.put(key, { ...receipt, archived: 1 });
+  }
+  a.log = [...log.slice(-99), item];
+}
+
+// 購入の合図と、付与先・商品・実際に付けた内容を同時に残す。途中で失敗したら全部を取り消す。
+// 同じ購入の再送は、月をまたいでも元の結果を使う。保留は付与済みと区別し、再送で解除しない。
+async function settle(st, now, order) {
+  const { id, key, pack, tid, sb = false, sea = false, pass, live, hh } = order;
+  const P = SS_PACKS[pack], yen = sea ? Math.round(P.yen / 2) : P.yen;
+  const ek = "e:" + key, hk = "payhold:" + key;
+  return st.transaction(async tx => {
+    const a = await tx.get("a:" + id);
+    if (!a) return { err: tid ? "gone" : "no account", status: 404 };
+    if (tid && !signedIn(a, hh)) return { err: "auth", status: 401 };
+    const prev = await tx.get(ek);
+    // 旧版のウェブ購入は時刻だけ。契約開始の旧通知は通知番号でも記録していた。
+    if (!tid && (typeof prev === "number" || (!prev && order.oldKey && await tx.get("e:" + order.oldKey)))) return { dup: 1 };
+    if (prev && prev.id !== id) return { err: "account", status: 409 };
+    if (prev && prev.pack && (prev.pack !== pack || !!prev.sb !== sb || prev.yen !== yen || prev.sub !== pass?.sub ||
+        prev.gem !== P.gem || prev.bpu !== (P.bpu ? seaN(prev.t) : 0))) {
+      return { err: "mismatch", status: 409 };
+    }
+    if (prev && !tid) return { dup: 1 };
+    const held = await tx.get(hk);
+    if (held && held.id !== id) return { err: "account", status: 409 };
+    const rejected = why => ({ err: why, held: 1, status: why === "limit" ? 403 : 409 });
+    if (held) return rejected(held.why);
+
+    const log = a.log || [], entry = tid && log.find(x => x.iap === tid);
+    if (entry && (entry.pack !== pack || !!entry.sb !== sb || entry.yen !== yen || (prev && prev.t !== entry.t))) {
+      return { err: "mismatch", status: 409 };
+    }
+    const at = prev?.t || entry?.t || now, month = jstMon(at), sn = seaN(at);
+    const hold = async why => {
+      const item = { t: now, id, key, pack, yen, why, month, sn, sb: +sb, live: !!live, sub: pass?.sub };
+      await tx.put(hk, item);
+      a.payHold = [...(a.payHold || []), item].slice(-30);
+      await tx.put("a:" + id, a);
+      return rejected(why);
+    };
+    const receipt = { id, t: at, pack, yen, gem: P.gem, bpu: P.bpu ? sn : 0, sb: +sb, sub: pass?.sub };
+    if (entry && !prev?.pack) await tx.put(ek, receipt);
+    const counted = entry || prev?.archived;
+    if (P.bpu && sn !== seaN(now)) {
+      if (!counted) return hold("expired");
+      return { a, dup: 1 };   // 期限を過ぎた権利を今季に移さない
+    }
+    if (counted) {
+      if (P.bpu && a.bpu !== sn) {
+        a.bpu = sn;
+        await tx.put("a:" + id, a);
+      }
+      return { a, dup: 1 };
+    }
+    // 旧記録は {t,id} のみ。履歴が一周して判定できないものは手動照合に残す。
+    if (prev && !prev.pack && log.length >= 100 && log.some(x => x.t >= at)) {
+      if (P.bpu && a.bpu === sn) return { a, dup: 1 };
+      return hold("review");
+    }
+    if (P.bpu) {
+      const owner = await tx.get(bpKey(id, sn));
+      if ((owner && owner !== key) || paidBP(a, sn)) return hold("already");
+    }
+    if (pass && a.pass?.sub === pass.sub) return { dup: 1 };
+    const used = (a.mon && a.mon[month]) || 0;
+    if (!sb) {
+      if (!ageKnown(a.age)) return hold("age");
+      if (used + yen > LIMIT[a.age]) return hold("limit");
+      a.spent = (a.spent || 0) + yen;
+      a.mon = { ...a.mon, [month]: used + yen };
+    }
+    if (pass) {
+      a.pass = { sub: pass.sub, st: pass.st || "active", end: pass.end || now + 31 * 86400, cancel: !!pass.cancel, sea };
+      await tx.put("s:" + pass.sub, id);
+    } else {
+      a.gem = (a.gem | 0) + P.gem;
+      if (P.bpu) {
+        a.bpu = sn;
+        await tx.put(bpKey(id, sn), key);
+      }
+      const source = tid ? { iap: tid, sb: +sb } : { sea: +sea, ev: key };
+      await appendPurchase(tx, a, { t: at, pack, yen, ...source, live: !!live });
+    }
+    await tx.put(ek, receipt);
+    await tx.put("a:" + id, a);
+    return { a, repaired: !!prev };
+  });
+}
+
 export async function ssAcct(obj, req, h, action, now) {
   let id = "", b = null, B = null;
   if (req.method === "POST" && LG_ACT.has(action)) { try { const t = await req.clone().text(); if (t.length <= 70000) { b = JSON.parse(t || "{}"); id = String((b && b.id) || "").slice(0, 20); if (id) B = await obj.ctx.storage.get("a:" + id); } } catch (e) {} }
@@ -953,7 +1057,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       const L = (await st.get("lg:" + id)) || { e: [] }, gens = [];
       for (const pf of ["hd:" + id + ":", "pw:" + id + ":"]) { const m = await st.list({ prefix: pf, limit: 50 }); for (const [k, v] of m) gens.push({ k: k.slice(0, 2), n: k.slice(pf.length), t: v.t | 0, pt: v.pt | 0, pd: v.pd || "", by: v.by || "", s: lgSum(v.p) }); }
       gens.sort((x, y) => y.t - x.t);
-      return J({ id, nm: t.nm || "", made: t.t || 0, gem: t.gem | 0, spent: t.spent | 0, buys: (t.log || []).slice(-30), glog: (t.glog || []).slice(-30), adj: t.adj || [], cur: lgSum(t.p), e: (L.e || []).slice().reverse(), gens });
+      return J({ id, nm: t.nm || "", made: t.t || 0, gem: t.gem | 0, spent: t.spent | 0, buys: (t.log || []).slice(-30), held: t.payHold || [], glog: (t.glog || []).slice(-30), adj: t.adj || [], cur: lgSum(t.p), e: (L.e || []).slice().reverse(), gens });
     }
     if (action === "rpl") return J({ list: (await bugList(st)).slice(0, 300) });
     if (action === "svyl") { const m = await st.list({ prefix: "svy:", limit: 5000 }); return J({ list: [...m.values()].sort((x, y) => y.t - x.t) }); }   // 持ち主：アンケートの答え   // 持ち主：不具合の報告の一覧
@@ -1048,10 +1152,13 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     if (action === "ocode") {
       const t = await st.get("a:" + String(b.id || "")); if (!t) return J({ err: "none" }, 404);
       const pw = String(b.pw || ""); if (pw.length < 4 || pw.length > 32) return J({ err: "pw" }, 400);
-      if (t.code) await st.delete("c:" + t.code);
       let code; do { code = rnd(10, CODE_A); } while (await st.get("c:" + code));
-      await st.put("c:" + code, { id: t.id, ph: await sha(code + ":" + hkPwN(pw)), t: now });
-      t.code = code; await st.put("a:" + t.id, t);
+      const ph = await sha(code + ":" + hkPwN(pw)), current = await st.get("a:" + t.id);
+      if (!current) return J({ err: "none" }, 404);
+      if (current.code !== t.code || await st.get("c:" + code)) return J({ err: "changed" }, 409);
+      if (current.code) await st.delete("c:" + current.code);
+      await st.put("c:" + code, { id: current.id, ph, t: now });
+      current.code = code; await st.put("a:" + current.id, current);
       return J({ code, id: t.id });
     }
     if (b.newd) {   // 持ち主：日ごと（日本時間）に作られたアカウントの数＝新しく来た人の数
@@ -1210,13 +1317,13 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const clean = (v, n) => String(v || "").replace(/[\u0000-\u0008\u000b-\u001f<>]/g, "").trim().slice(0, n);
     const IDEA_END = Date.parse("2026-12-14T23:59:59+09:00") / 1000;   // 新キャラ案の締切。ゲームの帯（NC_END）と同じ時刻
     if (action === "ileft") {
-      const ac = await st.get("a:" + String(b.id || "").slice(0, 20));
-      { const hh = await sha(String(b.sec || "")); if (!ac || (ac.sh !== hh && !(ac.shs || []).includes(hh))) return J({ err: "auth" }, 401); }   // 引き継ぎ・Googleログインで足した鍵も通す
+      const hh = await sha(String(b.sec || "")), ac = await st.get("a:" + String(b.id || "").slice(0, 20));
+      if (!signedIn(ac, hh)) return J({ err: "auth" }, 401);
       return J({ left: now > IDEA_END ? 0 : Math.max(0, 2 - (ac.idn | 0)), fid: ac.ifid || "", closed: now > IDEA_END ? 1 : 0 });
     }
     if (action === "ifid") {   // 案を送った人のフレンドID（採用のプレゼントを届ける先）。あとからでも登録・変更できる
-      const ac = await st.get("a:" + String(b.id || "").slice(0, 20));
-      { const hh = await sha(String(b.sec || "")); if (!ac || (ac.sh !== hh && !(ac.shs || []).includes(hh))) return J({ err: "auth" }, 401); }   // 引き継ぎ・Googleログインで足した鍵も通す
+      const hh = await sha(String(b.sec || "")), ac = await st.get("a:" + String(b.id || "").slice(0, 20));
+      if (!signedIn(ac, hh)) return J({ err: "auth" }, 401);
       const fid = String(b.fid || "").replace(/\D/g, ""); if (fid.length !== 8) return J({ err: "fid" }, 400);
       ac.ifid = fid; await st.put("a:" + ac.id, ac);
       if (ac.idn | 0) { const m = await st.list({ prefix: "idea:" }); for (const [k, v] of m) if (v.by === ac.id && v.fid !== fid) { v.fid = fid; await st.put(k, v); } }
@@ -1226,8 +1333,8 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       if (now > IDEA_END) return J({ err: "closed" }, 410);   // 締切（12月14日 23:59 日本時間）を過ぎた案は受け付けない
       const nm = clean(b.nm, 20), look = clean(b.look, 200), ab = clean(b.ab, 900);
       if (!nm || !look || !ab) return J({ err: "empty" }, 400);
-      const ac = await st.get("a:" + String(b.id || "").slice(0, 20));
-      { const hh = await sha(String(b.sec || "")); if (!ac || (ac.sh !== hh && !(ac.shs || []).includes(hh))) return J({ err: "auth" }, 401); }   // 引き継ぎ・Googleログインで足した鍵も通す
+      const hh = await sha(String(b.sec || "")), ac = await st.get("a:" + String(b.id || "").slice(0, 20));
+      if (!signedIn(ac, hh)) return J({ err: "auth" }, 401);
       if (ac.il && ac.il.nm === nm && now - ac.il.t < 300000) return J({ ok: 1, left: Math.max(0, 2 - (ac.idn | 0)) });   // 同じ案の送り直し（返事が遅れて再送された）は1回分として扱う
       if ((ac.idn | 0) >= 2) return J({ err: "max" }, 409);
       const ip = req.headers.get("CF-Connecting-IP") || "x", hk = "ir:" + ip + ":" + Math.floor(now / 3600), hn = (await st.get(hk)) | 0;
@@ -1273,48 +1380,56 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   if (action === "gx") { const cred = await gCode(b.code, b.ver); return cred ? J({ cred }) : J({ err: "gbad" }, 401); }   // アプリの Google ログイン：合図を証明に換えて返す（つなぐのは gauth）
   if (action === "glogin") {
     const sub = await gSub(b.cred); if (!sub) return J({ err: "gbad" }, 401);
+    const sec = rnd(24, ID_A + "ABCDEFGHJKLMNPQRSTUVWXYZ"), hash = await sha(sec);
     const id = await st.get("g:" + sub); if (!id) return J({ err: "none" }, 404);
     const a = await st.get("a:" + id); if (!a) return J({ err: "gone" }, 404);
-    const sec = rnd(24, ID_A + "ABCDEFGHJKLMNPQRSTUVWXYZ");
-    a.shs = [...(a.shs || []), await sha(sec)].slice(-120); await st.put("a:" + a.id, a);
+    a.shs = [...(a.shs || []), hash].slice(-120); await st.put("a:" + a.id, a);
     return J({ id: a.id, sec, ...view(a, now, CC) });
   }
   if (action === "take") {
     const k = await hkCheck(st, b, now); if (k.res) return J(k.res[0], k.res[1]);
-    const c = k.c, code = k.code;
+    const sec = rnd(24, ID_A + "ABCDEFGHJKLMNPQRSTUVWXYZ"), hash = await sha(sec);
+    const code = k.code, c = await st.get("c:" + code);
+    if (!c || c.id !== k.c.id || c.ph !== k.c.ph) return J({ err: "wrong" }, 401);
     const a = await st.get("a:" + c.id); if (!a) return J({ err: "gone" }, 404);
-    const sec = rnd(24, ID_A + "ABCDEFGHJKLMNPQRSTUVWXYZ");
-    a.shs = [...(a.shs || []), await sha(sec)].slice(-120); await st.put("a:" + a.id, a);
+    a.shs = [...(a.shs || []), hash].slice(-120); await st.put("a:" + a.id, a);
     await st.delete("ct:" + code);
     return J({ id: a.id, sec, ...view(a, now, CC) });
   }
   if (action === "credit") {
     // 中継の中（Stripe の知らせを確かめた側）からだけ。合図は知らせの署名の鍵
     if (!env.STRIPE_WEBHOOK_SECRET || req.headers.get("X-In") !== env.STRIPE_WEBHOOK_SECRET) return J({ err: "forbidden" }, 403);
-    const a = await st.get("a:" + String(b.id || "")); if (!a) return J({ err: "no account" }, 404);
-    if (b.ev) { if (await st.get("e:" + b.ev)) return J({ ok: 1, dup: 1 }); await st.put("e:" + b.ev, now); }
-    if (b.pack && SS_PACKS[b.pack] && !SS_PACKS[b.pack].sub) {
-      const P = SS_PACKS[b.pack], yen = b.sea ? Math.round(P.yen / 2) : P.yen; a.gem = (a.gem | 0) + P.gem; a.spent = (a.spent | 0) + yen; if (P.bpu) a.bpu = seaN(now);   // バトルパスのアップグレード（そのシーズンだけ）
-      const m = jstMon(now); a.mon = { [m]: ((a.mon && a.mon[m]) | 0) + yen };
-      (a.log = a.log || []).push({ t: now, pack: b.pack, yen, sea: b.sea ? 1 : 0, live: !!b.live }); a.log = a.log.slice(-100);
+    const id = String(b.id || ""), pass = b.pass;
+    if (pass && !b.pay && !b.pack) {   // 契約の状態変更だけ。購入としては数えない
+      if (!pass.sub) return J({ err: "bad" }, 400);
+      const a = await st.get("a:" + id);
+      if (!a) return J({ err: "no account" }, 404);
+      if (a.pass?.sub !== pass.sub) return J({ ok: 1, skip: 1 });
+      a.pass = { ...a.pass, st: pass.st || a.pass.st, end: pass.end || a.pass.end, cancel: !!pass.cancel };
+      await st.put("a:" + id, a);
+      return J({ ok: 1 });
     }
-    if (b.pass) {
-      const old = a.pass || {}, first = !old.sub;
-      const sea = b.sea != null ? !!b.sea : !!old.sea;
-      a.pass = { sub: b.pass.sub || old.sub, st: b.pass.st || "active", end: b.pass.end || old.end || now + 31 * 86400, cancel: !!b.pass.cancel, sea };
-      if (b.pay) { const y = sea ? 240 : 480; a.spent = (a.spent | 0) + y; const m = jstMon(now); a.mon = { [m]: ((a.mon && a.mon[m]) | 0) + y }; }
-      if (first && a.pass.sub) await st.put("s:" + a.pass.sub, a.id);
-    }
-    await st.put("a:" + a.id, a);
-    return J({ ok: 1 });
+    const pack = pass ? "pass" : b.pack;
+    if (!b.ev || !Object.hasOwn(SS_PACKS, pack) || (pass ? !pass.sub || b.pack : SS_PACKS[pack].sub)) return J({ err: "bad" }, 400);
+    const result = await settle(st, now, { id, key: b.ev, oldKey: b.oldEv, pack, pass, sea: !!b.sea, live: !!b.live });
+    if (result.err) return J(result, result.status);
+    return J({ ok: 1, dup: result.dup });
   }
   if (action === "rfn") {   // 半額の値段を対象外の国のカードで払った → ジェムは渡さず保留。持ち主が確かめて返金する
     if (!env.STRIPE_WEBHOOK_SECRET || req.headers.get("X-In") !== env.STRIPE_WEBHOOK_SECRET) return J({ err: "forbidden" }, 403);
-    const a = await st.get("a:" + String(b.id || "")); if (!a) return J({ err: "no account" }, 404);
-    a.rfn = now; (a.log = a.log || []).push({ t: now, rf: String(b.cc || "?"), pack: String(b.pack || "") }); a.log = a.log.slice(-100);
-    await st.put("a:" + a.id, a);
-    const L = (await st.get("seahold")) || []; L.push({ t: now, id: a.id, cc: String(b.cc || "?"), pack: String(b.pack || ""), ch: String(b.ch || ""), sub: String(b.sub || ""), live: !!b.live });
-    await st.put("seahold", L.slice(-200)); return J({ ok: 1 });
+    const saved = await st.transaction(async tx => {
+      const a = await tx.get("a:" + String(b.id || "")); if (!a) return false;
+      const cc = String(b.cc || "?"), pack = String(b.pack || ""), ch = String(b.ch || "");
+      const L = (await tx.get("seahold")) || [];
+      if (ch && L.some(x => x.ch === ch && x.id === a.id)) return true;
+      a.rfn = now;
+      await appendPurchase(tx, a, { t: now, rf: cc, pack });
+      await tx.put("a:" + a.id, a);
+      L.push({ t: now, id: a.id, cc, pack, ch, sub: String(b.sub || ""), live: !!b.live });
+      await tx.put("seahold", L.slice(-200));
+      return true;
+    });
+    return saved ? J({ ok: 1 }) : J({ err: "no account" }, 404);
   }
   if (action === "ocll" || action === "ocln") {   // 持ち主：クランの一覧／クランの名前を運営が変える（不適切な名前の対応）
     const cd = String(b.code || "").trim().toLowerCase(), d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ss-owner:" + cd));
@@ -1352,8 +1467,11 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
 
   // ここから下は本人（id と sec が合う）だけ
   const hh = await sha(String(b.sec || ""));   // 鍵の計算を先にする（アカウントを読んだ後に待ちが入ると、その間に別の処理が書いたレートなどを古い中身で上書きしてしまう）
-  const a = await st.get("a:" + String(b.id || "").slice(0, 20));
-  if (!a || (a.sh !== hh && !(a.shs || []).includes(hh))) { await new Promise(r => setTimeout(r, 300)); return J({ err: "auth" }, 401); }
+  const accountKey = "a:" + String(b.id || "").slice(0, 20);
+  let a = await st.get(accountKey);
+  // 外部の返事を待つ間に購入・連携解除・削除があり得る。保存前に本人確認もやり直す。
+  const reloadAccount = async () => { a = await st.get(accountKey); return signedIn(a, hh); };
+  if (!signedIn(a, hh)) { await new Promise(r => setTimeout(r, 300)); return J({ err: "auth" }, 401); }
   if (a.ban && BAN_NO.has(action)) return J({ err: "ban" }, 403);   // 停止したアカウント（持ち主の oban）：保存・ランダム対戦のレート・ごほうびの受け取り・ガチャを受け付けない（読み込み・購入・アカウント削除はできる）
   const put = async () => { await st.put("a:" + a.id, a); return J(view(a, now, CC)); };
   const day = jstDay(now);
@@ -1426,6 +1544,8 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   if (action === "gauth" || action === "aauth") {   // Googleでログイン／Appleでサインイン（1つのボタン）：まだなら今のデータをつなぐ／ほかのデータがつながっていれば、それを渡す（force で今のデータにつなぎ直す）。どちらのデータも消さない
     const K = action === "aauth" ? "ap" : "g";
     const sub = K === "ap" ? await apSub(b.cred) : await gSub(b.cred); if (!sub) return J({ err: "gbad" }, 401);
+    const sec = rnd(24, ID_A + "ABCDEFGHJKLMNPQRSTUVWXYZ"), hash = await sha(sec);
+    if (!await reloadAccount()) return J({ err: "auth" }, 401);
     const cur = await st.get(K + ":" + sub);
     if (!cur || cur === a.id || b.force) {
       if (cur && cur !== a.id) { const o = await st.get("a:" + cur); if (o && o[K] === sub) { delete o[K]; await st.put("a:" + o.id, o); } }
@@ -1433,12 +1553,12 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       await st.put(K + ":" + sub, a.id); a[K] = sub; await st.put("a:" + a.id, a); return J({ linked: 1, same: cur === a.id ? 1 : 0, ...view(a, now, CC) });
     }
     const o = await st.get("a:" + cur); if (!o) { await st.put(K + ":" + sub, a.id); a[K] = sub; await st.put("a:" + a.id, a); return J({ linked: 1, ...view(a, now, CC) }); }
-    const sec = rnd(24, ID_A + "ABCDEFGHJKLMNPQRSTUVWXYZ");
-    o.shs = [...(o.shs || []), await sha(sec)].slice(-120); await st.put("a:" + o.id, o);
+    o.shs = [...(o.shs || []), hash].slice(-120); await st.put("a:" + o.id, o);
     return J({ load: 1, id: o.id, sec, ...view(o, now, CC) });
   }
   if (action === "glink") {
     const sub = await gSub(b.cred); if (!sub) return J({ err: "gbad" }, 401);
+    if (!await reloadAccount()) return J({ err: "auth" }, 401);
     const cur = await st.get("g:" + sub); if (cur && cur !== a.id) return J({ err: "taken" }, 409);   // その Google アカウントは、ほかのデータにひもづいている
     if (a.g && a.g !== sub) await st.delete("g:" + a.g);
     await st.put("g:" + sub, a.id); a.g = sub; await st.put("a:" + a.id, a); return J(view(a, now, CC));
@@ -1568,9 +1688,14 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   if (action === "code") {
     const pw = String(b.pw || ""); if (pw.length < 4 || pw.length > 32) return J({ err: "pw" }, 400);
     // 12/15：前は押すたびに新しいコードになり、前のコードは使えなくなった（メモした古いコードを入れて「違います」になる人がいた）。同じアカウントのコードは変えず、合言葉だけ新しくする
-    const old = a.code ? await st.get("c:" + a.code) : null;
-    let code = old && old.id === a.id ? a.code : ""; if (!code) { if (a.code) await st.delete("c:" + a.code); do { code = rnd(10, CODE_A); } while (await st.get("c:" + code)); }
-    await st.put("c:" + code, { id: a.id, ph: await sha(code + ":" + hkPwN(pw)), t: now, t0: (old && old.id === a.id && (old.t0 || old.t)) || now });
+    const before = a.code, old = before ? await st.get("c:" + before) : null;
+    let code = old && old.id === a.id ? before : "";
+    if (!code) { do { code = rnd(10, CODE_A); } while (await st.get("c:" + code)); }
+    const ph = await sha(code + ":" + hkPwN(pw));
+    if (!await reloadAccount()) return J({ err: "auth" }, 401);
+    const cur = await st.get("c:" + code);
+    if (a.code !== before || (code === before ? cur?.id !== a.id || cur.ph !== old.ph : !!cur)) return J({ err: "changed" }, 409);
+    await st.put("c:" + code, { id: a.id, ph, t: now, t0: cur?.t0 || cur?.t || now });
     await st.delete("ct:" + code);   // 本人が合言葉を決め直したら、合わなかった数も消す（忘れて止まった人が、決め直してすぐ進める）
     a.code = code; await st.put("a:" + a.id, a);
     return J({ code });
@@ -1582,7 +1707,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   }
   if (action === "age") {
     if (a.age) return J(view(a, now, CC));
-    if (!LIMIT[b.band]) return J({ err: "bad" }, 400);
+    if (!ageKnown(b.band)) return J({ err: "bad" }, 400);
     a.age = b.band; return put();
   }
   // adgo：広告を見る前に呼ぶ。今日の残りがあれば、この1回のための合い札（n）を渡す。見終わった知らせ（adssv）に同じ合い札が付いていた時だけ足す
@@ -1597,10 +1722,10 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   if (action === "iapchk") {
     const pk = String(b.pack || ""), P = SS_PACKS[pk];
     if (!P || P.sub || !Object.values(SS_IAP).includes(pk)) return J({ err: "not ready" }, 503);
-    if (!a.age) return J({ err: "age" }, 400);
+    if (!ageKnown(a.age)) return J({ err: "age" }, 400);
     const used = (a.mon && a.mon[jstMon(now)]) | 0;
     if (used + P.yen > LIMIT[a.age]) return J({ err: "limit", left: Math.max(0, LIMIT[a.age] - used) }, 403);
-    if (P.bpu && a.bpu === seaN(now)) return J({ err: "already" }, 409);
+    if (P.bpu && await hasBP(st, a, seaN(now))) return J({ err: "already" }, 409);
     return J({ ok: 1 });
   }
   // iap：アプリから届いた購入の証明を確かめて、ジェム（またはパスのアップグレード）を付ける。同じ購入は 1 回だけ。足すだけで、ほかの中身は変えない
@@ -1610,14 +1735,13 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const pk = SS_IAP[String(t.productId || "")], P = pk && SS_PACKS[pk], tid = String(t.transactionId || "");
     if (!P || !tid) return J({ err: "product" }, 400);
     if (t.revocationDate) return J({ err: "revoked" }, 400);
-    const ek = "e:iap:" + tid, A = await st.get("a:" + a.id);   // 確かめる間に変わっているかもしれないので、読み直してから足す
-    if (!A) return J({ err: "gone" }, 404);
-    if (await st.get(ek)) return J({ ...view(A, now, CC), iap: 1, dup: 1 });
-    const sb = t.environment !== "Production";   // 審査・TestFlight の試し買い（お金は動かない）
-    A.gem = (A.gem | 0) + P.gem; if (P.bpu) A.bpu = seaN(now);
-    if (!sb) { A.spent = (A.spent | 0) + P.yen; const m = jstMon(now); A.mon = { [m]: ((A.mon && A.mon[m]) | 0) + P.yen }; }
-    (A.log = A.log || []).push({ t: now, pack: pk, yen: P.yen, iap: tid, sb: sb ? 1 : 0, live: !sb }); A.log = A.log.slice(-100);
-    await st.put(ek, { t: now, id: A.id }); await st.put("a:" + A.id, A);
+    if (t.environment !== "Production" && t.environment !== "Sandbox") return J({ err: "verify" }, 400);
+    const sb = t.environment === "Sandbox";   // 審査・試し買いも付与し、印を残す。課金額には含めない
+    const result = await settle(st, now, { id: a.id, key: "iap:" + tid, pack: pk, tid, sb, live: !sb, hh });
+    // 旧版は id があるだけで取引を終了する。別人・保留・照合失敗には付けない。
+    if (result.err) return J(result, result.status);
+    const A = result.a;
+    if (result.dup || result.repaired) return J({ ...view(A, now, CC), iap: 1, dup: 1, repaired: result.repaired ? 1 : 0 });
     // 持ち主の「課金の一覧」ページ用の記録（新しい順ではなく、起きた順に足す。最新 500 件）。記録に失敗しても購入の処理には影響しない
     try {
       const L = (await st.get("iaplog")) || [];
@@ -2025,12 +2149,12 @@ await dropReq(a.clq, t.id);
   if (action === "link") {
     const pk = String(b.pack || ""), P = SS_PACKS[pk];
     if (!P || !SS_LINKS[pk] || NO_SELL.includes(CC)) return J({ err: "not ready" }, 503);
-    if (!a.age) return J({ err: "age" }, 400);
+    if (!ageKnown(a.age)) return J({ err: "age" }, 400);
     const sea = seaOn(CC) && SS_SEA[pk], yen = sea ? Math.round(P.yen / 2) : P.yen;
     const used = (a.mon && a.mon[jstMon(now)]) | 0;
     if (used + yen > LIMIT[a.age]) return J({ err: "limit", left: Math.max(0, LIMIT[a.age] - used) }, 403);
     if (P.sub && a.pass && a.pass.end > now && a.pass.st !== "canceled") return J({ err: "already" }, 409);
-    if (P.bpu && a.bpu === seaN(now)) return J({ err: "already" }, 409);
+    if (P.bpu && await hasBP(st, a, seaN(now))) return J({ err: "already" }, 409);
     return J({ url: (sea || SS_LINKS[pk]) + "?client_reference_id=" + a.id });
   }
   if (action === "buy") {
@@ -2105,6 +2229,11 @@ await dropReq(a.clq, t.id);
     } catch (e) { return J({ err: "xdown" }, 503); }
     const text = html.replace(/<[^>]+>/g, " ").toUpperCase();
     if (!text.includes(xCode(a.id))) return J({ err: "nocode" }, 400);
+    if (!await reloadAccount()) return J({ err: "auth" }, 401);
+    if (a.ban) return J({ err: "ban" }, 403);
+    if (a.xg) return J({ err: "done", ...view(a, now, CC) }, 409);
+    if ((a.chars || []).includes("frank")) return J({ err: "have", ...view(a, now, CC) }, 409);
+    if (await st.get(sk)) return J({ err: "used" }, 409);
     await st.put(sk, { id: a.id, t: now });
     a.xg = 1; a.xurl = m[0]; (a.chars = a.chars || []).push("frank");
     return put();
