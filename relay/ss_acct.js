@@ -899,7 +899,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const d0 = jstDay(now), d1 = jstDay(now - 86400), f = m => Object.entries(m || {}).map(([k, v]) => ({ k, ...v })).sort((x, y) => y.n - x.n);
     return J({ today: f(await st.get("sus:" + d0)), yday: f(await st.get("sus:" + d1)), ff: { today: (await st.get("ffs:" + d0)) || {}, yday: (await st.get("ffs:" + d1)) || {} }, sv: SRV_VER });
   }
-  if (action === "ofind" || action === "ocode" || action === "oadj" || action === "olv" || action === "odfl" || action === "ogd" || action === "oban" || action === "ogear" || action === "obk" || action === "olg" || action === "obps" || action === "rpl" || action === "rpimg" || action === "rpst" || action === "svyl") {   // 持ち主：アカウントを名前で探す／そのアカウントの引き継ぎコードを作る（本人確認はDMで持ち主がする）
+  if (action === "ofind" || action === "ocode" || action === "oadj" || action === "olv" || action === "odfl" || action === "ogd" || action === "oban" || action === "ogear" || action === "obk" || action === "olg" || action === "obps" || action === "odqfix" || action === "rpl" || action === "rpimg" || action === "rpst" || action === "svyl") {   // 持ち主：アカウントを名前で探す／そのアカウントの引き継ぎコードを作る（本人確認はDMで持ち主がする）
     const c = String(b.code || "").trim().toLowerCase(), d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ss-owner:" + c));
     if (!c || [...new Uint8Array(d)].map(x => x.toString(16).padStart(2, "0")).join("") !== MAIL_OWNH) { await new Promise(r => setTimeout(r, 300)); return J({ err: "auth" }, 401); }
     if (action === "oban") {   // 持ち主：アカウントを停止する { id, on: 1, why } ／ 解く { id, on: 0 }。停止の時はランキングからも外す
@@ -1034,6 +1034,42 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       out.give = gv;
       (t.adj = t.adj || []).push({ t: now, lv, gem: out.gemSkip ? 0 : gem, bp: bpT, rt: rtD, give: gv.join(" "), why: String(b.why || "").slice(0, 60) }); t.adj = t.adj.slice(-20);
       await st.put("a:" + t.id, t); return J({ ok: 1, id: t.id, lv0: out.lv0, lv, gem: t.gem, give: out.give, bp0: out.bp0, bp: out.bp, rt0: out.rt0, rt: out.rt, gemSkip: out.gemSkip });
+    }
+    if (action === "odqfix") {   // 持ち主（12/17）：ダブルスのランダムの「もう一度」（2試合目から）で、相手の2人が抜けていて相手の席がCPUだったのに、片方のチームの「負けた」だけで決まった試合のレートを戻す
+      // dry:1＝見積もりだけ。mode "both"＝負けにされた側に戻し、抜けていた側に入った勝ちとレートも引く／"lose"＝負けにされた側だけ。ids を付けると、その人だけを動かす
+      // 1回で dqx: を start のあとから300件まで読み、next で続ける。戻した人は試合の記録の rvd に印を付けて、2回は戻さない。このシーズンの試合だけ
+      const mode = b.mode === "lose" ? "lose" : "both", dry = !!b.dry, only = Array.isArray(b.ids) ? new Set(b.ids.map(x => String(x).replace(/[^A-Za-z0-9]/g, "").slice(0, 20))) : null, sea = seaN(now);
+      const m = await st.list({ prefix: "dqx:", startAfter: b.start ? String(b.start) : undefined, limit: 300 });
+      const adj = {}, todo = [];
+      let last = "";
+      for (const [k, x] of m) {
+        last = k;
+        if (!/r\d+$/.test(k) || !x || !x.done || !x.one || x.bad || x.void || !x.d || seaN(x.t) !== sea) continue;
+        const sides = ["A", "B"].filter(sd => (x[sd] || []).some(i => x.rp && x.rp[i] != null)); if (sides.length !== 1) continue;
+        const me = x[sides[0]], foe = sides[0] === "A" ? x.B : x.A; if (!me.some(i => (x.d[i] | 0) < 0)) continue;
+        const rvd = x.rvd || {}, mv = [];
+        for (const i of me) if ((x.d[i] | 0) < 0) mv.push([i, -x.d[i], 0, -1]);
+        if (mode === "both") for (const i of foe) if ((x.d[i] | 0) > 0) mv.push([i, -x.d[i], -1, 0]);
+        const go = mv.filter(([i]) => !rvd[i] && (!only || only.has(i))); if (!go.length) continue;
+        todo.push([k, x, go.map(([i]) => i)]);
+        for (const [i, dr, dw, dl] of go) { const o = adj[i] = adj[i] || { drt: 0, drw: 0, drl: 0 }; o.drt += dr; o.drw += dw; o.drl += dl; }
+      }
+      const out = [];
+      if (!dry && todo.length) {
+        const lk = "lbd:" + sea, lb = (await st.get(lk)) || {};
+        for (const [k, x, ids] of todo) { x.rvd = x.rvd || {}; for (const i of ids) x.rvd[i] = now; await st.put(k, x); }
+        for (const [i, v] of Object.entries(adj)) {
+          const o = await st.get("a:" + i); if (!o) continue; season(o, now);
+          const before = [o.drt || RT0, o.drw | 0, o.drl | 0];
+          o.drt = Math.max(0, before[0] + v.drt); o.drw = Math.max(0, before[1] + v.drw); o.drl = Math.max(0, before[2] + v.drl);
+          (o.adj = o.adj || []).push({ t: now, drt: v.drt, drw: v.drw, drl: v.drl, why: "odqfix " + mode }); o.adj = o.adj.slice(-20);
+          await st.put("a:" + i, o); if (lb[i]) lb[i] = [o.drt, o.nm || "", o.ch || "", o.drw | 0, o.drl | 0];
+          out.push([i, o.nm || "", before, [o.drt, o.drw, o.drl]]);
+        }
+        await st.put(lk, lb);
+      }
+      const sum = Object.values(adj).reduce((s0, v) => (s0.up += v.drt > 0 ? v.drt : 0, s0.down += v.drt < 0 ? -v.drt : 0, s0), { up: 0, down: 0 });
+      return J({ n: m.size, games: todo.length, people: Object.keys(adj).length, sum, dry: dry ? 1 : 0, adj: dry ? adj : undefined, done: dry ? undefined : out, next: m.size === 300 ? last : "" });
     }
     if (action === "oadj") {   // 持ち主：レート・勝ち数・負け数を足し引きする（切断の判定まちがいの補填など）。ランキングの表にも反映
       const t = await st.get("a:" + String(b.id || "")); if (!t) return J({ err: "none" }, 404);
