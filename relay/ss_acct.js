@@ -218,7 +218,7 @@ async function sysmList(st, m, now) {   // 対象者の一覧（出した瞬間�
 const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
-const SRV_VER = "12/16-x16";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/17-f1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -392,17 +392,30 @@ function prof3(S, L, B) {
   }
   return R;
 }
-function frJoin(out, sP, lP) {   // フレンド：両方を合わせる（外した人 ss-frdel は除く）。申請中の印は、どちらかで承認ずみなら承認ずみ
+function frJoin(out, sP, lP, bP, full) {   // フレンド：両方を合わせる（外した人 ss-frdel は除く）。申請中の印は、どちらかで承認ずみなら承認ずみ
   const P_ = v => { try { const x = JSON.parse(v); return Array.isArray(x) ? x : []; } catch (e) { return []; } };
-  const del = new Set([...P_(lP["ss-frdel"]), ...P_(sP["ss-frdel"])].map(String));
-  if (del.size) out["ss-frdel"] = JSON.stringify([...del].slice(-300));
+  const ids = L => L.map(x => String(x && typeof x === "object" ? x.id : x));
+  const sD = ids(P_(sP["ss-frdel"])), lD = ids(P_(lP["ss-frdel"])), del = new Set([...lD, ...sD]);
+  // 2026-12-16：外した人を足し直すと、サーバーの「外した人」に残っているせいで保存のたびに消され、「ほかの端末のデータと合わせました」が出ていた。
+  // 土台（bP）と比べて、この端末で「外した人」から抜いた人（＝足し直した人）は、サーバーの一覧に残っていても外さない。
+  // full（新しい版の端末）：この端末が土台から持っているだけの古い印（ほかの端末で足し直された人）も外さない（前の版の端末は、読み込んだ時に手元の印と合わせ直すので、くり返しを防ぐため入れない）
+  let gone = new Set(), lQs = new Set(ids(P_(lP["ss-frq"]))), bQ = new Set();
+  if (bP) {
+    const bD = new Set(ids(P_(bP["ss-frdel"]))), lDs = new Set(lD), sDs = new Set(sD), lF = new Set(ids(P_(lP["ss-friends"])));
+    for (const id of bD) if (!lDs.has(id) && lF.has(id)) del.delete(id);
+    if (full) for (const id of lD) if (bD.has(id) && !sDs.has(id)) del.delete(id);
+    bQ = new Set(ids(P_(bP["ss-frq"]))); gone = new Set([...bQ].filter(id => !lQs.has(id)));   // この端末で断った・承認した申請
+  }
+  if (del.size || sP["ss-frdel"] != null || lP["ss-frdel"] != null) out["ss-frdel"] = JSON.stringify([...del].slice(-300));
   const F = new Map();
   for (const f of [...P_(lP["ss-friends"]), ...P_(sP["ss-friends"])]) { if (!f || !/^\d{8}$/.test(String(f.id)) || del.has(String(f.id))) continue; const g = F.get(f.id); if (!g) F.set(f.id, Object.assign({}, f)); else if (g.p && !f.p) { delete g.p; if (f.n) g.n = f.n; } }
   if (F.size || lP["ss-friends"] != null || sP["ss-friends"] != null) out["ss-friends"] = JSON.stringify([...F.values()].slice(0, 300));
-  const Q = new Map(); for (const q of [...P_(lP["ss-frq"]), ...P_(sP["ss-frq"])]) if (q && /^\d{8}$/.test(String(q.id)) && !F.has(q.id) && !del.has(String(q.id))) Q.set(q.id, q);
+  // 申請：この端末で断った申請は、サーバーの一覧に残っていても戻さない（前は断るたびに戻り、「合わせました」が出ていた）。full の時は、土台から持っているだけの古い申請も戻さない
+  const sQs = new Set(ids(P_(sP["ss-frq"]))), Q = new Map();
+  for (const q of [...P_(lP["ss-frq"]), ...P_(sP["ss-frq"])]) { if (!q || !/^\d{8}$/.test(String(q.id)) || F.has(q.id) || del.has(String(q.id)) || gone.has(String(q.id))) continue; if (full && bQ.has(String(q.id)) && lQs.has(String(q.id)) && !sQs.has(String(q.id))) continue; if (!Q.has(q.id)) Q.set(q.id, q); }
   if (Q.size || lP["ss-frq"] != null || sP["ss-frq"] != null) out["ss-frq"] = JSON.stringify([...Q.values()].slice(-30));
 }
-function ssMerge3(sP, lP, bP) {   // sP＝今のサーバー、lP＝届いた保存、bP＝その端末の土台。どれも {キー: 文字列}
+function ssMerge3(sP, lP, bP, full) {   // sP＝今のサーバー、lP＝届いた保存、bP＝その端末の土台。どれも {キー: 文字列}。full＝フレンドの印を土台と比べて合わせる新しい版の端末
   sP = sP && typeof sP === "object" ? sP : {}; bP = bP && typeof bP === "object" ? bP : {};
   const out = fld3(sP, lP, bP);
   const P_ = v => { try { const x = JSON.parse(v); return x && typeof x === "object" ? x : null; } catch (e) { return null; } };
@@ -410,7 +423,7 @@ function ssMerge3(sP, lP, bP) {   // sP＝今のサーバー、lP＝届いた保
   if (S && L && B) out["ss-prof"] = JSON.stringify(prof3(S, L, B));
   else if (S && L) out["ss-prof"] = ssMerge({ "ss-prof": sP["ss-prof"] }, { "ss-prof": lP["ss-prof"] }).p["ss-prof"];   // 土台にプロフィールが無い：前のまとめ方
   else if (S && !L) out["ss-prof"] = sP["ss-prof"];   // 届いた保存にプロフィールが無い・壊れている：サーバー側を残す
-  frJoin(out, sP, lP);
+  frJoin(out, sP, lP, bP, full);
   return out;
 }
 // 端末が最後に保存した時（pt）の中身を、残してある控え（pv・pw・hd）から探す。見つからなければ null
@@ -1459,7 +1472,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     // 古いタブが古い中身を土台に書き、もう一方のタブの進みが保存のたびに足し直されて、試合数・レベル・パスのポイント・コインが何倍にもなっていた
     else if (behind && bpt) { try { base = await verAt(st, a.id, bpt, dv); } catch (e) { base = null; } }
     if (base) {
-      let p3 = null; try { p3 = ssMerge3(a.p, p, base); if (JSON.stringify(p3).length > 32000) p3 = null; } catch (e) { p3 = null; }
+      let p3 = null; try { p3 = ssMerge3(a.p, p, base, (+b.fm | 0) >= 2); if (JSON.stringify(p3).length > 32000) p3 = null; } catch (e) { p3 = null; }
       if (p3) {
         try { await gdApply(st, a, p3, now); } catch (e) {}   // ありえない増え方を止める（12/16）
         if (a.p && a.pd !== dv) await st.put("pv:" + a.id, { p: a.p, pt: a.pt, pd: a.pd || "", t: now });   // 別の端末の保存と合わせる時は、1つ前を残す（戻せるように）
