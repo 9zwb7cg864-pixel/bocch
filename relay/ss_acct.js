@@ -2109,7 +2109,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   const day = jstDay(now);
 
   if (action === "lunch") return J({ lunch: lunchView(await st.get("lunch:" + a.id), now) });
-  if ((action === "cosga" || action === "lunchStart") && now < GO_1219 && env.SS_GO_EARLY !== "1") return J({ err: "soon" }, 409);   // 衣装ガチャとランチボックスは 12/19 0:00（日本時間）から。端末の時計を進めても先に使えないように
+  if ((action === "cosga" || action === "lunchStart") && now < GO_1219 && env.SS_GO_EARLY !== "1" && !(app && (b.av | 0) >= 7)) return J({ err: "soon" }, 409);   // アプリ1.0.4（版の番号7）からは、審査で確かめられるように先に使える（公開は 12/19 0:00 以降に手動で行う）   // 衣装ガチャとランチボックスは 12/19 0:00（日本時間）から。端末の時計を進めても先に使えないように
   if (["lunchStart", "lunchPlay", "lunchEnd", "lunchOpen"].includes(action)) {
     const result = await st.transaction(async tx => {
       const current = await tx.get(accountKey);
