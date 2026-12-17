@@ -1161,12 +1161,12 @@ export function isAppRequest(req) {
 // 試合の結果（rate）が届いたか・どう返したかの控え（メモリだけ、最新4000件）。「勝ったのにレートが入らない」を、届いていないのか・断ったのかで分けるため（12/17）。持ち主の orl で見る
 const RTLOG = [];
 // 処理ごとのかかった時間（メモリだけ・遊び方は変わらない）：サーバーが数秒止まる時に、どの処理が長いか・止まりの前に何が走っていたかを持ち主の orl で見る
-const ACTS = new Map(), SLOW = [], RUN = new Map(); let RUNN = 0, LASTT = 0;
+const ACTS = new Map(), SLOW = [], RUN = new Map(); let RUNN = 0, LASTT = 0, LASTA = "", LASTF = "";   // LASTA＝最後に始まった処理、LASTF＝最後に終わった処理（止まった間の直前に動いていた手がかり。12/18）
 export async function ssAcct(obj, req, h, action, now) {
   const t0 = Date.now(), me = ++RUNN; let ok = 0, err = "";
   try {   // 前の処理が始まってから2秒以上だれも始まらなかった時は、その間に走っていた処理を残す（サーバー全体が止まっていた手がかり）
-    if (LASTT && t0 - LASTT >= 2000) { SLOW.push({ t: Math.floor(t0 / 1000), gap: t0 - LASTT, run: [...RUN.values()].slice(0, 8) }); if (SLOW.length > 600) SLOW.splice(0, SLOW.length - 600); }
-    LASTT = t0; RUN.set(me, String(action || "").slice(0, 16)); if (RUN.size > 500) RUN.clear();
+    if (LASTT && t0 - LASTT >= 2000) { SLOW.push({ t: Math.floor(t0 / 1000), gap: t0 - LASTT, run: [...RUN.values()].slice(0, 8), last: LASTA, fin: LASTF }); if (SLOW.length > 600) SLOW.splice(0, SLOW.length - 600); }
+    LASTT = t0; LASTA = String(action || "").slice(0, 16); RUN.set(me, LASTA); if (RUN.size > 500) RUN.clear();
   } catch (e) {}
   try { const r = await ssAcct1(obj, req, h, action, now); ok = 1; return r; }
   catch (e) { err = String(e && e.message || e).slice(0, 80); throw e; }
@@ -1176,7 +1176,7 @@ export async function ssAcct(obj, req, h, action, now) {
       let x = ACTS.get(k); if (!x) { if (ACTS.size > 300) ACTS.clear(); x = [0, 0, 0, 0, 0]; ACTS.set(k, x); }
       x[0]++; x[1] += dt; if (dt > x[2]) x[2] = dt; if (dt >= 3000) x[3]++; if (!ok) x[4]++;
       if (dt >= 3000 || !ok) { SLOW.push({ t: Math.floor(t0 / 1000), a: k, ms: dt, e: err || undefined }); if (SLOW.length > 600) SLOW.splice(0, SLOW.length - 600); }
-      RUN.delete(me);
+      RUN.delete(me); LASTF = k;
     } catch (e) {}
   }
 }
