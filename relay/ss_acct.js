@@ -232,7 +232,7 @@ const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be44
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
-const SRV_VER = "12/18-xmas12";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/18-xmas13";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -1136,7 +1136,27 @@ export function isAppRequest(req) {
 
 // 試合の結果（rate）が届いたか・どう返したかの控え（メモリだけ、最新4000件）。「勝ったのにレートが入らない」を、届いていないのか・断ったのかで分けるため（12/17）。持ち主の orl で見る
 const RTLOG = [];
+// 処理ごとのかかった時間（メモリだけ・遊び方は変わらない）：サーバーが数秒止まる時に、どの処理が長いか・止まりの前に何が走っていたかを持ち主の orl で見る
+const ACTS = new Map(), SLOW = [], RUN = new Map(); let RUNN = 0, LASTT = 0;
 export async function ssAcct(obj, req, h, action, now) {
+  const t0 = Date.now(), me = ++RUNN; let ok = 0, err = "";
+  try {   // 前の処理が始まってから2秒以上だれも始まらなかった時は、その間に走っていた処理を残す（サーバー全体が止まっていた手がかり）
+    if (LASTT && t0 - LASTT >= 2000) { SLOW.push({ t: Math.floor(t0 / 1000), gap: t0 - LASTT, run: [...RUN.values()].slice(0, 8) }); if (SLOW.length > 600) SLOW.splice(0, SLOW.length - 600); }
+    LASTT = t0; RUN.set(me, String(action || "").slice(0, 16)); if (RUN.size > 500) RUN.clear();
+  } catch (e) {}
+  try { const r = await ssAcct1(obj, req, h, action, now); ok = 1; return r; }
+  catch (e) { err = String(e && e.message || e).slice(0, 80); throw e; }
+  finally {
+    try {
+      const dt = Date.now() - t0, k = String(action || "").slice(0, 16);
+      let x = ACTS.get(k); if (!x) { if (ACTS.size > 300) ACTS.clear(); x = [0, 0, 0, 0, 0]; ACTS.set(k, x); }
+      x[0]++; x[1] += dt; if (dt > x[2]) x[2] = dt; if (dt >= 3000) x[3]++; if (!ok) x[4]++;
+      if (dt >= 3000 || !ok) { SLOW.push({ t: Math.floor(t0 / 1000), a: k, ms: dt, e: err || undefined }); if (SLOW.length > 600) SLOW.splice(0, SLOW.length - 600); }
+      RUN.delete(me);
+    } catch (e) {}
+  }
+}
+async function ssAcct1(obj, req, h, action, now) {
   let id = "", b = null, B = null;
   if (req.method === "POST" && LG_ACT.has(action)) { try { const t = await req.clone().text(); if (t.length <= 70000) { b = JSON.parse(t || "{}"); id = String((b && b.id) || "").slice(0, 20); if (id) B = await obj.ctx.storage.get("a:" + id); } } catch (e) {} }
   if (action === "rate" && req.method === "POST") {
@@ -1151,7 +1171,8 @@ export async function ssAcct(obj, req, h, action, now) {
     let q = {}; try { q = JSON.parse((await req.clone().text()) || "{}") || {}; } catch (e) {}
     const r0 = await ssAcct0(obj, new Request(req.url, { method: "POST", headers: req.headers, body: JSON.stringify({ code: q.code }) }), h, "orlchk", now);
     if (r0.status !== 200) return r0;
-    const since = +q.since || 0; return new Response(JSON.stringify({ n: RTLOG.length, list: RTLOG.filter(x => x.t > since) }), { headers: { ...h, "Content-Type": "application/json", "Cache-Control": "no-store" } });
+    const since = +q.since || 0, acts = {}; for (const [k, v] of ACTS) acts[k] = v;
+    return new Response(JSON.stringify({ n: RTLOG.length, list: RTLOG.filter(x => x.t > since), acts, slow: SLOW.filter(x => x.t > since) }), { headers: { ...h, "Content-Type": "application/json", "Cache-Control": "no-store" } });
   }
   const res = await ssAcct0(obj, req, h, action, now);
   if (B) { try { await lgNote(obj.ctx.storage, id, action, b, B, now); } catch (e) {} }   // 記録に失敗しても、本来の返事はそのまま返す
@@ -2099,6 +2120,15 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     return denied || business(obj, b, J, now);
   }
   if (action === "orlchk") { const denied = await ownerError(b.code); if (denied) return denied; return J({ ok: 1 }); }   // 持ち主の orl（rate の控え）の合言葉の確かめ
+  if (action === "ort") {   // 持ち主：いくつものアカウントの今のレート・勝ち・負け・名前をまとめて見る（見るだけ・何も変えない。結果が届かなかった試合の補填の計算用）
+    const denied = await ownerError(b.code); if (denied) return denied;
+    const ids = (Array.isArray(b.ids) ? b.ids : []).map(x => String(x || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 20)).filter(Boolean).slice(0, 300), out = {};
+    for (let i = 0; i < ids.length; i += 100) {
+      const m = await st.get(ids.slice(i, i + 100).map(x => "a:" + x));
+      for (const [k, t] of m) if (t) out[k.slice(2)] = [t.rt || RT0, t.rw | 0, t.rl | 0, t.nm || ""];
+    }
+    return J({ n: Object.keys(out).length, a: out });
+  }
   if (action === "iaplist") {   // 持ち主：iPhone アプリの課金の一覧
     const denied = await ownerError(b.code); if (denied) return denied;
     return J({ list: (await st.get("iaplog")) || [], now });
