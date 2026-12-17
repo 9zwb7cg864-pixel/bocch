@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { registerHooks } from "node:module";
-import { ssAcct, settle, SS_GEAR, SS_PLINK, SS_SEA_PL } from "./ss_acct.js";
+import { ssAcct, settle, SS_GEAR, SS_COS, COSGA, SS_PLINK, SS_SEA_PL } from "./ss_acct.js";
 
 // Worker の基底クラスだけ差し替え、署名確認とアカウントへの中継は本体を通す。
 const hooks = registerHooks({
@@ -496,4 +496,36 @@ test("ブラウザ版で半額のリンクを使うのは対象国のジェム�
     const normal = await link("JP");
     for (const cc of ["ID", "TH"]) assert.equal((await link(cc)) === normal, pack === "bp960");
   }
+});
+
+test("衣装ガチャ：選んだキャラの衣装だけ、ジェムを引いた分だけ減らしてサーバーに記録。足りない・準備中のキャラは何も変えない", async () => {
+  const f = await fixture();
+  await f.update({ gem: 450 });
+  const ten = await f.api("cosga", { n: 10, ch: "frank" });
+  assert.equal(ten.got.length, 10);
+  for (const [k, r] of ten.got) assert.deepEqual(SS_COS[k], ["frank", r]);
+  assert.ok(ten.got.some(([, r]) => r !== "N"));
+  assert.ok(!ten.got.some(([k]) => /_santa$/.test(k)));
+  assert.equal(ten.gem, 50);
+  const a = await f.read();
+  for (const [k] of ten.got) assert.ok(a.cos.includes(k) && ten.cos.includes(k));
+  assert.equal(ten.cgp, a.cgp | 0);
+  assert.equal((await f.api("cosga", { n: 10, ch: "frank" }, 402)).err, "gem");
+  assert.equal((await f.api("cosga", { n: 1, ch: "bologna" }, 409)).err, "soon");
+  assert.equal((await f.api("cosga", { n: 1, ch: "x" }, 400)).err, "bad");
+  assert.equal((await f.read()).gem, 50);
+});
+
+test("衣装ガチャの天井：スーパーレアが出ないまま100回目はスーパーレア。数は全キャラで共通、スーパーレアで0に戻る", async () => {
+  const f = await fixture();
+  await f.update({ gem: 400, cgp: 99 });
+  const one = await f.api("cosga", { n: 1, ch: "wiener" });
+  assert.equal(one.got[0][1], "SR");
+  assert.equal(one.cgp, 0);
+  await f.update({ gem: 400, cgp: 95 });
+  const ten = await f.api("cosga", { n: 10, ch: "sausage" });
+  const i = ten.got.findIndex(([, r]) => r === "SR");
+  assert.ok(i >= 0 && i <= 4);
+  assert.equal(ten.cgp, 9 - ten.got.map(([, r]) => r).lastIndexOf("SR"));
+  assert.equal(COSGA.ten, 100);
 });
