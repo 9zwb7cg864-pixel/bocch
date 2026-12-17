@@ -588,3 +588,12 @@ test("ギアガチャを券で引くと言われた時、券が無ければジ�
   assert.equal((await f.api("gacha", { kind, n: 1, tk: 1 }, 402)).err, "tk");
   assert.equal((await f.read()).gem, 500);
 });
+
+test("アプリ1.0.4（av 7）からは 12/19 より前でも衣装ガチャを引ける。ブラウザと古いアプリは引けない", async () => {
+  const f = await fixture({ SS_GO_EARLY: "0" });
+  await f.update({ gem: 450 });
+  assert.equal((await f.api("cosga", { n: 1, ch: "frank" }, 409)).err, "soon");
+  assert.equal((await f.api("cosga", { n: 1, ch: "frank", av: 6 }, 409, { "X-App": "1" })).err, "soon");
+  const ok = await f.api("cosga", { n: 1, ch: "frank", av: 7 }, 200, { "X-App": "1" });
+  assert.equal(ok.got.length, 1);
+});
