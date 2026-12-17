@@ -176,14 +176,14 @@ test("抽選の境界、全報酬の残高と開封統計。連打・再送で�
   for (let no = 2; no <= 200; no++) await a.api("lunchOpen", { no });
   const result = await a.api("lunchOpen", { no: 1 });
   assert.deepEqual(result.gift, first[0].gift);
-  assert.equal(result.prof.coin, 20 + 132 * 100 + 25 * 250);
+  assert.equal(result.prof.coin, 20 + 90 * 100 + 36 * 250);
   const { lv, xp } = result.prof;
-  assert.equal(100 * (lv - 1) + 20 * (lv - 1) * lv + xp, 30 + 25 * 200);
-  assert.equal(result.gem, before.gem + 2 * 50);
-  assert.equal(result.gtk, 16);
+  assert.equal(100 * (lv - 1) + 20 * (lv - 1) * lv + xp, 30 + 36 * 200);
+  assert.equal(result.gem, before.gem + 10 * 20 + 2 * 50);
+  assert.equal(result.gtk, 26);
   assert.equal(result.lunch.count, 0);
   const stats = await storage.get("lunchStats");
-  assert.deepEqual(stats.all, { brown: 132, silver: 50, gold: 16, rainbow: 2 });
+  assert.deepEqual(stats.all, { brown: 90, silver: 72, gold: 26, purple: 10, rainbow: 2 });
   assert.deepEqual(stats.today, stats.all);
 });
 
@@ -237,5 +237,25 @@ test("別タブで土台だけ・手元だけに報酬が入ってもコイン�
     await a.api("save", { p, bs, dv: "tab", bq, nq: bq + 1 });
     const { prof } = await a.api("lunchOpen", { no: 2 });
     assert.deepEqual(prof, { coin: 120, lv: 2, xp: 90, lxNo: 2 });
+  }
+});
+
+test("紫は旧版だけ虹で表示。新旧どちらから開けても記録は紫でジェム20を一度だけ付与", async t => {
+  const { users: [a], storage } = await fixture();
+  await a.api("save", { p: profile(), dv: "dev" });
+  const { gem } = await a.api("me");
+  await storage.put("lunch:" + a.id, { earned: 2, opened: 0, points: 0, rev: 10 });
+  t.mock.method(crypto, "getRandomValues", arr => arr.fill(188));
+  for (const no of [1, 2]) {
+    for (const colors of no === 1 ? [undefined, 5] : [5, undefined]) {
+      const j = await a.api("lunchOpen", { no, colors, amount: 50, color: "rainbow" });
+      assert.equal(j.gift.color, colors === 5 ? "purple" : "rainbow");
+      assert.equal(j.gift.kind, "gem");
+      assert.equal(j.gift.amount, 20);
+      assert.equal(j.gem, gem + no * 20);
+      assert.equal(j.lunch.count, 2 - no);
+    }
+    assert.equal((await storage.get("lunchGift:" + a.id + ":" + no)).color, "purple");
+    assert.deepEqual((await storage.get("lunchStats")).all, { purple: no });
   }
 });
