@@ -229,7 +229,7 @@ async function sysmList(st, m, now) {   // 対象者の一覧（出した瞬間�
 const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
-const SRV_VER = "12/18-xmas2";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/18-xmas3";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -2964,26 +2964,39 @@ await dropReq(a.clq, t.id);
     if (a.gd && a.gd.v === GD_V) a.gd.gc = Math.min(60000, (+a.gd.gc || 0) + n * 280);   // かぶりのコイン（1回280まで）を、保存の使える分に足す（12/16）
     const v = await put(); const o = await v.json(); return J({ ...o, got });
   }
-  if (action === "cosga") {   // 衣装ガチャ：抽選・天井・ジェムの支払い・衣装の記録をすべてサーバーで行う（端末から送られた結果では渡さない）
-    const n = b.n === 10 ? 10 : 1, cost = COSGA.c1 * n, ch = String(b.ch || "");
+  if (action === "cosga") {   // 衣装ガチャ：抽選・天井・支払い（ジェムか10連券）・衣装の記録を1つのトランザクションでサーバーが行う（端末から送られた結果や枚数では渡さない）
+    const n = b.n === 10 ? 10 : 1, ch = String(b.ch || ""), useTk = n === 10 && !!b.tk;
+    const rq = String(b.rq || "").replace(/[^0-9a-zA-Z_-]/g, "").slice(0, 40);   // 端末が1回ごとに作る番号。通信が切れて送り直しても二重に引かない
     const by = { N: [], R: [], SR: [] }; for (const [k, [c, r]] of Object.entries(SS_COS)) if (c === ch) by[r].push(k);
     if (!by.N.length) return J({ err: "bad" }, 400);
     if (!by.SR.length) return J({ err: "soon" }, 409);   // スーパーレアがまだないキャラ（ボロニア）は準備中
-    if ((a.gem | 0) < cost) return J({ err: "gem", need: cost - (a.gem | 0) }, 402);
-    const rnd01 = () => crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296;
-    const roll = () => { let x = rnd01() * 100; for (const [r, p] of COSGA.odds) { if (x < p) return r; x -= p; } return "N"; };
-    const got = [], had = new Set(cosOf(a, now)); let p = Math.max(0, a.cgp | 0);
-    for (let i = 0; i < n; i++) {
-      let r = roll(); if (n === 10 && i === 9 && r === "N" && !got.some(g => g[1] !== "N")) r = "R";
-      p++; if (p >= COSGA.ten) r = "SR"; if (r === "SR") p = 0;   // 天井
-      const L = by[r], k = L[Math.floor(rnd01() * L.length)];
-      got.push([k, r, had.has(k) ? 1 : 0]); had.add(k);   // 3つ目：引く前にサーバーで持っていたか、同じ回で先に出たか（かぶり）
-    }
-    a.gem -= cost; a.cgp = p; const have = new Set(a.cos || []); for (const [k] of got) have.add(k); a.cos = [...have];
-    (a.glog = a.glog || []).push({ t: now, kind: "cos", ch, n }); a.glog = a.glog.slice(-50);
-    // かぶりのコイン：端末のコインで買った衣装はサーバーが知らないので、どれがかぶっても足りる分を保存の使える分に足す
-    if (a.gd && a.gd.v === GD_V) a.gd.gc = Math.min(60000, (+a.gd.gc || 0) + got.reduce((s, g) => s + COSGA.dupe[g[1]], 0));
-    const v = await put(); const o = await v.json(); return J({ ...o, got });
+    const rk = rq ? "cgrq:" + a.id + ":" + rq : "";
+    const r = await st.transaction(async tx => {
+      const cur = await tx.get(accountKey);
+      if (!signedIn(cur, hh)) return { s: 401, j: { err: "auth" } };
+      if (cur.ban) return { s: 403, j: { err: "ban" } };
+      if (rk) { const done = await tx.get(rk); if (done) return { a: cur, got: done.got }; }
+      if (useTk) { if (!Xmas.consumeCostumeTen(cur)) return { s: 402, j: { err: "tk" } }; }
+      else { const cost = COSGA.c1 * n; if ((cur.gem | 0) < cost) return { s: 402, j: { err: "gem", need: cost - (cur.gem | 0) } }; cur.gem -= cost; }
+      const rnd01 = () => crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296;
+      const roll = () => { let x = rnd01() * 100; for (const [r, p] of COSGA.odds) { if (x < p) return r; x -= p; } return "N"; };
+      const got = [], had = new Set(cosOf(cur, now)); let p = Math.max(0, cur.cgp | 0);
+      for (let i = 0; i < n; i++) {
+        let r = roll(); if (n === 10 && i === 9 && r === "N" && !got.some(g => g[1] !== "N")) r = "R";
+        p++; if (p >= COSGA.ten) r = "SR"; if (r === "SR") p = 0;   // 天井
+        const L = by[r], k = L[Math.floor(rnd01() * L.length)];
+        got.push([k, r, had.has(k) ? 1 : 0]); had.add(k);   // 3つ目：引く前にサーバーで持っていたか、同じ回で先に出たか（かぶり）
+      }
+      cur.cgp = p; const have = new Set(cur.cos || []); for (const [k] of got) have.add(k); cur.cos = [...have];
+      (cur.glog = cur.glog || []).push({ t: now, kind: "cos", ch, n, tk: useTk ? 1 : 0 }); cur.glog = cur.glog.slice(-50);
+      // かぶりのコイン：端末のコインで買った衣装はサーバーが知らないので、どれがかぶっても足りる分を保存の使える分に足す
+      if (cur.gd && cur.gd.v === GD_V) cur.gd.gc = Math.min(60000, (+cur.gd.gc || 0) + got.reduce((s, g) => s + COSGA.dupe[g[1]], 0));
+      await tx.put(accountKey, cur);
+      if (rk) await tx.put(rk, { t: now, got });
+      return { a: cur, got };
+    });
+    if (r.s) return J(r.j, r.s);
+    a = r.a; return J({ ...view(a, now, CC), got: r.got });
   }
   if (action === "xclaim") {
     if (a.xg) return J({ err: "done", ...view(a, now, CC) }, 409);

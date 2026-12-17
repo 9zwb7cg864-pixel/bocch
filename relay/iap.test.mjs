@@ -538,3 +538,20 @@ test("衣装ガチャのかぶり：サーバーで持っていた衣装と同�
   const last = all[all.length - 1], seen = new Set();
   for (const [k, , d] of ten.got) { assert.equal(d, k !== last || seen.has(k) ? 1 : 0); seen.add(k); }
 });
+
+test("衣装ガチャの10連券：券があればジェムを使わず1枚減らして引く。券がなければ tk、同じ番号の送り直しは二重に引かない", async () => {
+  const f = await fixture();
+  await f.update({ gem: 0, ctk10: 1 });
+  const ten = await f.api("cosga", { n: 10, ch: "frank", tk: 1, rq: "r1" });
+  assert.equal(ten.got.length, 10);
+  assert.equal(ten.gem, 0);
+  assert.equal(ten.ctk10, 0);
+  const again = await f.api("cosga", { n: 10, ch: "frank", tk: 1, rq: "r1" });
+  assert.deepEqual(again.got, ten.got);
+  assert.equal((await f.read()).ctk10, 0);
+  assert.equal((await f.api("cosga", { n: 10, ch: "frank", tk: 1, rq: "r2" }, 402)).err, "tk");
+  await f.update({ gem: 40, ctk10: 3 });
+  const one = await f.api("cosga", { n: 1, ch: "frank", tk: 1, rq: "r3" });
+  assert.equal(one.gem, 0);
+  assert.equal(one.ctk10, 3);
+});
