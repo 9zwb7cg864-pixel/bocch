@@ -1760,7 +1760,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       // 1回で dqx: を start のあとから300件まで読み、next で続ける。戻した人は試合の記録の rvd に印を付けて、2回は戻さない。このシーズンの試合だけ
       // 試合ごとに、その試合の記録・関係するアカウント・順位表を1回の put（複数キー＝まとめて保存される）で書く：途中で失敗しても、印だけ付いて戻らない人が出ない
       const mode = b.mode === "lose" ? "lose" : "both", dry = !!b.dry, only = Array.isArray(b.ids) ? new Set(b.ids.map(x => String(x).replace(/[^A-Za-z0-9]/g, "").slice(0, 20))) : null, sea = seaN(now);
-      const m = await slowList(st, { prefix: "dqx:", startAfter: b.start ? String(b.start) : undefined, limit: 300 });
+      const m = await st.list({ prefix: "dqx:", startAfter: b.start ? String(b.start) : undefined, limit: 300 });   // 読んだ中身で書きかえるので、途中で一息つかない（間に別の補償が入ると同じ試合を二重に補償する。12/18）
       const adj = {}, todo = [], r0 = v => v == null ? RT0 : v;   // レート0の人は0のまま（未設定の時だけ初期値）
       let last = "";
       for (const [k, x] of m) {
@@ -1980,7 +1980,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       if (!signedIn(ac, hh)) return J({ err: "auth" }, 401);
       const fid = String(b.fid || "").replace(/\D/g, ""); if (fid.length !== 8) return J({ err: "fid" }, 400);
       ac.ifid = fid; await st.put("a:" + ac.id, ac);
-      if (ac.idn | 0) { const m = await slowList(st, { prefix: "idea:" }); for (const [k, v] of m) if (v.by === ac.id && v.fid !== fid) { v.fid = fid; await st.put(k, v); } }
+      if (ac.idn | 0) { const m = await st.list({ prefix: "idea:" }); /* 読んだ中身で書きかえるので、途中で一息つかない（間に消された案を古い中身で戻さない。12/18） */ for (const [k, v] of m) if (v.by === ac.id && v.fid !== fid) { v.fid = fid; await st.put(k, v); } }
       return J({ ok: 1, fid });
     }
     if (action === "idea") {
