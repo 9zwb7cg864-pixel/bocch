@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { registerHooks } from "node:module";
-import { ssAcct, settle, SS_GEAR, SS_COS, COSGA, SS_PLINK, SS_SEA_PL } from "./ss_acct.js";
+import { ssAcct, settle, SS_GEAR, SS_COS, COSGA, COSGA_OFF, SS_PLINK, SS_SEA_PL } from "./ss_acct.js";
 
 // Worker の基底クラスだけ差し替え、署名確認とアカウントへの中継は本体を通す。
 const hooks = registerHooks({
@@ -571,4 +571,12 @@ test("衣装ガチャとランチボックスは 12/19 0:00（日本時間）よ
   assert.equal((await f.api("cosga", { n: 10, ch: "frank" }, 409)).err, "soon");
   assert.equal((await f.api("lunchStart", { mode: "cpu", seat: 0, mask: 1 }, 409)).err, "soon");
   assert.equal((await f.read()).gem, 450);
+});
+
+test("衣装ガチャから外したスーパーレアは出ない（どのキャラも4着）", async () => {
+  const f = await fixture();
+  for (const ch of ["frank", "sausage"]) {
+    await f.update({ gem: 100000 });
+    for (let i = 0; i < 30; i++) for (const [k] of (await f.api("cosga", { n: 10, ch })).got) assert.ok(!COSGA_OFF.has(k), k);
+  }
 });
