@@ -1,3 +1,4 @@
+import {activity} from "./activity.js";
 import { checkPass, digest } from "./security.js";
 // bocch 中継サーバー（クラウドフレア ワーカー＋Durable Object）
 // 部屋・ロビー・観戦一覧の「話題」ごとに1つのオブジェクトが、直近12時間のメッセージを保存して配る。
@@ -346,7 +347,7 @@ export class Topic extends DurableObject {
     }
     if (topic === "ss-v1-acct") return ssAcct(this, req, h, action, now);
     // 利用状況の集計（話題 bocch-v1-stats だけ）
-    if ((topic === "bocch-v1-stats" || topic === "ss-v1-stats") && action === "hit" && req.method === "POST") return this.statHit(req, { ...h, "X-Stat": "co1" });
+    if ((topic === "bocch-v1-stats" || topic === "ss-v1-stats") && action === "hit" && req.method === "POST") return this.statHit(req, { ...h, "X-Stat": "co1" }, topic === "ss-v1-stats");
     if ((topic === "bocch-v1-stats" || topic === "ss-v1-stats") && action === "view" && req.method === "GET") return this.statView(req, h);
     // 棋譜（話題 bocch-v1-kifu だけ）
     if (topic === "bocch-v1-kifu" && action === "rec" && req.method === "POST") return this.kifuRec(req, h, now);
@@ -500,7 +501,7 @@ export class Topic extends DurableObject {
   // ---- 利用状況の集計 ----
   // 合計：sec（遊んだ秒）・games（終局）・visitors（開いた端末）・players（遊んだ端末）・accounts（ログインした登録アカウント）・signups（新規登録）
   // 日ごと（日本時間）：day:YYYY-MM-DD に同じ項目。モード別の終局数は gm:<モード>
-  async statHit(req, h) {
+  async statHit(req, h, ss=false) {
     let b; try { b = JSON.parse(await req.text()); } catch (e) { return new Response("bad\n", { status: 400, headers: h }); }
     const d = String(b && b.d || "").slice(0, 32), u = String(b && b.u || "").slice(0, 32);
     if (!/^[a-z0-9]{8,32}$/.test(d)) return new Response("bad\n", { status: 400, headers: h });
@@ -511,8 +512,11 @@ export class Topic extends DurableObject {
     const st = this.ctx.storage;
     const T = (await st.get("tot")) || { sec: 0, games: 0, visitors: 0, players: 0, accounts: 0, signups: 0 };
     const D = (await st.get("day:" + day)) || { sec: 0, games: 0, visitors: 0, players: 0, accounts: 0, signups: 0 };
-    T.sec += sec; D.sec += sec; T.games += g; D.games += g; T.signups += su; D.signups += su;
     const put = {};
+    if (ss && await activity(st, put, D, T, b, d, day, req.headers.get("X-App")==="1", m, req.headers.get("X-CC"))==="duplicate") {
+      return new Response("ok\n", {headers:h});
+    }
+    T.sec += sec; D.sec += sec; T.games += g; D.games += g; T.signups += su; D.signups += su;
     if (g && m) put["gm:" + m] = ((await st.get("gm:" + m)) || 0) + 1;
     // 初めての端末・アカウントだけ数える（合計と、その日の分）
     const once = async (key, field) => {
@@ -562,7 +566,7 @@ export class Topic extends DurableObject {
     {
       const src = String(b.src || "").replace(/[^a-z]/g, "").slice(0, 3), lg = String(b.lg || "").replace(/[^a-z]/g, "").slice(0, 2), dv = b.dv === "m" || b.dv === "d" ? b.dv : "";
       if ((src || lg || dv) && !(await st.get("x:" + d))) {
-        put["x:" + d] = 1;
+        put["x:" + d] = ss && src ? src : 1;
         const cc = String(req.headers.get("X-CC") || "").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 2) || "XX";
         for (const k of [src && "s_" + src, lg && "g_" + lg, dv && "d_" + dv, "c_" + cc]) if (k) { T[k] = (T[k] || 0) + 1; D[k] = (D[k] || 0) + 1; }
       }
@@ -946,6 +950,15 @@ export class Topic extends DurableObject {
     if (status !== 200) return new Response("forbidden\n", { status, headers: h });
     const st = this.ctx.storage;
     const tot = (await st.get("tot")) || {};
+    if (new URL(req.url).pathname === "/ss-v1-stats/view" && new URL(req.url).searchParams.has("business")) {
+      const after=new URL(req.url).searchParams.get("after");
+      const days={},co={};
+      const rows=await st.list({prefix:"day:",...(after?{startAfter:"day:"+after}:{}),limit:100});
+      for(const [k,v] of rows) days[k.slice(4)]=v;
+      const keys=Object.keys(days);
+      if(keys.length)for(const [k,v] of await st.get(keys.map(d=>"playco:"+d))) co[k.slice(7)]=v;
+      return new Response(JSON.stringify({business:1,days,co,tot,more:rows.size===100,now:Date.now()}),{headers:{...h,"Content-Type":"application/json","Cache-Control":"no-store"}});
+    }
     const days = {}; for (const [k, v] of await st.list({ prefix: "day:", reverse: true, limit: 60 })) days[k.slice(4)] = v;
     const modes = {}; for (const [k, v] of await st.list({ prefix: "gm:" })) modes[k.slice(3)] = v;
     const co = {}; for (const [k, v] of await st.list({ prefix: "co:", reverse: true, limit: 120 })) co[k.slice(3)] = v;

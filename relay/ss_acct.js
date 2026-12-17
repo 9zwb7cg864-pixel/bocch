@@ -1,3 +1,4 @@
+import {business, ingest} from "./business.js";
 import { titleIndex } from "./titles.js";
 import * as Xmas from "./xmas.js";
 export { ticketCount as costumeTenCount, consumeCostumeTen } from "./xmas.js";
@@ -231,7 +232,7 @@ const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be44
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
-const SRV_VER = "12/18-xmas10";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/18-xmas11";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -1070,7 +1071,7 @@ export async function settle(st, now, order) {
       await tx.put("a:" + id, a);
       return rejected(why);
     };
-    const receipt = { id, t: at, month, pack, yen, gem: P.gem, bpu: P.bpu ? sn : 0, sb: +sb, sub: pass?.sub };
+    const receipt = { live: !!live, id, t: at, month, pack, yen, gem: P.gem, bpu: P.bpu ? sn : 0, sb: +sb, sub: pass?.sub };
     if (entry && !prev?.pack) await tx.put(ek, receipt);
     const counted = entry || prev?.archived;
     if (P.bpu && sn !== seaN(now)) {
@@ -1123,7 +1124,7 @@ export async function settle(st, now, order) {
     awardSR(a);
     await tx.put(ek, receipt);
     await tx.put("a:" + id, a);
-    return { a, repaired: !!prev };
+    return { a, repaired: !!prev, receipt };
   });
 }
 
@@ -2038,6 +2039,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const pack = pass ? "pass" : b.pack;
     if (!b.ev || !Object.hasOwn(SS_PACKS, pack) || (pass ? !pass.sub || b.pack : SS_PACKS[pack].sub)) return J({ err: "bad" }, 400);
     const result = await settle(st, now, { id, key: b.ev, oldKey: b.oldEv, pack, pass, sea: !!b.sea, live: !!b.live, paidAt: b.paidAt });
+    if (obj.biz && result.receipt) ingest(obj.biz.index, "e:" + b.ev, result.receipt);
     if (result.held) return J({ ok: 1, held: 1, why: result.err });   // 保留（上限・2回目のパスなど）は記録済み。Stripe に送り直させない（持ち主が確かめて返金する）
     if (result.err) return J(result, result.status);
     return J({ ok: 1, dup: result.dup });
@@ -2075,6 +2077,10 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   if (action === "clreps") {   // 持ち主：クランのチャットの通報の一覧
     const denied = await ownerError(b.code); if (denied) return denied;
     return J({ reps: (await st.get("clrep")) || [] });
+  }
+  if (action === "obusiness") {
+    const denied = await ownerError(b?.code);
+    return denied || business(obj, b, J, now);
   }
   if (action === "iaplist") {   // 持ち主：iPhone アプリの課金の一覧
     const denied = await ownerError(b.code); if (denied) return denied;
@@ -2483,6 +2489,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const sb = t.environment === "Sandbox";   // 審査・試し買いも付与し、印を残す。課金額には含めない
     const paidAt = Math.floor(t.purchaseDate / 1000);   // Apple が署名したミリ秒。端末からの申告は使わない。
     const result = await settle(st, now, { id: a.id, key: "iap:" + tid, pack: pk, tid, sb, live: !sb, hh, appAccountToken: t.appAccountToken, paidAt });
+    if (obj.biz && result.receipt) ingest(obj.biz.index, "e:iap:" + tid, result.receipt);
     // 旧版は id があるだけで取引を終了する。別人・保留・照合失敗には付けない。
     if (result.err) return J(result, result.status);
     const A = result.a;
