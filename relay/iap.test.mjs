@@ -498,12 +498,12 @@ test("ブラウザ版で半額のリンクを使うのは対象国のジェム�
   }
 });
 
-test("衣装ガチャ：選んだキャラの衣装だけ、ジェムを引いた分だけ減らしてサーバーに記録。足りない・準備中のキャラは何も変えない", async () => {
+test("衣装ガチャ：ノーマル・レアは全キャラから、スーパーレアは選んだキャラだけ。ジェムを引いた分だけ減らしてサーバーに記録。足りない・準備中のキャラは何も変えない", async () => {
   const f = await fixture();
   await f.update({ gem: 450 });
   const ten = await f.api("cosga", { n: 10, ch: "frank" });
   assert.equal(ten.got.length, 10);
-  for (const [k, r] of ten.got) assert.deepEqual(SS_COS[k], ["frank", r]);
+  for (const [k, r] of ten.got) { assert.equal(SS_COS[k][1], r); if (r === "SR") assert.equal(SS_COS[k][0], "frank"); }
   assert.ok(ten.got.some(([, r]) => r !== "N"));
   assert.ok(!ten.got.some(([k]) => /_santa$/.test(k)));
   assert.equal(ten.gem, 50);
@@ -528,11 +528,20 @@ test("衣装ガチャの天井：スーパーレアが出ないまま100回目�
   assert.ok(i >= 0 && i <= 4);
   assert.equal(ten.cgp, 9 - ten.got.map(([, r]) => r).lastIndexOf("SR"));
   assert.equal(COSGA.ten, 100);
+  assert.equal(SS_COS[one.got[0][0]][0], "wiener");
+});
+
+test("衣装ガチャ：何度引いてもノーマル・レアは別のキャラの衣装もまざって出る", async () => {
+  const f = await fixture();
+  await f.update({ gem: 4000 });
+  const chs = new Set();
+  for (let i = 0; i < 10; i++) for (const [k, r] of (await f.api("cosga", { n: 10, ch: "sausage" })).got) { if (r !== "SR") chs.add(SS_COS[k][0]); else assert.equal(SS_COS[k][0], "sausage"); }
+  assert.ok(chs.size >= 4);
 });
 
 test("衣装ガチャのかぶり：サーバーで持っていた衣装と同じ回で先に出た衣装は3つ目が1", async () => {
   const f = await fixture();
-  const all = Object.keys(SS_COS).filter(k => SS_COS[k][0] === "chorizo");
+  const all = Object.keys(SS_COS).filter(k => SS_COS[k][1] !== "SR" || SS_COS[k][0] === "chorizo");
   await f.update({ gem: 400, cos: all.slice(0, all.length - 1) });
   const ten = await f.api("cosga", { n: 10, ch: "chorizo" });
   const last = all[all.length - 1], seen = new Set();

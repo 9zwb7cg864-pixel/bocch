@@ -229,7 +229,7 @@ async function sysmList(st, m, now) {   // 対象者の一覧（出した瞬間�
 const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
-const SRV_VER = "12/18-xmas3";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/18-xmas4";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -2967,8 +2967,10 @@ await dropReq(a.clq, t.id);
   if (action === "cosga") {   // 衣装ガチャ：抽選・天井・支払い（ジェムか10連券）・衣装の記録を1つのトランザクションでサーバーが行う（端末から送られた結果や枚数では渡さない）
     const n = b.n === 10 ? 10 : 1, ch = String(b.ch || ""), useTk = n === 10 && !!b.tk;
     const rq = String(b.rq || "").replace(/[^0-9a-zA-Z_-]/g, "").slice(0, 40);   // 端末が1回ごとに作る番号。通信が切れて送り直しても二重に引かない
-    const by = { N: [], R: [], SR: [] }; for (const [k, [c, r]] of Object.entries(SS_COS)) if (c === ch) by[r].push(k);
-    if (!by.N.length) return J({ err: "bad" }, 400);
+    // ノーマル・レアは5キャラ全部からまぜて出る。選んだキャラが効くのはスーパーレアだけ（ひろとさん 12/17）
+    const by = { N: [], R: [], SR: [] }; let known = false;
+    for (const [k, [c, r]] of Object.entries(SS_COS)) { if (c === ch) known = true; if (r !== "SR" || c === ch) by[r].push(k); }
+    if (!known) return J({ err: "bad" }, 400);
     if (!by.SR.length) return J({ err: "soon" }, 409);   // スーパーレアがまだないキャラ（ボロニア）は準備中
     const rk = rq ? "cgrq:" + a.id + ":" + rq : "";
     const r = await st.transaction(async tx => {
