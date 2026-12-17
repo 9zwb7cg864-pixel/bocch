@@ -1219,7 +1219,14 @@ async function show(id,nm){const out=$('out');out.replaceChildren();const h=docu
 $('go').onclick=async()=>{const q=$('q').value.trim();if(!q)return;$('msg').textContent='探しています…';const j=await post('obk',{fid:q});
  if(j._s===401||j._s===429){$('msg').textContent=j._s===429?'しばらく待ってからお試しください':'合言葉がちがいます';return;}
  $('msg').textContent='';if(j.cands){const out=$('out');out.replaceChildren();const c=document.createElement('div');c.className='c';for(const x of j.cands){const b=document.createElement('button');b.textContent=(x.nm||'')+'（'+(x.fid||x.id)+'）';b.onclick=()=>show(x.id,x.nm);c.append(b);}out.append(c);return;}
- if(!j.id){$('msg').textContent='見つかりません（名前は登録した通りに入れてください）';return;}show(j.id,j.nm);};
+ if(!j.id){const dg=q.replace(/\\s/g,''),k=/^\\d{8}$/.test(dg)?'fwho':'ofind';let L=[],nx='',tot=0,er='';
+  for(let i=0;i<400;i++){$('msg').textContent='全部のアカウントから探しています…（'+tot+'件見た）';let h={};
+   try{const r=await fetch(A+k,{method:'POST',body:JSON.stringify({code:pass(),start:nx,...(k==='fwho'?{fid:dg}:{q})})});h=await r.json();}catch(e){er='通信がとぎれました';break;}
+   if(h.err){er='エラー：'+h.err;break;}tot+=h.n|0;L=L.concat(h.hit||[]);nx=h.next||'';if(!nx||L.length>=40)break;}
+  if(!L.length){$('msg').textContent=er||'見つかりません（'+tot+'件を全部見ました）';return;}
+  $('msg').textContent=L.length+'件見つかりました。選んでください';j.cands=L.map(x=>({id:x.id,nm:x.nm,fid:x.fid}));}
+ if(j.cands){const out=$('out');out.replaceChildren();const c=document.createElement('div');c.className='c';for(const x of j.cands){const b=document.createElement('button');b.textContent=(x.nm||'')+'（'+(x.fid||x.id)+'）';b.onclick=()=>show(x.id,x.nm);c.append(b);}out.append(c);return;}
+ show(j.id,j.nm);};
 </script>`;
     return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
   }
