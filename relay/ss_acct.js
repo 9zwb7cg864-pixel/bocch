@@ -184,7 +184,7 @@ const SS_VER = 2;
 //           それより前のアプリはオンライン対戦の入口だけ止まる。ひろとさんの決まり（12/16）：新しい版が出たら、更新しないと遊べない
 //           → ふだんは APP_VER と同じ数（下の行のまま）。新しい版を App Store に出して、ページで更新できるのを確かめてから APP_VER を進める。
 //  APP_URL＝App Store のページ。
-const APP_VER = 0, APP_MIN = APP_VER, APP_URL = "https://apps.apple.com/jp/app/id6845876443";
+const APP_VER = 6, APP_MIN = APP_VER, APP_URL = "https://apps.apple.com/jp/app/id6845876443";
 const T1_LST = "sysm_t1top";   // 試験版に誘う上位10人の一覧の置き場
 // 運営の決まったメール（合言葉なしで出す分）。lst があるものは、出した瞬間の対象者を1回だけ数えて、その人たちにだけ届ける
 const SYSM = [
@@ -222,7 +222,7 @@ async function sysmList(st, m, now) {   // 対象者の一覧（出した瞬間�
 const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
-const SRV_VER = "12/17-x23";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/17-x24";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
