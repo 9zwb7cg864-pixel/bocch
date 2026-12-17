@@ -231,15 +231,76 @@ async function sysmList(st, m, now) {   // 対象者の一覧（出した瞬間�
 const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
-const SRV_VER = "12/18-save1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/18-save2";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
 const ffWhy = y => { const s = String(y || ""); return /gap|stopped|nohb/.test(s) ? "gap" : /away/.test(s) ? "away" : /^done/.test(s) ? "done" : /^score/.test(s) ? "score" : ""; };
-// 旧版の点数記録は毎回の受信時刻ではない。切断の時計には新形式だけを使う。
-async function liveBeats(st, m) {
-  const h = await st.get("hs:" + m) || {};
-  return Object.fromEntries(Object.entries(h).filter(([, x]) => x && x.g != null));
+// 保存先ごとに直近の合図を保持。認証用の値は hs に含めない。
+const beatCaches = new WeakMap(), BEAT_INTERVAL = 30;
+function beatRoom(storage, m, now) {
+  let cache = beatCaches.get(storage);
+  if (!cache) beatCaches.set(storage, cache = new Map());
+  let room = cache.get(m);
+  if (!room) room = { since: now, seats: new Map() };
+  cache.delete(m);
+  cache.set(m, room);
+  if (cache.size > 4000) cache.delete(cache.keys().next().value);
+  return room;
+}
+
+// 再起動直後は、前回保存から最大30秒間はメモリだけで受信していた可能性がある。
+// 猶予は途切れ判定専用。点数や離席の証拠の時刻は進めない。
+function beatTime(room, id, x) {
+  if (room.seats.has(id)) return x.t;
+  return Math.max(x.t, Math.min(room.since, x.t + BEAT_INTERVAL));
+}
+async function matchBeats(tx, room, m, liveOnly = false) {
+  const h = await tx.get("hs:" + m) || {};
+  for (const [id, { beat }] of room.seats) {
+    if (!Object.hasOwn(h, id) || beat.t > h[id].t) h[id] = { ...beat };
+  }
+  // 旧版の点数記録は切断の時計には使わない。
+  if (liveOnly) for (const id of Object.keys(h)) if (h[id].g == null) delete h[id];
+  return h;
+}
+
+async function receiveBeat(st, room, m, id, hash, b, now) {
+  const seat = room.seats.get(id), cached = seat?.beat;
+  const score = Array.isArray(b.s) && b.s.length === 2 ? b.s.map(v => Math.max(0, Math.min(99, v | 0))) : null;
+  const sv = b.sv ? 1 : 0, away = +b.aw >= 8000 ? Math.min(600000, +b.aw) : 0;
+  const changed = x => (score && (score[0] !== x.s?.[0] || score[1] !== x.s?.[1] || sv !== x.sv)) ||
+    (away && (x.aw?.d !== away || x.aw.t !== x.t));
+  if (cached && seat.hash === hash) {
+    if (cached.t > now) return true;
+    if (!changed(cached) && now - cached.t <= 11 && now - seat.saved < BEAT_INTERVAL) {
+      cached.t = now;
+      if (away) cached.aw = { t: now, d: away };
+      if (b.q) cached.q = 1;
+      return true;
+    }
+  }
+  // 保存時は他の席の更新と競合しないように読み直す。確定するまでメモリは更新しない。
+  const result = await st.transaction(async tx => {
+    if (hash && !signedIn(await tx.get("a:" + id), hash)) return false;
+    const k = "hs:" + m, h = await tx.get(k) || {};
+    if (!Object.hasOwn(h, id) && Object.keys(h).length >= 4) return null;
+    const prev = Object.hasOwn(h, id) ? h[id] : null;
+    const x = { ...(cached && (!prev || cached.t > prev.t) ? cached : prev) };
+    if ((!hash && x.verified) || x.t > now) return null;
+    const gap = x.g != null && now - beatTime(room, id, x) > 11;
+    const save = !prev || prev.g == null || (hash && !prev.verified) || gap || changed(x) || now - prev.t >= BEAT_INTERVAL;
+    if (hash) x.verified = 1;
+    x.g = gap ? now : x.g || 0;
+    x.t = now;
+    if (score) { x.s = score; x.sv = sv; }
+    if (away) x.aw = { t: now, d: away };
+    if (b.q) x.q = 1;
+    if (save) { h[id] = x; await tx.put(k, h); }
+    return { beat: x, saved: save ? now : prev.t, hash };
+  });
+  if (result) room.seats.set(id, result);
+  return result !== false;
 }
 const SQ = new Map(), SQM = new Map(), SQT = new Map();   // シングルスのランダムマッチの列：待っている人、決まった組み合わせ、待ち始めた時刻（メモリだけ）
 const DQ = new Map(), DQM = new Map();   // ダブルスのランダムマッチ：待っている人と、決まった組み合わせ（メモリだけ）   // オンライン表示・預かりの有無（メモリだけ）
@@ -1510,26 +1571,13 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     // 合図の間隔も保存する。本人確認済みの印だけを残し、旧版からの上書きを防ぐ。
     const sec = typeof b.sec === "string" ? b.sec.slice(0, 80) : "";
     const hash = sec ? await sha(sec) : null;
-    return st.transaction(async tx => {
-      if (hash && !signedIn(await tx.get("a:" + id), hash)) return J({ err: "auth" }, 401);
-      const k = "hs:" + m, h = await tx.get(k) || {};
-      if (!Object.hasOwn(h, id) && Object.keys(h).length >= 4) return J({ ok: 1 });
-      const x = Object.hasOwn(h, id) ? h[id] : (h[id] = {});
-      if ((!hash && x.verified) || x.t > now) return J({ ok: 1 });
-      if (hash) x.verified = 1;
-      if (x.g == null) { x.g = 0; x.t = now; }
-      if (now - x.t > 11) x.g = now;
-      x.t = now;
-      if (Array.isArray(b.s) && b.s.length === 2) {
-        x.s = b.s.map(v => Math.max(0, Math.min(99, v | 0)));
-        x.sv = b.sv ? 1 : 0;
-      }
-      const aw = +b.aw || 0;
-      if (aw >= 8000) x.aw = { t: now, d: Math.min(600000, aw) };
-      if (b.q) x.q = 1;
-      await tx.put(k, h);
-      return J({ ok: 1 });
-    });
+    const room = beatRoom(st, m, now);
+    // 同じ試合で保存中に次の合図が届いた時だけ、直前の確定を待つ。
+    const run = () => receiveBeat(st, room, m, id, hash, b, now);
+    const pending = room.pending ? room.pending.then(run, run) : run();
+    room.pending = pending;
+    try { return await pending ? J({ ok: 1 }) : J({ err: "auth" }, 401); }
+    finally { if (room.pending === pending) delete room.pending; }
   }
   if (action === "online") { const c = { all: 0 }; for (const [, v] of PRES) if (now - v[0] < 75) { c.all++; c[v[1]] = (c[v[1]] | 0) + 1; } return J(c); }   // いまゲームを開いている人数（フレンドの見張りの知らせから数える）
   if (action === "flogr") { const o = {}; for (let i = 0; i < 2; i++) { const d = jstDay(now - i * 86400); o[d] = (await st.get("flog:" + d)) || {}; } return J(o); }   // 接続失敗の数（中身は数だけ）
@@ -2911,7 +2959,7 @@ await dropReq(a.clq, t.id);
         const mine = side === "A" ? ra : rb; let okS = false;
         if (mine.length && mine.every(v => v === mine[0]) && now - x.ft[side] >= 20) {
           const foe = side === "A" ? x.B : x.A, has = (h, i) => !!(h && h[i] && Array.isArray(h[i].s));
-          const hb = await st.get("hs:" + rk) || {};
+          const hb = await matchBeats(st, beatRoom(obj.ctx.storage, rk, now), rk);
           // 相手チームの2人とも、この試合の合図を一度も送っていない時（12/17）：相手は試合の前に抜けていて、「もう一度」でCPUと戦っていた。
           // 前は「負けた」の申告だけ通り、CPUに負けるとレートが減り（抜けた相手は勝ち扱い）、CPUに勝っても証拠が無いので決まらなかった。人どうしの試合ではないので、レートは動かさない
           // 決まった（done）にはしない：あとから相手の合図や結果が届けば、今までの道で決まる（「もう一度」が始まる前に、次の番号へ「負けた」を送って無効にしておく、をさせない）
@@ -2969,10 +3017,11 @@ await dropReq(a.clq, t.id);
       if ((!inA && !inB) || a.id === host) return J({ err: "bad" }, 400);
       if (x.done) return J({ ...view(a, now, CC), done: 1, lv: x.lv ? 1 : 0, mate: x.lv && a.id === mate ? 1 : 0, d: (x.d || {})[a.id] | 0 });
       if (Object.keys(x.rp || {}).length) return J({ ...view(a, now, CC), void: 1 });   // もう結果が届き始めている試合は、ふつうの決め方に任せる
-      const hb = await liveBeats(st, rk), me = hb[a.id], hh = hb[host];
-      const meGap = !me || now - me.t > 12 || (me.g && now - me.g <= 25);   // 申し出た本人の合図が止まっていた＝本人の通信が切れていたのかもしれない
+      const room = beatRoom(obj.ctx.storage, rk, now);
+      const hb = await matchBeats(st, room, rk, true), me = hb[a.id], hh = hb[host];
+      const meGap = !me || now - beatTime(room, a.id, me) > 12 || (me.g && now - me.g <= 25);   // 申し出た本人の合図が止まっていた＝本人の通信が切れていたのかもしれない
       x.lf = x.lf || { t: now, c: {} }; if (!meGap) x.lf.c[a.id] = now;
-      const cl = Object.keys(x.lf.c), hostStale = hh ? now - hh.t > 12 : null;
+      const cl = Object.keys(x.lf.c), hostStale = hh ? now - beatTime(room, host, hh) > 12 : null;
       const leave = !meGap && (hostStale === true || (hostStale === null && cl.includes(mate) && cl.some(i => x.B.includes(i)) && now - x.lf.t >= 12));
       if (!leave) { await st.put("dqx:" + rk, x); return J(now - x.lf.t >= 24 ? { ...view(a, now, CC), void: 1 } : { wait: 1 }); }
       const acc = {}; for (const i of [host, ...x.B]) { const o = i === a.id ? a : await st.get("a:" + i); if (o) { if (o !== a) season(o, now); acc[i] = o; } }
@@ -3182,12 +3231,13 @@ await dropReq(a.clq, t.id);
       if (!r || !r.b || (r.a !== a.id && r.b !== a.id) || now - r.t > 3600) return J({ err: "no" }, 404);
       // どちらが抜けたかは、申し出の早さではなく「サーバーへの合図（rhb、5秒おき）が途切れていたか」で決める。
       // 回線を切った側は、その間サーバーにも合図を送れない。切られた側は送り続けている
-      const hb = await liveBeats(st, m), stale = x => !!x && now - x.t > 12, oid = r.a === a.id ? r.b : r.a;   // 「切った」のは、いま合図が止まっている人だけ（過去の一瞬の途切れや、サーバーの入れかえで記録が消えたことでは決めない）
+      const room = beatRoom(obj.ctx.storage, m, now), oid = r.a === a.id ? r.b : r.a;
+      const hb = await matchBeats(st, room, m, true), stale = x => !!x && now - beatTime(room, oid, x) > 12;   // 「切った」のは、いま合図が止まっている人だけ（過去の一瞬の途切れや、サーバーの入れかえで記録が消えたことでは決めない）
       // 何が起きたかの集計（日ごと）：あとで「切っていないのに負け」が出ていないかを数字で確かめるため
       const ffc = w => countMatch(st, w);
       // 申し出てきた人は、いまここにいる（申し出も合図として数える）。ただし、その前に合図が12秒より長く止まっていたら「途切れていた」と残す（12/13）：
       // 前は、画面を閉じて止まっていた側が戻ってすぐ申し出ると、止まっていたことが帳消しになり、点数が上なら抜けた側の勝ちになっていた
-      { const me = hb[a.id] || (hb[a.id] = { t: now, g: 0 }); if (now - me.t > 12) me.g = now; me.t = Math.max(now, me.t); await st.put("hs:" + m, hb); }
+      { const me = hb[a.id] || (hb[a.id] = { t: now, g: 0 }); if (now - beatTime(room, a.id, me) > 12) me.g = now; me.t = Math.max(now, me.t); await st.put("hs:" + m, hb); }
       // 点数は「最初の申し出の時」のものを使う（12/13）：申し出の後も端末の試合が動いていて、サーブ権のある側が、動かない相手に1人で点を足せた。
       // その点数が合図で届き、「進んでいる方の点数」で決めていたので、切れた時に勝っていた側が負けになっていた。
       // r.s＝それぞれが申し出た時の点数（その人から見た [自分, 相手] とサーブ権）、r.h＝最初の申し出の時に合図に残っていた点数
@@ -3251,7 +3301,7 @@ await dropReq(a.clq, t.id);
     }
     if (action === "rate") {
       const m = String(b.m || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 24), op = String(b.op || "").slice(0, 20); let win = !!b.win;
-      const hbOf = async () => await st.get("hs:" + m) || {};
+      const hbOf = () => matchBeats(st, beatRoom(obj.ctx.storage, m, now), m);
       a.nm = ngSafe(String(b.nm || "").replace(/[<>&"'\n\r]/g, "").slice(0, 12)); if (b.ch) a.ch = profileChar(b.ch);
       // 相手が古い版で結果を送ってこない試合：自分の結果だけで記録（相手は1000とみなし、幅は半分、1日15試合まで）
       if (b.solo) {

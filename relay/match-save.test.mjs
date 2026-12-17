@@ -9,12 +9,12 @@ let generation = 0;
 // 再起動のたびにモジュールを読み直す。中断時は確定前の書き込みをすべて捨てる。
 async function boot(saved = new Map(), stop = 0) {
   const { ssAcct } = await import("./ss_acct.js?restart=" + ++generation);
-  let rows = structuredClone(saved), writes = 0, tail = Promise.resolve();
+  let rows = structuredClone(saved), reads = 0, writes = 0, tail = Promise.resolve();
   function checkpoint() {
     if (++writes === stop) throw new Error("保存中断");
   }
   const store = map => ({
-    async get(k) { return structuredClone(map.get(k)); },
+    async get(k) { reads++; return structuredClone(map.get(k)); },
     async put(k, v) { map.set(k, structuredClone(v)); checkpoint(); },
     async delete(k) { map.delete(k); checkpoint(); }
   });
@@ -36,7 +36,7 @@ async function boot(saved = new Map(), stop = 0) {
     assert.equal(res.status, 200, action);
     return res.json();
   }
-  return { send, get rows() { return rows; }, get writes() { return writes; } };
+  return { send, get reads() { return reads; }, get rows() { return rows; }, get writes() { return writes; } };
 }
 
 async function setup(doubles = false) {
@@ -64,7 +64,8 @@ for (const action of ["rate","rate2","rff","dqff"]) {
     let firstReport;
     if (cut) {
       await db.send("rhb", { ...u[0], q: 1, s: [1,2] });
-      for (const n of [0,5,10,15]) await db.send("rhb", { ...u[1], s: [2,1] }, t+n);
+      // 再起動しても保存間隔と切断の猶予を超えていることが確実なケース。
+      for (let n = 0; n <= 60; n += 5) await db.send("rhb", { ...u[1], s: [2,1] }, t+n);
     } else if (doubles) {
       assert.equal((await db.send(action, { ...u[0], win: false }, t+14)).wait, 1);
     } else {
@@ -76,7 +77,7 @@ for (const action of ["rate","rate2","rff","dqff"]) {
       assert.equal((await first).d, -16);
     }
     const before = firstReport ?? db.rows;
-    const settle = server => server.send(action, { ...u[1], win: true }, t+15);
+    const settle = server => server.send(action, { ...u[1], win: true }, t+(cut ? 60 : 15));
     const clean = await boot(before);
     assert.equal((await settle(clean)).d, 16);
     assert.ok(clean.writes >= 5);
@@ -141,8 +142,8 @@ test("両者の合図が続く場合、再起動後も点数で決定し敗者�
 test("合図が途切れた本人が復帰後に申告、再起動を挟んでも相手の勝ち", async () => {
   const { db, u } = await setup();
   await db.send("rhb", u[0]);
-  for (const n of [0,5,10,15]) await db.send("rhb", u[1], t+n);
   const resumed = await boot(db.rows);
+  for (const n of [0,5,10,15]) await resumed.send("rhb", u[1], t+n);
   await resumed.send("rhb", u[0], t+15);
   const again = await boot(resumed.rows);
   const result = await again.send("rff", u[0], t+16);
@@ -157,4 +158,49 @@ test("旧版の単独報告も同じ試合なら一度だけ反映", async () =>
   const resumed = await boot(db.rows);
   assert.equal((await resumed.send("rate", report)).d, 8);
   assert.ok(isDeepStrictEqual(resumed.rows, db.rows));
+});
+
+test("変化なしはメモリのみ。30秒・得点・離席・途切れで保存", async () => {
+  const { db, u } = await setup();
+  const pulse = (n, score = 0, aw = 0) => db.send("rhb", { ...u[0], s: [score,0], aw }, t+n);
+  await pulse(0);
+  const { reads, writes } = db;
+  for (let n = 5; n < 30; n += 5) await pulse(n);
+  assert.equal(db.reads, reads);
+  assert.equal(db.writes, writes);
+  await pulse(30);
+  await pulse(35,1);
+  await pulse(40,1,9000);
+  await pulse(45,1,9000);
+  assert.equal(db.writes, writes+3);
+  await pulse(57,1);
+  assert.equal(db.writes, writes+4);
+  assert.equal(db.rows.get("hs:"+m)[u[0].id].g, t+57);
+});
+
+for (const action of ["rff","dqff"]) {
+  test(action + " 保存後25秒間の合図が消えても復帰直後に切断とみなさない", async () => {
+    const { db, u } = await setup(action === "dqff");
+    for (let n = 0; n <= 25; n += 5) {
+      for (const user of u) await db.send("rhb", user, t+n);
+    }
+    const resumed = await boot(db.rows);
+    assert.equal((await resumed.send(action,u[1],t+26)).wait, 1);
+    for (const user of u) await resumed.send("rhb", user, t+27);
+    assert.equal((await resumed.send(action,u[1],t+28)).wait, 1);
+    for (const user of u) await resumed.send("rhb", { ...user, s: [1,0] }, t+30);
+    for (const user of u) assert.equal(resumed.rows.get("hs:"+m)[user.id].g, 0);
+    for (const n of [35,40,45]) await resumed.send("rhb", u[1], t+n);
+    assert.equal((await resumed.send(action,u[1],t+45)).d, 16);
+  });
+}
+
+test("得点保存に失敗したら次の同じ合図で再試行する", async () => {
+  const { db, u } = await setup();
+  const server = await boot(db.rows, 2);
+  await server.send("rhb", { ...u[0], s: [0,0] });
+  const point = { ...u[0], s: [1,0] };
+  await assert.rejects(server.send("rhb", point, t+5), /保存中断/);
+  await server.send("rhb", point, t+10);
+  assert.deepEqual(server.rows.get("hs:"+m)[u[0].id].s, [1,0]);
 });
