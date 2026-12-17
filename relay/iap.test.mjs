@@ -580,3 +580,11 @@ test("衣装ガチャから外したスーパーレアは出ない（どのキ�
     for (let i = 0; i < 30; i++) for (const [k] of (await f.api("cosga", { n: 10, ch })).got) assert.ok(!COSGA_OFF.has(k), k);
   }
 });
+
+test("ギアガチャを券で引くと言われた時、券が無ければジェムを使わない", async () => {
+  const f = await fixture();
+  await f.update({ gem: 500, gtk: 0 });
+  const kind = Object.keys(SS_GEAR).find(k => k !== "rk") || Object.keys(SS_GEAR)[0];
+  assert.equal((await f.api("gacha", { kind, n: 1, tk: 1 }, 402)).err, "tk");
+  assert.equal((await f.read()).gem, 500);
+});

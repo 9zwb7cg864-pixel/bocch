@@ -231,7 +231,7 @@ const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be44
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
-const SRV_VER = "12/18-xmas7";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/18-xmas8";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -2990,6 +2990,7 @@ await dropReq(a.clq, t.id);
     const kind = String(b.kind || ""), n = b.n === 10 ? 10 : 1, cost = n === 10 ? 400 : 40, T = SS_GEAR[kind];
     if (!T) return J({ err: "bad" }, 400);
     const useT = n === 1 && b.tk && (a.gtk | 0) > 0;   // ガチャチケット（1回分）
+    if (b.tk && !useT) return J({ err: "tk" }, 402);   // 券で引くと言われた時は、券が無くてもジェムで引かない（別の端末で使った後など。12/17）
     if (!useT && (a.gem | 0) < cost) return J({ err: b.tk ? "tk" : "gem", need: cost - (a.gem | 0) }, 402);
     const by = { N: [], R: [], SR: [] }; for (const [id, r] of Object.entries(T)) if (by[r]) by[r].push(id);
     const rnd01 = () => crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296;
