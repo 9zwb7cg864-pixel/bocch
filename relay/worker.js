@@ -336,6 +336,14 @@ export class Topic extends DurableObject {
     if (topic === "ss-v1-live") return this.ssLive(req, h, action);
     if (topic === "ss-v1-clip") return this.ssClip(req, h, action, url);
     // Sausage Smash のアカウント・ジェム（話題 ss-v1-acct だけ。中身は ss_acct.js）
+    if (topic === "ss-v1-acct" && action === "lunchStats" && req.method === "GET") {
+      const status = await this.passStatus(req);
+      if (status !== 200) return new Response("forbidden", { status, headers: h });
+      const c = (await this.ctx.storage.get("lunchStats")) || {};
+      const day = new Date(now * 1000 + 9 * 3600e3).toISOString().slice(0, 10);
+      return Response.json({ all: c.all || {}, today: c.day === day ? c.today : {} },
+        { headers: { ...h, "Cache-Control": "no-store" } });
+    }
     if (topic === "ss-v1-acct") return ssAcct(this, req, h, action, now);
     // 利用状況の集計（話題 bocch-v1-stats だけ）
     if ((topic === "bocch-v1-stats" || topic === "ss-v1-stats") && action === "hit" && req.method === "POST") return this.statHit(req, { ...h, "X-Stat": "co1" });

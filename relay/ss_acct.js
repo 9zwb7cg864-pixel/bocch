@@ -222,7 +222,7 @@ async function sysmList(st, m, now) {   // 対象者の一覧（出した瞬間�
 const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
-const SRV_VER = "12/17-x24";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/17-x25";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -255,6 +255,10 @@ function ssMerge(oldP, incP) {
     if (X.bp && typeof X.bp === "object") {
       if (B.bp && typeof B.bp === "object" && X.bp.s === B.bp.s) { if ((X.bp.p | 0) > (B.bp.p | 0)) B.bp.p = X.bp.p; B.bp.cf = Object.assign({}, X.bp.cf || {}, B.bp.cf || {}); B.bp.cp = Object.assign({}, X.bp.cp || {}, B.bp.cp || {}); }
       else if (!B.bp || (X.bp.s | 0) > (B.bp.s | 0)) B.bp = X.bp;
+    }
+    // 土台のない古い保存で、まだ読み込んでいない開封分を消さない。
+    if (o.lxNo && o.lxNo !== n.lxNo) {
+      B.lxNo = o.lxNo; B.coin = o.coin;
     }
     out["ss-prof"] = JSON.stringify(B);
   } else if (o && !n) out["ss-prof"] = oldP["ss-prof"];   // 届いた保存にプロフィールが無い・壊れている：サーバー側のプロフィールを消さずに残す
@@ -385,6 +389,12 @@ function prof3(S, L, B) {
   for (const k of ["coin", "lp"]) { if (typeof S[k] !== "number" && typeof L[k] !== "number") continue; let d = (+L[k] || 0) - (+B[k] || 0); if (back) d = Math.max(0, d); R[k] = Math.max(0, Math.round((+S[k] || 0) + d)); }
   for (const k of ["games", "wins", "msN"]) if (S[k] != null || L[k] != null) R[k] = (S[k] | 0) + Math.max(0, (L[k] | 0) - (B[k] | 0));
   { const [lv, xp] = xpLv(xpTot(S.lv || 1, S.xp) + Math.max(0, xpTot(L.lv || 1, L.xp) - xpTot(B.lv || 1, B.xp))); R.lv = lv; R.xp = xp; }
+  // 同じ端末の別タブが開封し、手元と土台の片方だけに報酬が入っていると
+  // 差額にその報酬が混ざる。不一致のときは保存済みの残高に再同期する。
+  if (S.lxNo) {
+    if (L.lxNo !== B.lxNo) { R.coin = S.coin; R.lv = S.lv; R.xp = S.xp; }
+    R.lxNo = S.lxNo;
+  }
   if (/^\d{8}$/.test(String(S.fid || ""))) R.fid = S.fid;   // フレンドIDは変えない
   R.rk = inv3(S.rk, L.rk, B.rk); R.ch = inv3(S.ch, L.ch, B.ch);
   if (S.gr && typeof S.gr === "object" && L.gr && typeof L.gr === "object") { const bg = B.gr && typeof B.gr === "object" ? B.gr : {}; R.gr = fld3(S.gr, L.gr, bg); for (const k of Object.keys(L.gr)) if (k !== "st" && L.gr[k] && typeof L.gr[k] === "object" && !Array.isArray(L.gr[k])) R.gr[k] = inv3(S.gr[k], L.gr[k], bg[k]); }
@@ -584,7 +594,7 @@ async function apSub(cred) {
 // 控えるのは、その人の端末がこの仕組みを知っている版（合図に q:1）の時だけ：古い版は結果の画面で引いたことをサーバーに知らせないので、あとで新しい版にした時に二重に引いてしまう
 function lqAdd(o, m, now) { if (!o || !m) return; const q = (Array.isArray(o.lq) ? o.lq : []).filter(x => x && x.m && now - x.t < 30 * 86400 && x.m !== m); q.push({ m, t: now }); o.lq = q.slice(-20); }
 // 停止（BAN）：データを書きかえた人に「もう一度やったら停止」と伝えた上で、またやった時に持ち主が oban で付ける（12/16 ひろとさん）。ゲームは今のところ何も出さない（保存などがエラーになるだけ）
-const BAN_NO = new Set(["save", "rstart", "rate", "rff", "daily", "mission", "rank", "mclaim", "bpc", "srack", "gacha", "xclaim", "xshare"]);
+const BAN_NO = new Set(["lunchStart", "lunchPlay", "lunchEnd", "lunchOpen", "save", "rstart", "rate", "rff", "daily", "mission", "rank", "mclaim", "bpc", "srack", "gacha", "xclaim", "xshare"]);
 // 利用権 (pass) と請求の有無 (passSubs) は別。利用期限を過ぎても未払いの再試行や更新通知の遅れがある。
 const ended = p => p.st === "canceled" || p.st === "incomplete_expired";
 const mayBill = p => !ended(p) && !(p.cancel === true && ["active", "trialing"].includes(p.st));
@@ -700,6 +710,161 @@ async function canDelete(env, list, now) {
   return true;
 }
 
+// ランチボックス。端末の保存とは別の台帳。日付で戻すのは獲得枠だけ。
+function lunchView(l, now) {
+  const day = jstDay(now);
+  return { day, points: l?.points || 0, today: l?.day === day ? l.today : 0,
+    count: (l?.earned || 0) - (l?.opened || 0), opened: l?.opened || 0, rev: l?.rev || 0 };
+}
+function lunchRainbow(a) {
+  // 衣装ガチャ導入時、ここで a の所持キャラと排出対象の衣装を照合する。
+  return { color: "rainbow", kind: "gem", amount: 50 };
+}
+function lunchRoll(a) {
+  // 200 通り。端数を捨て、銀の内訳も同じ乱数で決める。
+  let r;
+  do { r = crypto.getRandomValues(new Uint8Array(1))[0]; } while (r >= 200);
+  if (r < 132) return { color: "brown", kind: "coin", amount: 100 };
+  if (r < 157) return { color: "silver", kind: "coin", amount: 250 };
+  if (r < 182) return { color: "silver", kind: "xp", amount: 200 };
+  if (r < 198) return { color: "gold", kind: "gtk", amount: 1 };
+  return lunchRainbow(a);
+}
+async function lunchOpen(tx, a, no, now) {
+  const k = "lunch:" + a.id, l = await tx.get(k), lunch = lunchView(l, now);
+  if (!Number.isSafeInteger(no) || no < 1 || no > lunch.opened + 1) return { err: "number", lunch };
+  const key = "lunchGift:" + a.id + ":" + no;
+  let gift = await tx.get(key);
+  if (!gift) {
+    if (!lunch.count || no !== lunch.opened + 1) return { err: "empty", lunch };
+    const p = lgProf(a.p);
+    if (!p || Array.isArray(p)) return { err: "save", lunch };
+    gift = { no, ...lunchRoll(a), t: now };
+    if (gift.kind === "gem" || gift.kind === "gtk") a[gift.kind] = (a[gift.kind] | 0) + gift.amount;
+    else {
+      // 端末が次に送る差分の土台にも反映する。応答を失っても保存の写しには残る。
+      if (gift.kind === "xp") [p.lv, p.xp] = xpLv(xpTot(p.lv || 1, p.xp) + gift.amount);
+      else p.coin = (p.coin | 0) + gift.amount;
+      p.lxNo = no;   // 土台を照合する印だけ。開封の可否は上の台帳で決める。
+      a.p["ss-prof"] = JSON.stringify(p);
+      a.pt = Math.max(now, (a.pt | 0) + 1); a.pd = "srv";
+    }
+    l.opened = no; l.rev++;
+    const counts = (await tx.get("lunchStats")) || { all: {}, today: {} };
+    if (counts.day !== lunch.day) { counts.day = lunch.day; counts.today = {}; }
+    for (const c of [counts.all, counts.today]) c[gift.color] = (c[gift.color] || 0) + 1;
+    await tx.put("lunchStats", counts);
+    await tx.put("a:" + a.id, a);
+    await tx.put(k, l);
+    await tx.put(key, gift);
+  }
+  // 同じ番号の再送は記録済みの中身と最新の残高を返すだけ。
+  const p = lgProf(a.p);
+  return { gift, lunch: lunchView(l, now), gem: a.gem | 0, gtk: a.gtk | 0,
+    prof: p && { coin: p.coin | 0, lv: p.lv || 1, xp: p.xp | 0, lxNo: p.lxNo } };
+}
+
+const lunchSeats = mask => [0, 1, 2, 3].filter(i => mask & (1 << i));
+async function lunchStart(tx, id, b, now) {
+  // mask の偶数席と奇数席が対戦。空席は CPU、両陣営に人が必要。
+  const { mode, mask, seat } = b;
+  if (![3, 7, 9, 11, 13, 15].includes(mask) || !lunchSeats(mask).includes(seat)) return { err: "seat" };
+  const peer = mode === "friend" || (mode === "pair" && mask === 15);
+  const issue = peer && seat === 0 && !b.m;
+  const m = issue ? rnd(24, ID_A) : b.m;
+  if (typeof m !== "string" || !(peer ? /^[a-z0-9]{24}$/.test(m) :
+    mode === "rand" ? mask === 3 && /^[a-z0-9]{12}$/.test(m) :
+    mode === "dq" && mask === 15 && /^q[a-z0-9]{9}(r([1-9]|[12]\d|30))?$/.test(m))) return { err: "match" };
+  const key = "lunchMatch:" + m, prev = await tx.get(key);
+  if (peer && !prev && !issue) return { err: "match" };
+  const x = prev || { mode, mask, start: now, players: {} };
+  if (x.done || x.mode !== mode || x.mask !== mask || now - x.start > 60) return { err: "match" };
+  if (x.players[seat]?.id === id) return { m };
+  if (x.end || x.players[seat] || Object.values(x.players).some(p => p.id === id)) return { err: "seat" };
+  const active = "lunchPlay:" + id, last = await tx.get(active);
+  if (last && now - last.t < 5) return { err: "wait" };
+  if (last && last.m !== m) {
+    // 次の試合を始めたら、成立しなかった試合の途中経過は不要。
+    const old = "lunchMatch:" + last.m;
+    if (!(await tx.get(old))?.done) await tx.delete(old);
+  }
+  x.players[seat] = { id, t: now };
+  await tx.put(active, { m, t: now });
+  await tx.put(key, x);
+  return { m };
+}
+function lunchScore(s) {
+  return Array.isArray(s) && s.length === 2 && s.every(v => Number.isInteger(v) && v >= 0 && v <= 15);
+}
+async function lunchResult(tx, id, b, now, mid) {
+  const { m, seat, sc } = b;
+  if (typeof m !== "string" || !/^[a-z0-9]{10,24}$/.test(m) || ![0, 1, 2, 3].includes(seat)) return { err: "match" };
+  const key = "lunchMatch:" + m, x = await tx.get(key);
+  if (x?.done) return !mid && x.awards?.[id] != null ? { added: x.awards[id] } : { err: "closed" };
+  const p = x?.players[seat];
+  if (!p || p.id !== id || now - x.start > 3600 || !lunchScore(sc)) return { err: "match" };
+  const hi = Math.max(...sc), lo = Math.min(...sc), live = hi < 15 && (hi < 11 || hi - lo <= 1);
+  if (mid) {
+    if (!live || hi + lo < 2 || now - p.t < 2 || p.end) return { err: "score" };
+    if (!p.mid) { p.mid = sc; p.at = now; await tx.put(key, x); }
+    return { ok: 1 };
+  }
+  // 11点先取、延長は2点差か15点まで。ラケット破損の決着も全員の一致が必要。
+  const valid = hi === 11 ? lo <= 9 : hi > 11 && (hi - lo === 2 || (hi === 15 && lo === 14));
+  if (!p.mid || now - p.t < 15 || now <= p.at || sc.some((v, i) => v < p.mid[i]) ||
+      typeof b.win !== "boolean" || (b.broken != null && typeof b.broken !== "boolean") || (b.broken === true ? !live : !valid || b.win !== (sc[0] > sc[1]))) return { err: "score" };
+  const winner = (seat & 1) ^ (b.win ? 0 : 1);
+  const end = [sc[seat & 1], sc[1 - (seat & 1)], winner, +!!b.broken].join("/");
+  if (x.end && x.end !== end) {
+    await tx.put(key, { done: true }); return { err: "mismatch" };
+  }
+  if (!p.end) { p.end = now; x.end = end; x.winner = winner; await tx.put(key, x); }
+  return lunchAward(tx, m, x, id, now);
+}
+// 結果報告が先に全員分届いたときは、レート確定時に処理。画面を閉じても再送に頼らない。
+async function lunchRated(st, m, id, now) {
+  try {
+    await st.transaction(async tx => {
+      const x = await tx.get("lunchMatch:" + m);
+      if (x?.end && !x.done && (x.mode === "rand" || x.mode === "dq")) await lunchAward(tx, m, x, id, now);
+    });
+  } catch {}   // 箱の記録で通常の対戦を止めない。端末の再確認でも同じ判定をする。
+}
+async function lunchAward(tx, m, x, id, now) {
+  const winner = x.winner, key = "lunchMatch:" + m;
+  const seats = lunchSeats(x.mask), ids = seats.map(i => x.players[i]?.id);
+  if (!seats.every(i => x.players[i]?.end)) return { wait: 1 };
+  // レート戦はさらに通常決着と照合。単独申告・途中抜け・無効は対象外。
+  if (x.mode === "rand") {
+    const r = await tx.get("rd:" + m);
+    if (!r) return { wait: 1 };
+    if (!r.both || r.t < x.start || r.w !== ids[winner] || r.l !== ids[1 - winner]) return { err: "rate" };
+  } else if (x.mode === "dq") {
+    const r = await tx.get("dqx:" + m);
+    if (!r?.done) return { wait: 1 };
+    if (r.bad || r.one || r.lv || !r.d || seats.some(i => (i & 1 ? r.B : r.A)[i >> 1] !== ids[i] ||
+        (r.d[ids[i]] > 0) !== ((i & 1) === winner))) return { err: "rate" };
+  }
+  for (const uid of ids) {
+    const a = await tx.get("a:" + uid);
+    if (!a || a.ban || (await tx.get("lunchPlay:" + uid))?.m !== m) return { err: "inactive" };
+  }
+  const awards = {}, day = jstDay(now);
+  for (const i of seats) {
+    const uid = x.players[i].id, k = "lunch:" + uid;
+    const l = (await tx.get(k)) || { points: 0, earned: 0, opened: 0, rev: 0 };
+    if (l.day !== day) { l.day = day; l.today = 0; }
+    awards[uid] = l.today >= 5 ? 0 : (i & 1) === winner ? 2 : 1;
+    if (!awards[uid]) continue;
+    l.points += awards[uid]; l.rev++;
+    if (l.points >= 10) { l.points -= 10; l.today++; l.earned++; }
+    await tx.put(k, l);
+  }
+  // 全員への加点と消し込みは一括。日付変更・再起動後の再送でも加点しない。
+  await tx.put(key, { done: true, awards });
+  return { added: awards[id] };
+}
+
 function view(a, now, cc = "") {
   const pass = !!(a.pass && a.pass.end > now && ["active", "trialing", "past_due"].includes(a.pass.st || "active"));
   const day = jstDay(now);
@@ -725,7 +890,7 @@ async function bugList(st) { const a = [...(await st.list({ prefix: "bug:", limi
 // lg:<id> = { day, days:[日ごとの控えの日付], pw:上書き前の控えの通し番号, e:[{ t, a:受け口, ... }] }（直近 LG_MAX 件）
 // hd:<id>:<日付> = その日の最初の保存の直前の中身（LG_DAYS 日分）／ pw:<id>:<0〜4> = 別の端末・持ち主の操作で置きかわる直前の中身（5世代）
 const LG_MAX = 400, LG_DAYS = 7, LG_PW = 5;
-const LG_ACT = new Set(["credit", "vote2", "rfn", "me", "mclaim", "gauth", "aauth", "glink", "take", "save", "buy", "daily", "mission", "rank", "gacha", "xclaim", "xshare", "bpc", "srack", "link", "iap", "adel", "olv", "ogear", "oadj", "obk", "odfl", "ogd", "oban"]);
+const LG_ACT = new Set(["lunchOpen", "credit", "vote2", "rfn", "me", "mclaim", "gauth", "aauth", "glink", "take", "save", "buy", "daily", "mission", "rank", "gacha", "xclaim", "xshare", "bpc", "srack", "link", "iap", "adel", "olv", "ogear", "oadj", "obk", "odfl", "ogd", "oban"]);
 const lgProf = p => { try { const x = JSON.parse((p || {})["ss-prof"] || "null"); return x && typeof x === "object" ? x : null; } catch (e) { return null; } };
 const lgOwn = f => { const o = []; if (!f) return o; const ad = (k, x) => { if (x && x.own && typeof x.own === "object") for (const i of Object.keys(x.own)) o.push(k + ":" + i); }; ad("rk", f.rk); ad("ch", f.ch); if (f.gr && typeof f.gr === "object") for (const k of Object.keys(f.gr)) if (k !== "st") ad(k, f.gr[k]); return o; };
 const lgSum = p => { const f = lgProf(p); if (!f) return null; let fr = 0; try { const L = JSON.parse((p || {})["ss-friends"] || "[]"); fr = Array.isArray(L) ? L.length : 0; } catch (e) {} return { g: f.games | 0, w: f.wins | 0, lv: f.lv | 0, c: f.coin | 0, lp: f.lp | 0, bp: (f.bp && f.bp.p) | 0, own: lgOwn(f).length, fr }; };
@@ -1742,7 +1907,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const sec = rnd(24, ID_A + "ABCDEFGHJKLMNPQRSTUVWXYZ");
     const a = { id, sh: await sha(sec), t: now, gem: WEL, spent: 0, wel: 1, subsIndexed: 1 };
     await st.put("a:" + id, a);
-    return J({ id, sec, ...view(a, now, CC) });
+    return J({ id, sec, ...view(a, now, CC), lunch: lunchView(null, now) });
   }
   if (action === "peek") {   // 引き継ぎの前に、つなぐ先のアカウントの中身（名前・レベル・レート）を見せる。新しい鍵は出さない
     const k = await hkCheck(st, b, now); if (k.res) return J(k.res[0], k.res[1]);
@@ -1881,6 +2046,19 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   const put = async () => { await st.put("a:" + a.id, a); return J(view(a, now, CC)); };
   const day = jstDay(now);
 
+  if (action === "lunch") return J({ lunch: lunchView(await st.get("lunch:" + a.id), now) });
+  if (["lunchStart", "lunchPlay", "lunchEnd", "lunchOpen"].includes(action)) {
+    const result = await st.transaction(async tx => {
+      const current = await tx.get(accountKey);
+      if (!signedIn(current, hh) || current.ban) return { err: "auth" };
+      if (action === "lunchOpen") return lunchOpen(tx, current, b.no, now);
+      if (action === "lunchStart") return lunchStart(tx, current.id, b, now);
+      const r = await lunchResult(tx, current.id, b, now, action === "lunchPlay");
+      if (action === "lunchEnd" && !r.wait) r.lunch = lunchView(await tx.get("lunch:" + current.id), now);
+      return r;
+    });
+    return J(result, result.err ? 409 : 200);
+  }
   if (action === "adel" || action === "passcheck") {
     const denied = () => J({ err: "pass", end: a.pass?.end | 0 }, 409);
     const pending = a.subsIndexed ? [] : await pendingSubs(env, a.id);
@@ -1910,7 +2088,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       if ((a.spent | 0) > 0 || (a.log || []).length) await tx.put("del:" + a.id, { t: now, made: a.t || 0, spent: a.spent | 0, log: a.log || [] });
       if (a.g) await tx.delete("g:" + a.g);   // Google とのひもづけも消す
       if (a.ap) await tx.delete("ap:" + a.ap);   // Apple とのひもづけも消す
-      for (const k of ["bk:", "pv:", "svy:", "rh:", "rht:", "a:"]) await tx.delete(k + a.id);
+      for (const k of ["bk:", "pv:", "svy:", "rh:", "rht:", "lunch:", "lunchPlay:", "a:"]) await tx.delete(k + a.id);
       return J({ ok: 1 });
     });
   }
@@ -1935,7 +2113,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   }
   if (action === "me") {
     const cr = a.cwr, cg = await cwClaim(st, a, now); if (a.cwr !== cr) await st.put("a:" + a.id, a);
-    const v = view(a, now, CC), c = CUR[CC]; if (cg) v.cwg = cg;
+    const v = view(a, now, CC), c = CUR[CC]; v.lunch = lunchView(await st.get("lunch:" + a.id), now); if (cg) v.cwg = cg;
     if (b.nm != null && !ngBad(String(b.nm)) && await pnReg(st, a, String(b.nm).replace(/[<>&"'\n\r]/g, "").slice(0, 12), b.fid)) await st.put("a:" + a.id, a);
     { const f = String(b.fid || "").replace(/\D/g, "").slice(0, 8); if (f.length === 8) { const L = ((await st.get("cli:" + f)) || []).filter(x => now - x.t < 7 * 86400); if (L.length) v.cli = L.length; } }
     if (c && CC !== "JP") { const r = await fxGet(st, now); if (r && r[c]) v.fx = { c, r: r[c] }; }
@@ -2581,6 +2759,7 @@ await dropReq(a.clq, t.id);
       await st.put(pk, pl);
     }
     await st.put(lk, lb); x.done = 1; await st.put("dqx:" + rk, x); try { await st.delete("hs:" + rk); } catch (e) {}
+    if (!x.one) await lunchRated(st, rk, a.id, now);
     return J({ ...view(a, now, CC), d: x.d[a.id] | 0 });
   }
   // ダブルスのランダムで、部屋を作った人（席0＝A[0]）が試合の途中で抜けた時（12/13、ひろとさんの判断「抜けた人だけ負け」）。
@@ -2854,6 +3033,9 @@ await dropReq(a.clq, t.id);
       if (!single) return J({ ...view(a, now, CC), wait: 1 });
       try { const fk = "ffs:" + day, f = (await st.get(fk)) || {}, w = win ? "rate_single_win" : "rate_single_lose"; f[w] = (f[w] | 0) + 1; await st.put(fk, f); } catch (e) {}
     }
+    const start = await st.get("rf:" + m);
+    const both = !single && r.win !== win && start?.b && start.t <= r.t && now - start.t <= 3600 &&
+      ((start.a === a.id && start.b === op) || (start.a === op && start.b === a.id));
     await st.delete("rf:" + m);   // ふつうに終わった試合は、途中抜けの申し出を受け付けない
     if (!single && r.id === op && r.op === a.id && r.win === win) {
       // 両方が同じ結果（ふつうは両方「勝った」：途中で切れて、どちらも相手が抜けたと思った）を送ってきた（12/13）：前はどちらのレートも動かなかった。
@@ -2889,8 +3071,9 @@ await dropReq(a.clq, t.id);
     await st.delete(mk);
     if (RMD.size > 4000) { for (const [k, v] of RMD) if (now - v.t > 900) RMD.delete(k); }
     RMD.set(m, { t: now, w: win ? a.id : op, l: win ? op : a.id, d });   // 決まった結果をしばらく覚えておく（先に送って待っていた側が、あとで聞き直した時に返す）
-    try { await st.put("rd:" + m, { t: now, w: win ? a.id : op, l: win ? op : a.id, d }); await st.delete("hs:" + m); } catch (e) {}   // サーバーが入れかわっても返せるように、ストレージにも残す
+    try { await st.put("rd:" + m, { t: now, both: !!both, w: win ? a.id : op, l: win ? op : a.id, d }); await st.delete("hs:" + m); } catch (e) {}   // サーバーが入れかわっても返せるように、ストレージにも残す
     await st.put("a:" + o.id, o); await st.put("a:" + a.id, a);
+    if (both) await lunchRated(st, m, a.id, now);
     return J({ ...view(a, now, CC), d: win ? d : -d, cap: pn >= PAIR_MAX ? 1 : 0 });
   }
   if (action === "lb" && b.k === "p") {
