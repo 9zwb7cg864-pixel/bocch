@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { registerHooks } from "node:module";
-import { ssAcct, settle, SS_GEAR, SS_PLINK, SS_SEA_PL } from "./ss_acct.js";
+import { ssAcct, settle, SS_GEAR, SS_COS, COSGA, SS_PLINK, SS_SEA_PL } from "./ss_acct.js";
 
 // Worker の基底クラスだけ差し替え、署名確認とアカウントへの中継は本体を通す。
 const hooks = registerHooks({
@@ -496,4 +496,71 @@ test("ブラウザ版で半額のリンクを使うのは対象国のジェム�
     const normal = await link("JP");
     for (const cc of ["ID", "TH"]) assert.equal((await link(cc)) === normal, pack === "bp960");
   }
+});
+
+test("衣装ガチャ：ノーマル・レアは全キャラから、スーパーレアは選んだキャラだけ。ジェムを引いた分だけ減らしてサーバーに記録。足りない・準備中のキャラは何も変えない", async () => {
+  const f = await fixture();
+  await f.update({ gem: 450 });
+  const ten = await f.api("cosga", { n: 10, ch: "frank" });
+  assert.equal(ten.got.length, 10);
+  for (const [k, r] of ten.got) { assert.equal(SS_COS[k][1], r); if (r === "SR") assert.equal(SS_COS[k][0], "frank"); }
+  assert.ok(ten.got.some(([, r]) => r !== "N"));
+  assert.ok(!ten.got.some(([k]) => /_santa$/.test(k)));
+  assert.equal(ten.gem, 50);
+  const a = await f.read();
+  for (const [k] of ten.got) assert.ok(a.cos.includes(k) && ten.cos.includes(k));
+  assert.equal(ten.cgp, a.cgp | 0);
+  assert.equal((await f.api("cosga", { n: 10, ch: "frank" }, 402)).err, "gem");
+  assert.equal((await f.api("cosga", { n: 1, ch: "bologna" }, 409)).err, "soon");
+  assert.equal((await f.api("cosga", { n: 1, ch: "x" }, 400)).err, "bad");
+  assert.equal((await f.read()).gem, 50);
+});
+
+test("衣装ガチャの天井：スーパーレアが出ないまま100回目はスーパーレア。数は全キャラで共通、スーパーレアで0に戻る", async () => {
+  const f = await fixture();
+  await f.update({ gem: 400, cgp: 99 });
+  const one = await f.api("cosga", { n: 1, ch: "wiener" });
+  assert.equal(one.got[0][1], "SR");
+  assert.equal(one.cgp, 0);
+  await f.update({ gem: 400, cgp: 95 });
+  const ten = await f.api("cosga", { n: 10, ch: "sausage" });
+  const i = ten.got.findIndex(([, r]) => r === "SR");
+  assert.ok(i >= 0 && i <= 4);
+  assert.equal(ten.cgp, 9 - ten.got.map(([, r]) => r).lastIndexOf("SR"));
+  assert.equal(COSGA.ten, 100);
+  assert.equal(SS_COS[one.got[0][0]][0], "wiener");
+});
+
+test("衣装ガチャ：何度引いてもノーマル・レアは別のキャラの衣装もまざって出る", async () => {
+  const f = await fixture();
+  await f.update({ gem: 4000 });
+  const chs = new Set();
+  for (let i = 0; i < 10; i++) for (const [k, r] of (await f.api("cosga", { n: 10, ch: "sausage" })).got) { if (r !== "SR") chs.add(SS_COS[k][0]); else assert.equal(SS_COS[k][0], "sausage"); }
+  assert.ok(chs.size >= 4);
+});
+
+test("衣装ガチャのかぶり：サーバーで持っていた衣装と同じ回で先に出た衣装は3つ目が1", async () => {
+  const f = await fixture();
+  const all = Object.keys(SS_COS).filter(k => SS_COS[k][1] !== "SR" || SS_COS[k][0] === "chorizo");
+  await f.update({ gem: 400, cos: all.slice(0, all.length - 1) });
+  const ten = await f.api("cosga", { n: 10, ch: "chorizo" });
+  const last = all[all.length - 1], seen = new Set();
+  for (const [k, , d] of ten.got) { assert.equal(d, k !== last || seen.has(k) ? 1 : 0); seen.add(k); }
+});
+
+test("衣装ガチャの10連券：券があればジェムを使わず1枚減らして引く。券がなければ tk、同じ番号の送り直しは二重に引かない", async () => {
+  const f = await fixture();
+  await f.update({ gem: 0, ctk10: 1 });
+  const ten = await f.api("cosga", { n: 10, ch: "frank", tk: 1, rq: "r1" });
+  assert.equal(ten.got.length, 10);
+  assert.equal(ten.gem, 0);
+  assert.equal(ten.ctk10, 0);
+  const again = await f.api("cosga", { n: 10, ch: "frank", tk: 1, rq: "r1" });
+  assert.deepEqual(again.got, ten.got);
+  assert.equal((await f.read()).ctk10, 0);
+  assert.equal((await f.api("cosga", { n: 10, ch: "frank", tk: 1, rq: "r2" }, 402)).err, "tk");
+  await f.update({ gem: 40, ctk10: 3 });
+  const one = await f.api("cosga", { n: 1, ch: "frank", tk: 1, rq: "r3" });
+  assert.equal(one.gem, 0);
+  assert.equal(one.ctk10, 3);
 });
