@@ -132,9 +132,10 @@ async function finish(tx, m, winners, losers, now, env) {
   if (counts) await tx.put(STATS, counts);
   await tx.put(key, now);
 }
-export async function rated(st, m, winners, losers, now, env) {
+// レート確定と同じトランザクションで付与する。
+export async function ratedInTransaction(tx, m, winners, losers, now, env) {
   if (!active(now) && env.SS_TEST_NOW !== "1") return;
-  await st.transaction(tx => finish(tx, m, winners, losers, now, env));
+  await finish(tx, m, winners, losers, now, env);
 }
 
 // フレンド対戦はレートとは独立。サーバーが番号を発行し、各席を別の認証済みアカウントに固定。
