@@ -1133,9 +1133,25 @@ export function isAppRequest(req) {
   return /^(capacitor|ionic):\/\//i.test(origin);
 }
 
+// 試合の結果（rate）が届いたか・どう返したかの控え（メモリだけ、最新4000件）。「勝ったのにレートが入らない」を、届いていないのか・断ったのかで分けるため（12/17）。持ち主の orl で見る
+const RTLOG = [];
 export async function ssAcct(obj, req, h, action, now) {
   let id = "", b = null, B = null;
   if (req.method === "POST" && LG_ACT.has(action)) { try { const t = await req.clone().text(); if (t.length <= 70000) { b = JSON.parse(t || "{}"); id = String((b && b.id) || "").slice(0, 20); if (id) B = await obj.ctx.storage.get("a:" + id); } } catch (e) {} }
+  if (action === "rate" && req.method === "POST") {
+    let q = {}; try { q = JSON.parse((await req.clone().text()) || "{}") || {}; } catch (e) {}
+    const row = { t: now, a: String(q.id || "").slice(0, 20), m: String(q.m || "").slice(0, 24), op: String(q.op || "").slice(0, 20), w: q.win ? 1 : 0, so: q.solo ? 1 : 0, app: isAppRequest(req) ? 1 : 0 };
+    let res; try { res = await ssAcct0(obj, req, h, action, now); } catch (e) { row.x = String(e && e.message || e).slice(0, 80); RTLOG.push(row); if (RTLOG.length > 4000) RTLOG.splice(0, RTLOG.length - 4000); throw e; }
+    row.s = res.status; try { const j = await res.clone().json(); row.r = j.err || (j.wait ? "wait" : j.cap ? "cap" : "d" + (j.d | 0)); } catch (e) {}
+    RTLOG.push(row); if (RTLOG.length > 4000) RTLOG.splice(0, RTLOG.length - 4000);
+    return res;
+  }
+  if (action === "orl") {   // 持ち主：rate の控え（since 秒より後）
+    let q = {}; try { q = JSON.parse((await req.clone().text()) || "{}") || {}; } catch (e) {}
+    const r0 = await ssAcct0(obj, new Request(req.url, { method: "POST", headers: req.headers, body: JSON.stringify({ code: q.code }) }), h, "orlchk", now);
+    if (r0.status !== 200) return r0;
+    const since = +q.since || 0; return new Response(JSON.stringify({ n: RTLOG.length, list: RTLOG.filter(x => x.t > since) }), { headers: { ...h, "Content-Type": "application/json", "Cache-Control": "no-store" } });
+  }
   const res = await ssAcct0(obj, req, h, action, now);
   if (B) { try { await lgNote(obj.ctx.storage, id, action, b, B, now); } catch (e) {} }   // 記録に失敗しても、本来の返事はそのまま返す
   return res;
@@ -2091,6 +2107,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const denied = await ownerError(b?.code);
     return denied || business(obj, b, J, now);
   }
+  if (action === "orlchk") { const denied = await ownerError(b.code); if (denied) return denied; return J({ ok: 1 }); }   // 持ち主の orl（rate の控え）の合言葉の確かめ
   if (action === "iaplist") {   // 持ち主：iPhone アプリの課金の一覧
     const denied = await ownerError(b.code); if (denied) return denied;
     return J({ list: (await st.get("iaplog")) || [], now });
