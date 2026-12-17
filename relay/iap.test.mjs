@@ -529,3 +529,12 @@ test("衣装ガチャの天井：スーパーレアが出ないまま100回目�
   assert.equal(ten.cgp, 9 - ten.got.map(([, r]) => r).lastIndexOf("SR"));
   assert.equal(COSGA.ten, 100);
 });
+
+test("衣装ガチャのかぶり：サーバーで持っていた衣装と同じ回で先に出た衣装は3つ目が1", async () => {
+  const f = await fixture();
+  const all = Object.keys(SS_COS).filter(k => SS_COS[k][0] === "chorizo");
+  await f.update({ gem: 400, cos: all.slice(0, all.length - 1) });
+  const ten = await f.api("cosga", { n: 10, ch: "chorizo" });
+  const last = all[all.length - 1], seen = new Set();
+  for (const [k, , d] of ten.got) { assert.equal(d, k !== last || seen.has(k) ? 1 : 0); seen.add(k); }
+});
