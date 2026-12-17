@@ -229,7 +229,8 @@ async function sysmList(st, m, now) {   // 対象者の一覧（出した瞬間�
 const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
-const SRV_VER = "12/18-xmas5";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
+const SRV_VER = "12/18-xmas6";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -2072,6 +2073,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   const day = jstDay(now);
 
   if (action === "lunch") return J({ lunch: lunchView(await st.get("lunch:" + a.id), now) });
+  if ((action === "cosga" || action === "lunchStart") && now < GO_1219 && env.SS_GO_EARLY !== "1") return J({ err: "soon" }, 409);   // 衣装ガチャとランチボックスは 12/19 0:00（日本時間）から。端末の時計を進めても先に使えないように
   if (["lunchStart", "lunchPlay", "lunchEnd", "lunchOpen"].includes(action)) {
     const result = await st.transaction(async tx => {
       const current = await tx.get(accountKey);

@@ -25,7 +25,7 @@ async function fixture(count = 2) {
   };
   const post = async (action, data, status = 200) => {
     const req = new Request("https://local.invalid/", { method: "POST", body: JSON.stringify(data) });
-    const res = await ssAcct({ ctx: { storage }, env: {} }, req, {}, action, now);
+    const res = await ssAcct({ ctx: { storage }, env: { SS_GO_EARLY: "1" } }, req, {}, action, now);
     const j = await res.json();
     assert.equal(res.status, status, action + " " + (j.err || ""));
     return j;

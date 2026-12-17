@@ -48,7 +48,7 @@ async function fixture(env = {}) {
   const st = memoryStorage();
   async function post(action, data = {}, status = 200, headers = {}) {
     const req = new Request("https://local.invalid/", { method: "POST", headers, body: JSON.stringify(data) });
-    const response = await ssAcct({ ctx: { storage: st }, env }, req, {}, action, now);
+    const response = await ssAcct({ ctx: { storage: st }, env: { SS_GO_EARLY: "1", ...env } }, req, {}, action, now);
     assert.equal(response.status, status, action);
     return response.json();
   }
@@ -563,4 +563,12 @@ test("衣装ガチャの10連券：券があればジェムを使わず1枚減�
   const one = await f.api("cosga", { n: 1, ch: "frank", tk: 1, rq: "r3" });
   assert.equal(one.gem, 0);
   assert.equal(one.ctk10, 3);
+});
+
+test("衣装ガチャとランチボックスは 12/19 0:00（日本時間）より前はサーバーでも受け付けず、ジェムも減らない", async () => {
+  const f = await fixture({ SS_GO_EARLY: "0" });
+  await f.update({ gem: 450 });
+  assert.equal((await f.api("cosga", { n: 10, ch: "frank" }, 409)).err, "soon");
+  assert.equal((await f.api("lunchStart", { mode: "cpu", seat: 0, mask: 1 }, 409)).err, "soon");
+  assert.equal((await f.read()).gem, 450);
 });
