@@ -597,3 +597,11 @@ test("アプリ1.0.4（av 7）からは 12/19 より前でも衣装ガチャを�
   const ok = await f.api("cosga", { n: 1, ch: "frank", av: 7 }, 200, { "X-App": "1" });
   assert.equal(ok.got.length, 1);
 });
+
+test("審査用：12/19 より前にアプリ1.0.4で開くと、ランチボックスを1つだけもらえる。ブラウザと古いアプリはもらえない", async () => {
+  const f = await fixture({ SS_GO_EARLY: "0" });
+  assert.equal((await f.api("lunch", {})).lunch.count, 0);
+  assert.equal((await f.api("lunch", { av: 6 }, 200, { "X-App": "1" })).lunch.count, 0);
+  assert.equal((await f.api("lunch", { av: 7 }, 200, { "X-App": "1" })).lunch.count, 1);
+  assert.equal((await f.api("me", { av: 7 }, 200, { "X-App": "1" })).lunch.count, 1);
+});
