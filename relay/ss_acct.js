@@ -1201,6 +1201,28 @@ let ok=0;$('go').onclick=async()=>{if(!ok){ok=1;$('go').textContent='もう一�
 $('go').disabled=true;$('msg').textContent='送っています…';try{const r=await fetch(A+'msend',{method:'POST',body:JSON.stringify({code:pass(),title:$('ti').value,body:$('bo').value})});const j=await r.json();$('msg').textContent=j.ok?'送りました':j.err==='auth'?'合言葉がちがいます':'送れませんでした（'+(j.err||r.status)+'）';}catch(e){$('msg').textContent='送れませんでした';}$('go').disabled=false;};</script>`;
     return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
   }
+  if (req.method === "GET" && action === "omtp") {   // 持ち主：1人の最近の試合の記録を見るページ（「勝ったのにレートが上がらない」の問い合わせ用。見るだけで何も変えない）
+    const html = `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>試合の記録を見る</title><style>body{font:15px system-ui;margin:16px;background:#151022;color:#fff}input,button{font:16px system-ui;padding:10px;border-radius:8px;border:0;margin:4px 0;width:100%;box-sizing:border-box}button{background:#ffd23f;color:#170a2e;font-weight:700}.c button{background:#4a2a9a;color:#fff}pre{white-space:pre-wrap;word-break:break-all;background:#0c0816;padding:8px;border-radius:8px;font-size:12px}</style>
+<h2>試合の記録を見る</h2><input id=pw type=password placeholder="合言葉" autocomplete=off><input id=q placeholder="名前かフレンド番号（8けた）"><input id=d type=number value=2 min=1 max=14 placeholder="何日前まで"><button id=go>探す</button><p id=msg></p><div id=out></div>
+<script>const A=location.pathname.replace(/omtp$/,''),$=i=>document.getElementById(i);let password='';
+function pass(){const i=$('pw');if(i.value){password=i.value;i.value='';}return password;}
+addEventListener('pagehide',()=>{password='';$('pw').value='';});
+const post=async(a,b)=>{const r=await fetch(A+a,{method:'POST',body:JSON.stringify(Object.assign({code:pass()},b))});const j=await r.json().catch(()=>({}));j._s=r.status;return j;};
+const ft=t=>{const d=new Date(t*1000+9*3600000);return d.toISOString().slice(5,16).replace('T',' ');};
+async function show(id,nm){const out=$('out');out.replaceChildren();const h=document.createElement('h3');h.textContent=(nm||'')+'（'+id+'）';out.append(h);
+ const t0=Math.floor(Date.now()/1000)-86400*Math.max(1,Math.min(14,+$('d').value||2));
+ for(const [sc,lb] of [['rd','ふつうに決まった試合'],['rf','途中で切れた試合'],['rm','片方の結果だけ届いた試合']]){
+  const p=document.createElement('pre');p.textContent=lb+'：読んでいます…';out.append(p);let L=[],nx='';
+  for(let i=0;i<40;i++){const j=await post('omt',{id,scan:sc,t0,start:nx});if(j._s!==200){p.textContent=lb+'：読めませんでした（'+(j.err||j._s)+'）';L=null;break;}L=L.concat(j.hit||[]);nx=j.next||'';if(!nx)break;}
+  if(L)p.textContent=lb+'（'+L.length+'件）\\n'+L.map(x=>{const v=x.v||{};return (v.t?ft(v.t)+'  ':'')+x.k+'\\n  '+JSON.stringify(v);}).join('\\n')||lb+'：なし';}
+}
+$('go').onclick=async()=>{const q=$('q').value.trim();if(!q)return;$('msg').textContent='探しています…';const j=await post('obk',{fid:q});
+ if(j._s===401||j._s===429){$('msg').textContent=j._s===429?'しばらく待ってからお試しください':'合言葉がちがいます';return;}
+ $('msg').textContent='';if(j.cands){const out=$('out');out.replaceChildren();const c=document.createElement('div');c.className='c';for(const x of j.cands){const b=document.createElement('button');b.textContent=(x.nm||'')+'（'+(x.fid||x.id)+'）';b.onclick=()=>show(x.id,x.nm);c.append(b);}out.append(c);return;}
+ if(!j.id){$('msg').textContent='見つかりません（名前は登録した通りに入れてください）';return;}show(j.id,j.nm);};
+</script>`;
+    return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+  }
   if (req.method === "GET" && action === "ocl") {   // 持ち主：クランの名前を運営が変えるページ（不適切な名前の対応）
     const html = `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>クランの名前を変える</title><style>body{font:15px system-ui;margin:14px;background:#151022;color:#fff}input,button{font:15px system-ui;padding:9px;border-radius:8px;border:1px solid #666;box-sizing:border-box}button{background:#ffd23f;color:#222;font-weight:700;border:0}.r{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid #3a3350}.n{flex:1 1 150px;font-weight:700;word-break:break-all}.s{font-size:12px;color:#b9b0d8}.ng{color:#ff8a8a}.w{background:#ff6b6b;color:#fff}</style>
 <h2>クランの名前を変える</h2><p class=s>名前を変えると、クランの画面の上に「運営が仮の名前に変えました。リーダーは新しい名前を付けてください」と出ます。リーダーはすぐ付け直せます。新しい名前を空のままにすると「クラン＋数字」になります。</p>
