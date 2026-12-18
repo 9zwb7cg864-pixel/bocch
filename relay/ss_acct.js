@@ -1677,7 +1677,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const denied = await ownerError(b.code); if (denied) return denied;
     if (action === "oban") {   // 持ち主：アカウントを停止する { id, on: 1, why } ／ 解く { id, on: 0 }。停止の時はランキングからも外す
       const t = await st.get("a:" + String(b.id || "")); if (!t) return J({ err: "none" }, 404);
-      if (b.on) { t.ban = { t: now, why: String(b.why || "").slice(0, 60) }; { const lb = await lbGet(st, "lb:" + seaN(now)); if (lb[t.id]) { delete lb[t.id]; lbDirty(st); } } { const lk = "lbd:" + seaN(now), lb = await st.get(lk); if (lb && lb[t.id]) { delete lb[t.id]; await st.put(lk, lb); } } }
+      if (b.on) { t.ban = { t: now, why: String(b.why || "").slice(0, 60) }; { const lb = await lbGet(st, "lb:" + seaN(now)); if (lb[t.id]) { delete lb[t.id]; lbDirty(st); await lbFlush(st); } }   /* 停止は次の試合で直らないので、すぐ書く */ { const lk = "lbd:" + seaN(now), lb = await st.get(lk); if (lb && lb[t.id]) { delete lb[t.id]; await st.put(lk, lb); } } }
       else delete t.ban;
       t.adj = [...(t.adj || []), { t: now, ban: b.on ? 1 : 0, why: String(b.why || "").slice(0, 60) }].slice(-30); await st.put("a:" + t.id, t);
       return J({ ok: 1, id: t.id, nm: t.nm || "", ban: t.ban || null });
@@ -1798,7 +1798,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       if (bpT) { let pr = {}; try { pr = JSON.parse((t.p || {})["ss-prof"] || "{}"); } catch (e) {} const sn = seaN(now), cur = pr.bp && pr.bp.s === sn ? pr.bp : { s: sn, p: 0, cf: {}, cp: {}, dn: { d: "", n: 0, a: 0 } }; out.bp0 = Math.floor((cur.p | 0) / 150);
         if (bpT * 150 > (cur.p | 0)) { cur.p = bpT * 150; pr.bp = cur; if (t.pd !== "srv" || t.pt !== now) await st.put("pv:" + t.id, { p: saveFields((await st.get("a:" + t.id)).p), pt: t.pt, pd: t.pd || "", t: now }); t.p = Object.assign({}, t.p || {}, { "ss-prof": JSON.stringify(pr) }); t.pt = now; t.pd = "srv"; out.bp = bpT; } }
       const rtD = Math.max(-500, Math.min(500, b.rt | 0));   // レートの足し引き（切断の判定まちがいの埋め合わせ）
-      if (rtD) { season(t, now); out.rt0 = t.rt || RT0; t.rt = Math.max(0, out.rt0 + rtD); out.rt = t.rt; const lb = await lbGet(st, "lb:" + seaN(now)); lb[t.id] = [t.rt, t.nm || "", t.ch || "", t.rw | 0, t.rl | 0]; lbDirty(st); }
+      if (rtD) { season(t, now); out.rt0 = t.rt || RT0; t.rt = Math.max(0, out.rt0 + rtD); out.rt = t.rt; const lb = await lbGet(st, "lb:" + seaN(now)); lb[t.id] = [t.rt, t.nm || "", t.ch || "", t.rw | 0, t.rl | 0]; lbDirty(st); await lbFlush(st); }
       const give = String(b.give || "").trim(), gv = [];   // 例 "rk:65 sh:18 hd:7 ch:frank cos:sausage_santa"（アイテムを渡す）
       for (const w of give.split(/[\s,、]+/)) { const m = /^(rk|sh|gt|hd|ch|cos):([a-z0-9_]+)$/.exec(w); if (!m) continue;
         if (m[1] === "cos") { if (!COS.includes(m[2])) continue; t.cos = t.cos || []; if (!t.cos.includes(m[2])) { t.cos.push(m[2]); gv.push(w); } continue; }
@@ -1858,7 +1858,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       t.rt = Math.max(0, before.rt + cl(b.rt, 500)); t.rw = Math.max(0, before.rw + cl(b.rw, 50)); t.rl = Math.max(0, before.rl + cl(b.rl, 50));
       (t.adj = t.adj || []).push({ t: now, rt: cl(b.rt, 500), rw: cl(b.rw, 50), rl: cl(b.rl, 50), why: String(b.why || "").slice(0, 60) }); t.adj = t.adj.slice(-20);
       await st.put("a:" + t.id, t);
-      { const lb = await lbGet(st, "lb:" + seaN(now)); lb[t.id] = [t.rt, t.nm || "", t.ch || "", t.rw | 0, t.rl | 0]; lbDirty(st); }
+      { const lb = await lbGet(st, "lb:" + seaN(now)); lb[t.id] = [t.rt, t.nm || "", t.ch || "", t.rw | 0, t.rl | 0]; lbDirty(st); await lbFlush(st); }
       return J({ id: t.id, nm: t.nm || "", before, after: { rt: t.rt, rw: t.rw, rl: t.rl } });
     }
     if (action === "ocode") {
