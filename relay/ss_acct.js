@@ -274,7 +274,7 @@ const TURNC = {};
 const FQ_MOVE_END = Date.parse("2026-12-25T00:00:00+09:00") / 1000;   // 分ける前（12/18）の申請・さそいを ss-v1-acct から引き取るのはこの時まで
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
-const SRV_VER = "12/18-xmas20";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/18-xmas21";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -570,6 +570,9 @@ async function cwClaim(st, a, now) {
 }
 const RT0 = 1000, RK = 32, PAIR_MAX = Infinity, SUS_N = 5;   // レートは毎回動かす（上限なし）。同じ人が同じ相手に1日 SUS_N 回以上勝ったら、見張りの一覧（sus）に記録する
 const RBAND = [[1600, 100], [1400, 50], [1200, 20], [1100, 10]];
+// シーズンの最高レート（rtx＝シングルス、drtx＝ダブルス）。レートが上がった所で呼ぶ。シーズンが変わったら、始まりのレートから数え直す
+function peak(a) { const r = a.rt || RT0, d = a.drt || RT0; if (!(a.rtx >= r)) a.rtx = r; if (!(a.drtx >= d)) a.drtx = d; return a; }
+const peakOf = (a, k) => Math.max(a[k + "x"] | 0, a[k] || RT0);
 function season(a, now) {
   const s = seaN(now); if (a.rs === s) return false;
   if (a.rs && (a.rw | 0) + (a.rl | 0) > 0) {
@@ -584,7 +587,7 @@ function season(a, now) {
     a.drrew = { s: a.rs, rt, g, w: a.drw | 0, l: a.drl | 0 };
     a.drt = Math.round(RT0 + (rt - RT0) / 2);
   }
-  a.rs = s; a.rw = 0; a.rl = 0; a.drw = 0; a.drl = 0; return true;
+  a.rs = s; a.rw = 0; a.rl = 0; a.drw = 0; a.drl = 0; a.rtx = a.rt || RT0; a.drtx = a.drt || RT0; return true;
 }
 
 // Google でのログイン：ID トークン（JWT）を Google の公開鍵で確かめて、Google アカウントの番号（sub）だけを取り出す。メールや名前は使わない
@@ -949,7 +952,7 @@ function accountView(a, now, cc, env) {
     daily: a.dDay === day ? 1 : 0, streak: a.streak | 0, mission: a.mDay === day ? 1 : 0, rank: a.rank | 0,
     code: a.code ? 1 : 0, of: offers(day), p: saveFields(a.p), pt: a.pt | 0, pd: a.pd || "", links: Object.keys(SS_LINKS).length && !NO_SELL.includes(cc) ? 1 : 0,
     xc: xCode(a.id), xg: a.xg ? 1 : 0, xs: a.xsDay === day ? 1 : 0,
-    svy: 1, g: a.g ? 1 : 0, ap: a.ap ? 1 : 0, vt: a.vt == null ? -1 : a.vt, vte: VT_END, v2: a.v2 | 0, v2e: V2_END, rt: a.rt || RT0, rw: a.rw | 0, rl: a.rl | 0, rs: seaN(now), rend: seaEnd(seaN(now)), bpu: a.bpu === seaN(now) ? 1 : 0, cht: a.cht | 0, gtk: a.gtk | 0, bpc: a.bpc && a.bpc.s === seaN(now) ? a.bpc : null, rrew: a.rrew || null, drt: a.drt || RT0, drw: a.drw | 0, drl: a.drl | 0, drrew: a.drrew || null,
+    svy: 1, g: a.g ? 1 : 0, ap: a.ap ? 1 : 0, vt: a.vt == null ? -1 : a.vt, vte: VT_END, v2: a.v2 | 0, v2e: V2_END, rt: a.rt || RT0, rtx: peakOf(a, "rt"), drtx: peakOf(a, "drt"), rw: a.rw | 0, rl: a.rl | 0, rs: seaN(now), rend: seaEnd(seaN(now)), bpu: a.bpu === seaN(now) ? 1 : 0, cht: a.cht | 0, gtk: a.gtk | 0, bpc: a.bpc && a.bpc.s === seaN(now) ? a.bpc : null, rrew: a.rrew || null, drt: a.drt || RT0, drw: a.drw | 0, drl: a.drl | 0, drrew: a.drrew || null,
     rg: seaOn(cc) ? "sea" : "", cc, rfn: a.rfn | 0, lq: Array.isArray(a.lq) ? a.lq.length : 0,
     ad: Math.max(0, AD_DAY - (a.ad && a.ad.d === day ? a.ad.n | 0 : 0)),   // 今日あと何回、広告でジェムをもらえるか（アプリだけ）
     bn: bnView(a, now),   // サーバーから出す帯（お知らせ・投票）
@@ -2568,7 +2571,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     };
     const skill = Array.isArray(pr.tech) ? pr.tech[0] : "";
     let cl = null; if (t.cl) { const c = await st.get("cl:" + t.cl); if (c) cl = { n: c.n, em: c.em }; }
-    return J({ prof: { title: t.title || "", nm: ngSafe(t.nm || pr.name || ""), lv: pr.lv | 0, lp: pr.lp | 0, rt: t.rt || 0, rw: t.rw | 0, rl: t.rl | 0, ch: profileChar(pr.ch?.eq),
+    return J({ prof: { title: t.title || "", nm: ngSafe(t.nm || pr.name || ""), lv: pr.lv | 0, lp: pr.lp | 0, rt: t.rt || 0, rtx: peakOf(t, "rt"), drt: t.drt || RT0, drtx: peakOf(t, "drt"), rw: t.rw | 0, rl: t.rl | 0, ch: profileChar(pr.ch?.eq),
       rk: eq("rk", pr.rk), sh: eq("sh", gr.sh), gt: eq("gt", gr.gt), hd: eq("hd", gr.hd), tech: PROFILE_SKILLS.has(skill) ? skill : "", cl, me: t.id === a.id ? 1 : 0 } });
   }
   if (action === "urpt") {   // 対戦相手を通報する（試合の結果から）。1人1日10回まで。管理ページの「不具合の報告」に出す
@@ -3048,7 +3051,7 @@ await dropReq(a.clq, t.id);
     const W = aw ? x.A : x.B, L = aw ? x.B : x.A, tr = T => T.reduce((t, i) => t + ((acc[i] && acc[i].drt) || RT0), 0) / T.length;
     const d = Math.max(1, Math.round(RK * (1 - 1 / (1 + Math.pow(10, (tr(L) - tr(W)) / 400)))));
     x.d = {}; const lk = "lbd:" + seaN(now), lb = (await st.get(lk)) || {};
-    for (const i of W) { const o = acc[i]; if (!o) continue; o.drt = (o.drt || RT0) + d; o.drw = (o.drw | 0) + 1; x.d[i] = d; await cwWin(st, o, now); }
+    for (const i of W) { const o = acc[i]; if (!o) continue; o.drt = (o.drt || RT0) + d; peak(o); o.drw = (o.drw | 0) + 1; x.d[i] = d; await cwWin(st, o, now); }
     for (const i of L) { const o = acc[i]; if (!o) continue; const b0 = o.drt || RT0; o.drt = Math.max(0, b0 - d); o.drl = (o.drl | 0) + 1; x.d[i] = o.drt - b0; }   // 記録には実際に減った分を残す（0で止まった時に、あとで戻す道具 odqfix が多く戻さないように）
     for (const o of Object.values(acc)) { lb[o.id] = [o.drt, o.nm || "", o.ch || "", o.drw | 0, o.drl | 0]; await st.put("a:" + o.id, o); }
     const ks = Object.keys(lb); if (ks.length > 1600) { ks.sort((p, q) => lb[q][0] - lb[p][0]).slice(1500).forEach(k => delete lb[k]); }
@@ -3092,7 +3095,7 @@ await dropReq(a.clq, t.id);
     const tr = T => T.reduce((t, i) => t + ((acc[i] && acc[i].drt) || RT0), 0) / T.length;
     const d = Math.max(1, Math.round(RK * (1 - 1 / (1 + Math.pow(10, (tr([host]) - tr(x.B)) / 400)))));
     x.d = {}; const lk = "lbd:" + seaN(now), lb = (await st.get(lk)) || {};
-    for (const i of x.B) { const o = acc[i]; if (!o) continue; o.drt = (o.drt || RT0) + d; o.drw = (o.drw | 0) + 1; x.d[i] = d; await cwWin(st, o, now); }
+    for (const i of x.B) { const o = acc[i]; if (!o) continue; o.drt = (o.drt || RT0) + d; peak(o); o.drw = (o.drw | 0) + 1; x.d[i] = d; await cwWin(st, o, now); }
     { const o = acc[host]; if (o) { const b0 = o.drt || RT0; o.drt = Math.max(0, b0 - d); o.drl = (o.drl | 0) + 1; x.d[host] = o.drt - b0; if (hh && hh.q) lqAdd(o, rk, now); } }   // 実際に減った分を残す
     x.d[mate] = 0;
     for (const o of Object.values(acc)) { lb[o.id] = [o.drt, o.nm || "", o.ch || "", o.drw | 0, o.drl | 0]; await st.put("a:" + o.id, o); }
@@ -3335,7 +3338,7 @@ await dropReq(a.clq, t.id);
       if (pn >= 2) { prot = 0; await ffc("protect_over"); } else { L_.dcp = { d: day, n: pn + 1 }; await ffc("protect"); }
     }
     const d = Math.max(1, Math.round(RK * (1 - 1 / (1 + Math.pow(10, (rl - rw) / 400)))));
-    W_.rt = rw + d; if (!prot) { L_.rt = Math.max(0, rl - d); L_.rl = (L_.rl | 0) + 1; if ((r.q && r.q[lid]) || (hb[lid] && hb[lid].q)) lqAdd(L_, m, now); } W_.rw = (W_.rw | 0) + 1;   // lqAdd：負けた側が結果の画面を見ないまま閉じていた時に、あとでランクを引くための控え
+    W_.rt = rw + d; peak(W_); if (!prot) { L_.rt = Math.max(0, rl - d); L_.rl = (L_.rl | 0) + 1; if ((r.q && r.q[lid]) || (hb[lid] && hb[lid].q)) lqAdd(L_, m, now); } W_.rw = (W_.rw | 0) + 1;   // lqAdd：負けた側が結果の画面を見ないまま閉じていた時に、あとでランクを引くための控え
     await cwWin(st, W_, now);
     { const lb = await lbGet(st, "lb:" + seaN(now)); for (const x of [a, o]) lb[x.id] = [x.rt, x.nm || "", x.ch || "", x.rw | 0, x.rl | 0]; lbTrim(lb); lbDirty(st); }
     await susNote(st, day, W_, L_, fpn + 1, now);
@@ -3355,7 +3358,7 @@ await dropReq(a.clq, t.id);
       if (sn >= 15) { await st.put("a:" + a.id, a); return J({ ...view(a, now, CC), d: 0, cap: 1 }); }
       const my = a.rt || RT0, e = 1 / (1 + Math.pow(10, (RT0 - my) / 400));
       let d = Math.round((RK / 2) * ((win ? 1 : 0) - e)); if (win && d < 1) d = 1; if (!win && d > -1) d = -1;
-      a.rt = Math.max(0, my + d); if (win) a.rw = (a.rw | 0) + 1; else a.rl = (a.rl | 0) + 1;
+      a.rt = Math.max(0, my + d); peak(a); if (win) a.rw = (a.rw | 0) + 1; else a.rl = (a.rl | 0) + 1;
       if (win) await clWk(st, a, now);   // 自分の申告だけの勝ちは、クラン戦の勝ち数には入れない（相手の確認が無いので、試合をせずに勝ち数を足せてしまう）。週の勝ち数の表示には入れる
       await st.put(sk, sn + 1);
       { const lb = await lbGet(st, "lb:" + seaN(now)); lb[a.id] = [a.rt, a.nm || "", a.ch || "", a.rw | 0, a.rl | 0]; lbTrim(lb); lbDirty(st); }
@@ -3419,7 +3422,7 @@ await dropReq(a.clq, t.id);
     if (pn < PAIR_MAX) {
       const W_ = win ? a : o, L_ = win ? o : a, rw = W_.rt || RT0, rl = L_.rt || RT0;
       d = Math.max(1, Math.round(RK * (1 - 1 / (1 + Math.pow(10, (rl - rw) / 400)))));
-      W_.rt = rw + d; L_.rt = Math.max(0, rl - d); W_.rw = (W_.rw | 0) + 1; L_.rl = (L_.rl | 0) + 1;
+      W_.rt = rw + d; peak(W_); L_.rt = Math.max(0, rl - d); W_.rw = (W_.rw | 0) + 1; L_.rl = (L_.rl | 0) + 1;
       await cwWin(st, W_, now);
       await st.put(pk, pn + 1); await susNote(st, day, W_, L_, pn + 1, now);
       { const lb = await lbGet(st, "lb:" + seaN(now)); for (const x of [a, o]) lb[x.id] = [x.rt, x.nm || "", x.ch || "", x.rw | 0, x.rl | 0]; lbTrim(lb); lbDirty(st); }
