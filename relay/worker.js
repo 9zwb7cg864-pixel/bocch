@@ -34,7 +34,7 @@ import { checkPass, digest } from "./security.js";
 // フレンドの受信箱（bocch-v1-in-…）だけは30日保存する（12時間だと、開かない人に申請が届かない）
 // since は all / 90s / 15m / 3h / UNIX秒。
 import { DurableObject } from "cloudflare:workers";
-import { ssAcct, isAppRequest, SS_PLINK, SS_SEA_PL, SEA_CC } from "./ss_acct.js";
+import { ssAcct, isAppRequest, SS_PLINK, SS_SEA_PL, SEA_CC, isoNote } from "./ss_acct.js";
 
 const KEEP_SEC = 12 * 3600;     // 保存期間
 const KEEP_IN = 30 * 86400;     // フレンドの受信箱の保存期間
@@ -59,6 +59,8 @@ function cors(req) {
     "Vary": "Origin",
   };
 }
+// 入れ物 ss-v1-fr で受ける処理（アカウントを読まない：フレンドの見張り・申請・受け取り・オンラインの人数・接続失敗の数）
+const FR_ACTS = new Set(["fsync", "fpull", "freq", "flog", "flogr", "online"]);
 function originOk(req) {
   const o = req.headers.get("Origin");
   return !o || ORIGINS.some(r => r.test(o));   // ブラウザ以外（Originなし）は許可
@@ -74,11 +76,17 @@ export default {
       const sp = parts[0].replace("-tally", "-stats");
       url.pathname = "/" + sp + "/hit"; req = new Request(url.toString(), req); parts = [sp, "hit"];
     }
+    // 中の入れ物どうしの知らせ（pres_in）は外から受けない
+    if (parts[0] === "ss-v1-acct" && parts[1] === "pres_in") return new Response("forbidden\n", { status: 403 });
+    // フレンドの見張り・申請・オンラインの人数・接続失敗の数（アカウントを読まない処理）は、別の入れ物 ss-v1-fr で受ける（12/18）。
+    // アカウントの入れ物は1つで全員の処理を順番にこなしていて、混む時間に詰まっていた。問い合わせの約3割がこれなので、分けて軽くする
+    const fr = parts[0] === "ss-v1-acct" && FR_ACTS.has(parts[1] || "");
     // 国とアプリの判定は中継側で付ける。送る側が書いた値は上書き。
     if (parts[0] === "ss-v1-acct" || ((parts[0] === "bocch-v1-stats" || parts[0] === "ss-v1-stats") && parts[1] === "hit")) {
       const hd = new Headers(req.headers);
       hd.set("X-CC", String(req.cf?.country || ""));
       hd.set("X-App", isAppRequest(req) ? "1" : "0");
+      if (fr) hd.set("X-Fr", "1"); else hd.delete("X-Fr");
       req = new Request(req, { headers: hd });
     }
     const topic = parts[0] || "";
@@ -86,7 +94,7 @@ export default {
       return new Response("bocch relay ok\n", { headers: { ...cors(req), "Content-Type": "text/plain; charset=utf-8" } });
     }
     if (!originOk(req)) return new Response("forbidden\n", { status: 403 });
-    const stub = env.TOPIC.get(env.TOPIC.idFromName(topic));
+    const stub = env.TOPIC.get(env.TOPIC.idFromName(fr ? "ss-v1-fr" : topic));
     return stub.fetch(req);
   },
 };
@@ -280,6 +288,8 @@ export class Topic extends DurableObject {
     const topic = parts[0], action = parts[1] || "";
     const now = Math.floor(Date.now() / 1000);
     const h = cors(req);
+    // 同じメモリの置き場で動く入れ物ごとの処理の数（ss-v1-acct の止まりの手がかり。中身は数だけ。12/18）
+    isoNote(topic === "ss-v1-acct" && req.headers.get("X-Fr") === "1" ? "ss-v1-fr" : (/^[a-z]+-v1-[a-z]+/.exec(topic || "") || ["x:" + String(topic || "").slice(0, 6)])[0]);
 
     if (topic === "ss-v1-peer") {
       if (req.method === "GET" && action === "peerjs") return this.peerFetch(req, url, parts, h);
@@ -976,6 +986,7 @@ export class Topic extends DurableObject {
     if (name) await this.ctx.storage.setAlarm(Date.now() + 60000);
   }
   async alarm() {
+    isoNote("alarm");
     const name = await this.ctx.storage.get("name");
     if (!name || this.players(null) > 0) return;
     const live = this.env.TOPIC.get(this.env.TOPIC.idFromName("bocch-v1-live"));
@@ -983,7 +994,7 @@ export class Topic extends DurableObject {
   }
 
   // 受け取ったメッセージ（ping 以外）は使わない。送信は POST で行う
-  async webSocketMessage(ws, msg) { if (this.isPeer) { const a = ws.deserializeAttachment() || {}; if (a.p) this.peerMsg(ws, a, msg); } }
+  async webSocketMessage(ws, msg) { isoNote(this.isPeer ? "ws:peer" : "ws"); if (this.isPeer) { const a = ws.deserializeAttachment() || {}; if (a.p) this.peerMsg(ws, a, msg); } }
   async webSocketClose(ws, code) { try { ws.close(code === 1005 ? 1000 : code, "bye"); } catch (e) {} if (this.isPeer) return; await this.gone(ws); }
   async webSocketError(ws) { try { ws.close(1011, "error"); } catch (e) {} if (this.isPeer) return; await this.gone(ws); }
 }
