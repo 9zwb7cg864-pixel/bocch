@@ -218,21 +218,47 @@ const SYSM = [
     bo: "いつもSausage Smashで遊んでいただき、ありがとうございます。\n\n調整をいつ入れるかの投票は、12月15日 23:59に締め切りました。\n\n① なるべく早く調整する：2,495票\n② シーズンが終わるのを待つ：562票\n\nこの結果から、調整はシーズンの途中で、なるべく早く入れます。投票してくださったみなさん、ありがとうございました。\n\nいまは、ランキング上位の方々と一緒に調整を進めています。本番に入れる前の試験版を遊んでもらい、その手応えをもとに数値を決めてから入れます。入れる日が決まったら、またお知らせします。\n\n投票の時にお伝えしたとおり、調整のあとは次のようにします。\n・調整のすぐあとの数試合は、負けてもレートが下がらないようにします\n・レートが変わらない対戦も作り、新しい調整に慣れる練習ができるようにします\n\nこれからもSausage Smashをよろしくお願いします。",
     tr: { en: { ti: "The fix will come as soon as possible", bo: "Thank you for playing Sausage Smash.\n\nThe vote on when to make the fix closed on December 15 at 23:59 (Japan time).\n\n1. Fix it as soon as possible: 2,495 votes\n2. Wait until the season ends: 562 votes\n\nBased on this result, the fix will be made as soon as possible, during the season. Thank you to everyone who voted.\n\nWe are now working on the fix together with top-ranked players. They are playing a test build before it goes live, and we will set the numbers based on their feedback. We will let you know once the date is decided.\n\nAs promised when the vote started, after the fix:\n- For the first few matches right after the fix, your rating will not go down even if you lose\n- We will add matches where your rating does not change, so you can practice and get used to the new balance\n\nThank you for your continued support of Sausage Smash." } } },
 ];
+// 持ち主の道具・まとめて数える処理の読み込み（12/18）：この入れ物（SQLite）の読み込みは同期で、1回に数千件読むとその間（1〜2秒）全員の処理が止まっていた。
+// 12/17 の夜は混む時間に全件読みが続き、そのたびに試合の結果・保存が待たされて、結果が届かない試合が増えた（20:47 からは数分すべて 500）。
+// 100件ずつ読み、そのたびにタイマーで一息ついて、待っているほかの人の処理を先に通す。返すものは st.list と同じ（同じ並び・同じ上限）
+const LIST_PAGE = 100, nap = () => new Promise(r => setTimeout(r, 0));
+async function slowList(st, o) {
+  const lim = o.limit > 0 ? o.limit : Infinity, out = new Map(); let q = Object.assign({}, o);
+  for (;;) {
+    const n = Math.min(LIST_PAGE, lim - out.size); q.limit = n;
+    const m = await st.list(q); let last;
+    for (const [k, v] of m) { out.set(k, v); last = k; }
+    if (m.size < n || out.size >= lim) return out;
+    q = Object.assign({}, o); delete q.start; q.startAfter = last;
+    await nap();
+  }
+}
+const SYSB = new Map(), XSC = {};   // 対象者の一覧を作っている途中（同じ一覧を何人もが同時に作り始めないように）
 async function sysmList(st, m, now) {   // 対象者の一覧（出した瞬間に1回だけ作る）
   let L = await st.get(m.lst); if (L) return L;
+  if (m.top) return sysmBuild(st, m, now);   // ランキングの上位は1件読むだけなので、その場で作る
+  // 全部のアカウントから作る一覧は、100件ずつ一息つきながら作るので、この問い合わせでは待たない（待つ間に同じ人の別の処理が入り、
+  // 呼んだ側が読んだ古いアカウントで上書きしないように。Codex の指摘 12/18）。できるまでは「まだ入っていない」として扱い、次の問い合わせから届く
+  if (!SYSB.has(m.lst)) { const job = sysmBuild(st, m, now).catch(() => null).finally(() => SYSB.delete(m.lst)); SYSB.set(m.lst, job); }
+  return null;
+}
+async function sysmBuild(st, m, now) {
+  let L;
   if (m.top) {   // シングルスのランキング（レート）の上位 m.top 人。作った瞬間の順位で固定する（並べ方はランキングの画面 lb と同じ）。top は確かめ用の [レート, 名前]
     const all = Object.entries((await st.get("lb:" + seaN(now))) || {}).sort((p, q) => q[1][0] - p[1][0]).slice(0, m.top);
     L = { t: now, ids: all.map(x => x[0]), top: all.map(x => [x[1][0], x[1][1] || ""]) }; await st.put(m.lst, L); return L;
   }
-  const ids = []; const all = await st.list({ prefix: "a:" });
-  for (const [, v] of all) { if (!v || !v.id) continue; const pass = v.pass && v.pass.end > now && ["active", "trialing", "past_due"].includes(v.pass.st || "active"); if (pass || v.bpu === seaN(now)) ids.push(v.id); }
+  const ids = []; let after;   // 全部のアカウントを一度に覚えない（500件ずつ見て、番号だけ残す）
+  for (;;) { const all = await slowList(st, { prefix: "a:", startAfter: after, limit: 500 });
+    for (const [k, v] of all) { after = k; if (!v || !v.id) continue; const pass = v.pass && v.pass.end > now && ["active", "trialing", "past_due"].includes(v.pass.st || "active"); if (pass || v.bpu === seaN(now)) ids.push(v.id); }
+    if (all.size < 500) break; }
   L = { t: now, ids }; await st.put(m.lst, L); return L;
 }
 const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
-const SRV_VER = "12/18-xmas13";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/18-xmas14";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -897,7 +923,7 @@ function accountView(a, now, cc, env) {
 }
 
 // 不具合の報告の一覧：bug:<id>。はじめ rp:<id> に入れていた分も読む（rp:<日付>:… はレートの対戦回数の記録なので除く）
-async function bugList(st) { const a = [...(await st.list({ prefix: "bug:", limit: 500 })).values()], b = [...(await st.list({ start: "rp:a", end: "rp:{", limit: 500 })).values()].filter(r => r && typeof r === "object" && r.txt); return a.concat(b).sort((x, y) => y.t - x.t); }
+async function bugList(st) { const a = [...(await slowList(st, { prefix: "bug:", limit: 500 })).values()], b = [...(await slowList(st, { start: "rp:a", end: "rp:{", limit: 500 })).values()].filter(r => r && typeof r === "object" && r.txt); return a.concat(b).sort((x, y) => y.t - x.t); }
 // ---- 記録：アカウントごとに「いつ・何が増減したか」と保存のたびの中身、控えの世代を残す（申告に頼らず確かめるため）----
 // lg:<id> = { day, days:[日ごとの控えの日付], pw:上書き前の控えの通し番号, e:[{ t, a:受け口, ... }] }（直近 LG_MAX 件）
 // hd:<id>:<日付> = その日の最初の保存の直前の中身（LG_DAYS 日分）／ pw:<id>:<0〜4> = 別の端末・持ち主の操作で置きかわる直前の中身（5世代）
@@ -1137,12 +1163,12 @@ export function isAppRequest(req) {
 // 試合の結果（rate）が届いたか・どう返したかの控え（メモリだけ、最新4000件）。「勝ったのにレートが入らない」を、届いていないのか・断ったのかで分けるため（12/17）。持ち主の orl で見る
 const RTLOG = [];
 // 処理ごとのかかった時間（メモリだけ・遊び方は変わらない）：サーバーが数秒止まる時に、どの処理が長いか・止まりの前に何が走っていたかを持ち主の orl で見る
-const ACTS = new Map(), SLOW = [], RUN = new Map(); let RUNN = 0, LASTT = 0;
+const ACTS = new Map(), SLOW = [], RUN = new Map(); let RUNN = 0, LASTT = 0, LASTA = "", LASTF = "";   // LASTA＝最後に始まった処理、LASTF＝最後に終わった処理（止まった間の直前に動いていた手がかり。12/18）
 export async function ssAcct(obj, req, h, action, now) {
   const t0 = Date.now(), me = ++RUNN; let ok = 0, err = "";
   try {   // 前の処理が始まってから2秒以上だれも始まらなかった時は、その間に走っていた処理を残す（サーバー全体が止まっていた手がかり）
-    if (LASTT && t0 - LASTT >= 2000) { SLOW.push({ t: Math.floor(t0 / 1000), gap: t0 - LASTT, run: [...RUN.values()].slice(0, 8) }); if (SLOW.length > 600) SLOW.splice(0, SLOW.length - 600); }
-    LASTT = t0; RUN.set(me, String(action || "").slice(0, 16)); if (RUN.size > 500) RUN.clear();
+    if (LASTT && t0 - LASTT >= 2000) { SLOW.push({ t: Math.floor(t0 / 1000), gap: t0 - LASTT, run: [...RUN.values()].slice(0, 8), last: LASTA, fin: LASTF }); if (SLOW.length > 600) SLOW.splice(0, SLOW.length - 600); }
+    LASTT = t0; LASTA = String(action || "").slice(0, 16); RUN.set(me, LASTA); if (RUN.size > 500) RUN.clear();
   } catch (e) {}
   try { const r = await ssAcct1(obj, req, h, action, now); ok = 1; return r; }
   catch (e) { err = String(e && e.message || e).slice(0, 80); throw e; }
@@ -1152,7 +1178,7 @@ export async function ssAcct(obj, req, h, action, now) {
       let x = ACTS.get(k); if (!x) { if (ACTS.size > 300) ACTS.clear(); x = [0, 0, 0, 0, 0]; ACTS.set(k, x); }
       x[0]++; x[1] += dt; if (dt > x[2]) x[2] = dt; if (dt >= 3000) x[3]++; if (!ok) x[4]++;
       if (dt >= 3000 || !ok) { SLOW.push({ t: Math.floor(t0 / 1000), a: k, ms: dt, e: err || undefined }); if (SLOW.length > 600) SLOW.splice(0, SLOW.length - 600); }
-      RUN.delete(me);
+      RUN.delete(me); LASTF = k;
     } catch (e) {}
   }
 }
@@ -1455,12 +1481,14 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   if (req.method === "GET" && action === "pubcnt") {
     const I = (await st.get("clidx")) || {}, V = Object.values(I);
     if (app) return J({ clans: V.length, clanMembers: V.reduce((s, v) => s + (v[1] | 0), 0), t: now });
-    let xs = 0, start; for (let g = 0; g < 40; g++) { const m = await st.list({ prefix: "xs:", startAfter: start, limit: 1000 }); if (!m.size) break; xs += m.size; start = [...m.keys()].pop(); if (m.size < 1000) break; }
+    // 𝕏の投稿の数は、だれでも開けるページから呼ばれるので、10分に1回だけ数える（前は呼ばれるたびに最大4万件を読んでいた）
+    if (!XSC.p || now - XSC.t > 600) { XSC.t = now; XSC.p = (async () => { let xs = 0, start; for (let g = 0; g < 40; g++) { const m = await slowList(st, { prefix: "xs:", startAfter: start, limit: 1000 }); if (!m.size) break; xs += m.size; start = [...m.keys()].pop(); if (m.size < 1000) break; } return xs; })(); XSC.p.catch(() => { XSC.t = 0; }); }
+    const xs = await XSC.p;
     return J({ clans: V.length, clanMembers: V.reduce((s, v) => s + (v[1] | 0), 0), xPosts: xs, t: now });
   }
   // 調整のための集計を読む（数の表だけ。名前・番号は入っていない）：GET bstr?v=版（省くと全部の版の一覧）
   if (req.method === "GET" && action === "bstr") {
-    const u = new URL(req.url), v = String(u.searchParams.get("v") || "").replace(/[^0-9a-z]/g, "").slice(0, 12), m = await st.list({ prefix: "bst:" + (v ? v + ":" : ""), limit: 400 }), o = {};
+    const u = new URL(req.url), v = String(u.searchParams.get("v") || "").replace(/[^0-9a-z]/g, "").slice(0, 12), m = await slowList(st, { prefix: "bst:" + (v ? v + ":" : ""), limit: 400 }), o = {};
     for (const [k, d] of m) o[k.slice(4)] = v ? d : { g: d.g, n: d.n, r: d.r };
     return J({ bst: o, t: now });
   }
@@ -1626,7 +1654,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       const sn = seaN(now), SRVT = [3, 5, 8, 10, 12, 13, 15, 20, 22, 23, 25, 28, 30, 35, 37, 38, 40, 42, 43, 45, 47, 48, 50];   // 有料の列でサーバーに受け取りが残る段（ジェム・チケット・キャラ券・靴・ガット）
       const hit = []; let start = String(b.start || ""), n = 0, more = 0;
       for (let g = 0; g < 4; g++) {
-        const m = await st.list({ prefix: "a:", startAfter: start || undefined, limit: 500 }); if (!m.size) break;
+        const m = await slowList(st, { prefix: "a:", startAfter: start || undefined, limit: 500 }); if (!m.size) break;
         for (const [k, v] of m) { start = k; n++; try {
           if (!v || !v.id) continue;
           const buys = (v.log || []).filter(x => x && x.pack === "bp960" && seaN(x.t) === sn), rf = (v.log || []).filter(x => x && x.rf && x.pack === "bp960");
@@ -1650,12 +1678,12 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       return J({ id, nm: t.nm || "", made: t.t || 0, gem: t.gem | 0, spent: t.spent | 0, buys: (t.log || []).slice(-30), held: t.payHold || [], glog: (t.glog || []).slice(-30), adj: t.adj || [], cur: lgSum(t.p), e: (L.e || []).slice().reverse(), gens });
     }
     if (action === "rpl") return J({ list: (await bugList(st)).slice(0, 300) });
-    if (action === "svyl") { const m = await st.list({ prefix: "svy:", limit: 5000 }); return J({ list: [...m.values()].sort((x, y) => y.t - x.t) }); }   // 持ち主：アンケートの答え   // 持ち主：不具合の報告の一覧
+    if (action === "svyl") { const m = await slowList(st, { prefix: "svy:", limit: 5000 }); return J({ list: [...m.values()].sort((x, y) => y.t - x.t) }); }   // 持ち主：アンケートの答え   // 持ち主：不具合の報告の一覧
     if (action === "rpimg") { const rid = String(b.rid || ""); return J({ img: reportImage((await st.get("bugi:" + rid)) || (await st.get("rpi:" + rid))) }); }
     if (action === "rpst") { const rid = String(b.rid || ""); let k = "bug:" + rid, r = await st.get(k); if (!r || typeof r !== "object" || !r.txt) { k = "rp:" + rid; r = await st.get(k); } if (!r || typeof r !== "object" || !r.txt) return J({ err: "none" }, 404); if (b.del) { await st.delete(k); await st.delete("bugi:" + r.id); await st.delete("rpi:" + r.id); return J({ ok: 1 }); } r.s = String(b.s || "new").slice(0, 10); r.memo = String(b.memo || r.memo || "").slice(0, 300); await st.put(k, r); return J({ ok: 1, r }); }
     if (action === "obk") {   // 持ち主：残しておいた控え（bk：読み込み前の手元／pv：上書き前）を見る。restore を付けると、その控えに戻す
       let id = String(b.id || ""); const raw = String(b.fid || "").trim(), fq = raw.replace(/\D/g, ""); if (!id && fq.length === 8 && fq === raw.replace(/\s/g, "")) id = (await st.get("fx:" + fq)) || "";   // フレンド番号からも探せる
-      if (!id && fq.length === 8 && fq === raw.replace(/\s/g, "")) { let start; for (let g = 0; g < 60 && !id; g++) { const m = await st.list({ prefix: "pn:", startAfter: start, limit: 1000 }); if (!m.size) break; for (const [k, v] of m) { if (v && v.fid === fq) { id = v.id; break; } start = k; } if (m.size < 1000) break; } if (id) await st.put("fx:" + fq, id); }   // 索引になければ、名前の索引からフレンド番号で探す（見つかったら索引に足す）
+      if (!id && fq.length === 8 && fq === raw.replace(/\s/g, "")) { let start; for (let g = 0; g < 60 && !id; g++) { const m = await slowList(st, { prefix: "pn:", startAfter: start, limit: 1000 }); if (!m.size) break; for (const [k, v] of m) { if (v && v.fid === fq) { id = v.id; break; } start = k; } if (m.size < 1000) break; } if (id) await st.put("fx:" + fq, id); }   // 索引になければ、名前の索引からフレンド番号で探す（見つかったら索引に足す）
       if (!id && raw && fq !== raw.replace(/\s/g, "")) { const m = await st.list({ prefix: "pn:" + pnNorm(raw) + "\u0001", limit: 20 }); const L = [...m.values()].map(v => ({ id: v.id, nm: v.nm, fid: v.fid })); if (L.length === 1) id = L[0].id; else if (L.length) return J({ cands: L }); }   // 名前で探す
       const t = await st.get("a:" + id); if (!t) return J({ err: "none" }, 404);
       const pf_ = x => { try { return JSON.parse((x.p || {})["ss-prof"] || "{}"); } catch (e) { return {}; } };
@@ -1687,7 +1715,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       if (b.scan) {
         const hit = []; let start = String(b.start || ""), n = 0, more = 0;
         for (let g = 0; g < 4; g++) {
-          const m = await st.list({ prefix: "a:", startAfter: start || undefined, limit: 500 }); if (!m.size) break;
+          const m = await slowList(st, { prefix: "a:", startAfter: start || undefined, limit: 500 }); if (!m.size) break;
           for (const [k, v] of m) { start = k; n++; try {
             if (!v || !v.p || (v.pt | 0) < since) continue; const pr = lgProf(v.p); if (!pr || (pr.games | 0) < (+b.gmin || 40)) continue;
             const pl = dflPlan(pr, (await st.get("lg:" + v.id)) || { e: [] }, v.dflT); if (pl.n) hit.push({ id: v.id, nm: v.nm || pr.name || "", fid: pr.fid || "", n: pl.n, ex: pl.ex, before: pl.before, after: pl.after, cheat: (pr.wins | 0) > (pr.games | 0) ? 1 : 0 });
@@ -1734,7 +1762,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       // 1回で dqx: を start のあとから300件まで読み、next で続ける。戻した人は試合の記録の rvd に印を付けて、2回は戻さない。このシーズンの試合だけ
       // 試合ごとに、その試合の記録・関係するアカウント・順位表を1回の put（複数キー＝まとめて保存される）で書く：途中で失敗しても、印だけ付いて戻らない人が出ない
       const mode = b.mode === "lose" ? "lose" : "both", dry = !!b.dry, only = Array.isArray(b.ids) ? new Set(b.ids.map(x => String(x).replace(/[^A-Za-z0-9]/g, "").slice(0, 20))) : null, sea = seaN(now);
-      const m = await st.list({ prefix: "dqx:", startAfter: b.start ? String(b.start) : undefined, limit: 300 });
+      const m = await st.list({ prefix: "dqx:", startAfter: b.start ? String(b.start) : undefined, limit: 300 });   // 読んだ中身で書きかえるので、途中で一息つかない（間に別の補償が入ると同じ試合を二重に補償する。12/18）
       const adj = {}, todo = [], r0 = v => v == null ? RT0 : v;   // レート0の人は0のまま（未設定の時だけ初期値）
       let last = "";
       for (const [k, x] of m) {
@@ -1796,14 +1824,14 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     }
     if (b.newd) {   // 持ち主：日ごと（日本時間）に作られたアカウントの数＝新しく来た人の数
       let start = "", n = 0; const by = {};
-      for (let g = 0; g < 400; g++) { const m = await st.list({ prefix: "a:", startAfter: g ? start : undefined, limit: 500 }); if (!m.size) break;
+      for (let g = 0; g < 400; g++) { const m = await slowList(st, { prefix: "a:", startAfter: g ? start : undefined, limit: 500 }); if (!m.size) break;
         for (const [k, v] of m) { start = k; n++; const t = (v && v.t) | 0; if (!t) continue; const d = new Date((t + 9 * 3600) * 1000).toISOString().slice(0, 10); const x = by[d] = by[d] || [0, 0]; x[0]++; if ((v.rw | 0) + (v.rl | 0) > 0 || v.p) x[1]++; }
         if (m.size < 500) break; }
       return J({ n, by });
     }
     if (b.pay) {   // 持ち主：課金している人の数・合計・何を買ったか（全アカウントを一度だけ見る）
       let start = "", n = 0, payers = 0, sum = 0; const by = {}, tiers = { "~500": 0, "~1000": 0, "~3000": 0, "~10000": 0, "10000~": 0 }, top = [];
-      for (let g = 0; g < 200; g++) { const m = await st.list({ prefix: "a:", startAfter: g ? start : undefined, limit: 500 }); if (!m.size) break;
+      for (let g = 0; g < 200; g++) { const m = await slowList(st, { prefix: "a:", startAfter: g ? start : undefined, limit: 500 }); if (!m.size) break;
         for (const [k, v] of m) { start = k; n++; const y = (v && v.spent) | 0; if (!y) continue; payers++; sum += y;
           tiers[y <= 500 ? "~500" : y <= 1000 ? "~1000" : y <= 3000 ? "~3000" : y <= 10000 ? "~10000" : "10000~"]++;
           for (const x of (v.buys || [])) { const kk = String(x[1] || "?"); by[kk] = by[kk] || { n: 0, yen: 0 }; by[kk].n++; by[kk].yen += x[2] | 0; }
@@ -1813,7 +1841,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const q = fzN(b.q), lvMin = Math.max(0, +b.lvmin || 0), ptMin = Math.max(0, +b.ptmin || 0); if (!q && !lvMin) return J({ err: "bad" }, 400);   // lvmin：名前が分からない時、レベル（と最後の保存 ptmin）で探す
     const hit = []; let start = String(b.start || ""), n = 0, more = 0;
     for (let g = 0; g < 4; g++) {   // 1回で読むのは2000件まで。続きは next で
-      const m = await st.list({ prefix: "a:", startAfter: start || undefined, limit: 500 }); if (!m.size) break;
+      const m = await slowList(st, { prefix: "a:", startAfter: start || undefined, limit: 500 }); if (!m.size) break;
       for (const [k, v] of m) { start = k; n++; try {
         const pr = v && v.p && v.p["ss-prof"] ? JSON.parse(v.p["ss-prof"]) : null, nm = String(v.nm || ""), pn = String(pr && pr.name || "");
         if (q ? (fzN(nm).includes(q) || fzN(pn).includes(q)) : ((pr && pr.lv | 0) >= lvMin && (v.pt | 0) >= ptMin)) hit.push({ id: v.id, nm, pnm: pn, fid: pr && pr.fid || "", lv: pr && pr.lv || 0, coin: pr && pr.coin || 0, rt: v.rt, rw: v.rw | 0, rl: v.rl | 0, gem: v.gem | 0, spent: v.spent | 0, buys: (v.log || []).map(x => [x.t, x.pack, x.yen]), made: v.t || 0, pt: v.pt | 0, devs: (v.shs || []).length, cl: v.cl || "" });
@@ -1828,7 +1856,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const f = String(b.fid || "").replace(/\D/g, ""); if (f.length !== 8) return J({ err: "bad" }, 400);
     const hit = []; let start = String(b.start || ""), n = 0, more = 0;
     for (let g = 0; g < 4; g++) {
-      const m = await st.list({ prefix: "a:", startAfter: start || undefined, limit: 500 }); if (!m.size) break;
+      const m = await slowList(st, { prefix: "a:", startAfter: start || undefined, limit: 500 }); if (!m.size) break;
       for (const [k, v] of m) { start = k; n++; try { const pr = v && v.p && v.p["ss-prof"] ? JSON.parse(v.p["ss-prof"]) : null; if (pr && String(pr.fid) === f) hit.push({ id: v.id, nm: v.nm || pr.name || "", pnm: pr.name || "", lv: pr.lv | 0, coin: pr.coin | 0, pt: v.pt | 0, rt: v.rt, rw: v.rw | 0, rl: v.rl | 0, ch: v.ch || "" }); } catch (e) {} }
       more = m.size === 500 ? 1 : 0; if (!more) break;
     }
@@ -1857,7 +1885,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const mt0 = +b.mt0 || 0, mt1 = +b.mt1 || 0, byT = pfx === "a:" && mt0 > 0 && mt1 >= mt0;   // mt0〜mt1（秒）を付けると、番号ではなく「その間に作られたアカウント」を返す（消した直後に同じ端末でできた新しいアカウントを探す）
     const gone = pfx === "pn:" && !!b.gone;   // gone を付けると、名前の名簿に残っているのにアカウントが無い人（＝アカウントを削除した人）を返す
     for (let g = 0; g < 4; g++) {
-      const m = await st.list({ prefix: pfx, startAfter: start || undefined, limit: 500 }); if (!m.size) break;
+      const m = await slowList(st, { prefix: pfx, startAfter: start || undefined, limit: 500 }); if (!m.size) break;
       for (const [k, v] of m) { start = k; n++; try {
         if (byT) { const t = (v && v.t) | 0; if (t < mt0 || t > mt1) continue; let frs = []; try { frs = JSON.parse((v.p || {})["ss-friends"] || "[]").map(x => String(x && x.id || "")).slice(0, 20); } catch (e) {}
           hit.push({ k, id: v.id, nm: v.nm || "", t, pt: v.pt | 0, pd: v.pd || "", g: v.g ? 1 : 0, devs: (v.shs || []).length, rw: v.rw | 0, rl: v.rl | 0, prof: pfS(v.p), frs }); continue; }
@@ -1894,7 +1922,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     }
     const t0 = +b.t0 || 0, t1 = +b.t1 || 0, min = Math.max(1, b.min | 0), hit = [], hist = {}, kind = {}; let start = String(b.start || ""), n = 0, more = 0;   // min＝この回数以上だけ返す／t0〜t1（秒）＝最後に合わなかった時刻がその間のものだけ。1回で読むのは5000件まで、続きは next で
     for (let g = 0; g < 10; g++) {
-      const m = await st.list({ prefix: b.x ? "cx:" : "ct:", startAfter: start || undefined, limit: 500 }); if (!m.size) break;   // x:1＝12/15 の直しの後の、どのコードとも違った入力（止めない・様子を見る数だけ）
+      const m = await slowList(st, { prefix: b.x ? "cx:" : "ct:", startAfter: start || undefined, limit: 500 }); if (!m.size) break;   // x:1＝12/15 の直しの後の、どのコードとも違った入力（止めない・様子を見る数だけ）
       for (const [k, v] of m) { start = k; n++; const q = k.slice(3), tn = (v && v.n) | 0, tt = (v && v.t) | 0, cl = cls(q);
         const hk = tn >= 10 ? "10" : String(tn); hist[hk] = (hist[hk] | 0) + 1; kind[cl] = (kind[cl] | 0) + 1;
         if (tn < min || (t0 && tt < t0) || (t1 && tt > t1)) continue;
@@ -1913,7 +1941,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const pfx = sc === "rw" ? "rw:" + (String(b.day || "").replace(/[^0-9-]/g, "").slice(0, 10) || jstDay(now)) + ":" : p0;
     const t0 = +b.t0 || 0, t1 = +b.t1 || 0, hit = []; let start = String(b.start || ""), n = 0, more = 0;   // t0〜t1（秒）を付けると、その間の記録だけ。1回で読むのは5000件まで、続きは next で
     for (let g = 0; g < 10; g++) {
-      const m = await st.list({ prefix: pfx, startAfter: start || undefined, limit: 500 }); if (!m.size) break;
+      const m = await slowList(st, { prefix: pfx, startAfter: start || undefined, limit: 500 }); if (!m.size) break;
       for (const [k, v] of m) { start = k; n++; try {
         if (!k.includes(id) && !JSON.stringify(v).includes(id)) continue;
         const t = v && typeof v === "object" ? v.t | 0 : 0; if (t && ((t0 && t < t0) || (t1 && t > t1))) continue;
@@ -1954,7 +1982,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       if (!signedIn(ac, hh)) return J({ err: "auth" }, 401);
       const fid = String(b.fid || "").replace(/\D/g, ""); if (fid.length !== 8) return J({ err: "fid" }, 400);
       ac.ifid = fid; await st.put("a:" + ac.id, ac);
-      if (ac.idn | 0) { const m = await st.list({ prefix: "idea:" }); for (const [k, v] of m) if (v.by === ac.id && v.fid !== fid) { v.fid = fid; await st.put(k, v); } }
+      if (ac.idn | 0) { const m = await st.list({ prefix: "idea:" }); /* 読んだ中身で書きかえるので、途中で一息つかない（間に消された案を古い中身で戻さない。12/18） */ for (const [k, v] of m) if (v.by === ac.id && v.fid !== fid) { v.fid = fid; await st.put(k, v); } }
       return J({ ok: 1, fid });
     }
     if (action === "idea") {
@@ -1977,7 +2005,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const denied = await ownerError(b.own, true); if (denied) return denied;
     if (action === "ipick") { const ids = (Array.isArray(b.ids) ? b.ids : []).map(x => String(x).slice(0, 20)).slice(0, 10); await st.put("ipicks", ids); }
     if (action === "idel") { const id = String(b.id || "").slice(0, 20); if (await st.get("idea:" + id)) { await st.delete("idea:" + id); await st.put("ideaN", Math.max(0, ((await st.get("ideaN")) | 0) - 1)); } }
-    const m = await st.list({ prefix: "idea:" }), list = [...m.values()].sort((x, y) => y.t - x.t);
+    const m = await slowList(st, { prefix: "idea:" }), list = [...m.values()].sort((x, y) => y.t - x.t);
     return J({ list, picks: (await st.get("ipicks")) || [] });
   }
 
@@ -2288,7 +2316,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const fid = String(b.fid || "").replace(/\D/g, "").slice(0, 8);
     const mine0 = MAILC.v.filter(m => now - m.t < 30 * 86400 && (!m.bf || (a.t || 0) <= m.t) && (!m.to || m.to.includes(a.id) || (fid && m.to.includes(fid))));
     const sys = [];
-    for (const m of SYSM) { if (m.t > now || now - m.t >= 30 * 86400) continue; if (m.fids && !(fid && m.fids.includes(fid))) continue; if (m.lst) { const L = await sysmList(st, m, now); if (!L.ids.includes(a.id)) continue; } sys.push(m); }
+    for (const m of SYSM) { if (m.t > now || now - m.t >= 30 * 86400) continue; if (m.fids && !(fid && m.fids.includes(fid))) continue; if (m.lst) { const L = await sysmList(st, m, now); if (!L || !L.ids.includes(a.id)) continue; } sys.push(m); }
     const mine = mine0.concat(sys).sort((x, y) => x.t - y.t);
     if (action === "mclaim") {
       const m = mine.find(x => x.id === String(b.mid || "")); if (!m || !m.g) return J({ err: "none" }, 404);
@@ -2500,7 +2528,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   if (action === "nm_set") {   // 名前を決める・変える：ほかの人が使っていたら断る
     const nm = String(b.nm || "").replace(/[<>&"'\n\r]/g, "").trim().slice(0, 12); if (!nm || ngBad(nm)) return J({ err: "name" }, 400);
     if (await pnTaken(st, a, nm)) return J({ err: "taken" }, 409);
-    await pnReg(st, a, nm, b.fid); a.nm = nm; await st.put("a:" + a.id, a); return J({ ok: 1, nm });
+    const ch = await pnReg(st, a, nm, b.fid); if (ch || a.nm !== nm) { a.nm = nm; await st.put("a:" + a.id, a); } return J({ ok: 1, nm });   // 名前も名簿も変わらない時は、アカウントを書き直さない（12/18）
   }
   if (action === "age") {
     if (a.age) return J(view(a, now, CC));
