@@ -612,3 +612,25 @@ test("審査用：12/19 より前にアプリ1.0.4で開くと、ランチボッ
   assert.equal((await f.api("lunch", { av: 7 }, 200, { "X-App": "1" })).lunch.count, 1);
   assert.equal((await f.api("me", { av: 7 }, 200, { "X-App": "1" })).lunch.count, 1);
 });
+
+test("パスの50段目をサーバーで受け取ったのに限定ラケットが写しに無い人には、開いた時に1回だけ入る", async () => {
+  const f = await fixture();
+  const prof = { lv: 3, rk: { own: { 0: 1, 5: 1 }, eq: 5 } };
+  await f.update({ bpu: 1, bpc: { s: 1, p: [3, 50] }, p: { "ss-prof": JSON.stringify(prof) }, pt: 1, pd: "dev" });
+  await f.api("me", {});
+  const a = await f.read(), pr = JSON.parse(a.p["ss-prof"]);
+  assert.equal(pr.rk.own[100], 1); assert.equal(pr.rk.own[5], 1); assert.equal(pr.rk.eq, 5); assert.equal(pr.lv, 3);
+  assert.equal(a.rkLim, 1); assert.equal(a.pd, "srv"); assert.ok(a.pt > 1);
+  // 2回目は写しを書きかえない
+  const pt = a.pt; await f.update({ p: { "ss-prof": JSON.stringify({ ...pr, lv: 4 }) }, pd: "dev" }); await f.api("me", {});
+  const b = await f.read(); assert.equal(JSON.parse(b.p["ss-prof"]).lv, 4); assert.equal(b.pd, "dev");
+});
+
+test("50段目を受け取っていない人・アップグレードしていない人には入らない", async () => {
+  for (const patch of [{ bpu: 1, bpc: { s: 1, p: [3, 49] } }, { bpu: 0, bpc: { s: 1, p: [50] } }]) {
+    const f = await fixture();
+    await f.update({ ...patch, p: { "ss-prof": JSON.stringify({ rk: { own: { 0: 1 }, eq: 0 } }) } });
+    await f.api("me", {});
+    const a = await f.read(); assert.equal(JSON.parse(a.p["ss-prof"]).rk.own[100], undefined); assert.equal(a.rkLim, undefined);
+  }
+});
