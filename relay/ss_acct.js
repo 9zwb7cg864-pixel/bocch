@@ -232,7 +232,7 @@ const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be44
 const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
-const SRV_VER = "12/18-xmas13";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/18-xmas14";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -2116,7 +2116,10 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     return J({ reps: (await st.get("clrep")) || [] });
   }
   if (action === "obusiness") {
-    const denied = await ownerError(b?.code);
+    // 12/18 ひろとさん：経営分析は利用状況のパスワード（X-Pass）でも開ける。持ち主の合言葉（code）も今までどおり使える
+    let denied;
+    if (b?.code) denied = await ownerError(b.code);
+    else { const s = await obj.passStatus(req); denied = s === 200 ? null : s === 429 ? J({ err: "wait" }, 429) : J({ err: "auth" }, 401); }
     return denied || business(obj, b, J, now);
   }
   if (action === "orlchk") { const denied = await ownerError(b.code); if (denied) return denied; return J({ ok: 1 }); }   // 持ち主の orl（rate の控え）の合言葉の確かめ
