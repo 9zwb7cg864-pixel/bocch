@@ -255,10 +255,11 @@ async function sysmBuild(st, m, now) {
   L = { t: now, ids }; await st.put(m.lst, L); return L;
 }
 const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
-const TURNC = {}, PRES = new Map(), FQH = new Set(), FQC = new Set();
+const TURNC = {};
+const FQ_MOVE_END = Date.parse("2026-12-25T00:00:00+09:00") / 1000;   // 分ける前（12/18）の申請・さそいを ss-v1-acct から引き取るのはこの時まで
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
-const SRV_VER = "12/18-xmas14";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/18-xmas15";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -1183,8 +1184,9 @@ export async function ssAcct(obj, req, h, action, now) {
   }
 }
 async function ssAcct1(obj, req, h, action, now) {
-  let id = "", b = null, B = null;
-  if (req.method === "POST" && LG_ACT.has(action)) { try { const t = await req.clone().text(); if (t.length <= 70000) { b = JSON.parse(t || "{}"); id = String((b && b.id) || "").slice(0, 20); if (id) B = await obj.ctx.storage.get("a:" + id); } } catch (e) {} }
+  let id = "", b = null, B = null, pre = null;
+  // 記録を残す処理は、本文をここで1回だけ読んで、読んだ中身を本来の処理（ssAcct0）にも渡す（前は複製して2回読み、保存では最大70KBを2回解いていた。12/18）
+  if (req.method === "POST" && LG_ACT.has(action)) { try { const t = await req.text(); pre = { t }; if (t.length <= 70000) { const x = JSON.parse(t || "{}"); pre.b = x; b = x && { pack: x.pack, ch: x.ch, n: x.n, kind: x.kind, why: x.why, restore: x.restore }; id = String((x && x.id) || "").slice(0, 20); if (id) B = await obj.ctx.storage.get("a:" + id); } } catch (e) {} }
   if (action === "rate" && req.method === "POST") {
     let q = {}; try { q = JSON.parse((await req.clone().text()) || "{}") || {}; } catch (e) {}
     const row = { t: now, a: String(q.id || "").slice(0, 20), m: String(q.m || "").slice(0, 24), op: String(q.op || "").slice(0, 20), w: q.win ? 1 : 0, so: q.solo ? 1 : 0, app: isAppRequest(req) ? 1 : 0 };
@@ -1200,7 +1202,7 @@ async function ssAcct1(obj, req, h, action, now) {
     const since = +q.since || 0, acts = {}; for (const [k, v] of ACTS) acts[k] = v;
     return new Response(JSON.stringify({ n: RTLOG.length, list: RTLOG.filter(x => x.t > since), acts, slow: SLOW.filter(x => x.t > since) }), { headers: { ...h, "Content-Type": "application/json", "Cache-Control": "no-store" } });
   }
-  const res = await ssAcct0(obj, req, h, action, now);
+  const res = await ssAcct0(obj, req, h, action, now, pre);
   if (B) { try { await lgNote(obj.ctx.storage, id, action, b, B, now); } catch (e) {} }   // 記録に失敗しても、本来の返事はそのまま返す
   return res;
 }
@@ -1227,13 +1229,16 @@ function bstAdd(D, o) {   // 足し合わせる
   return D;
 }
 const bstBand = rt => { rt = rt | 0; return rt >= 1400 ? "s" : rt >= 1200 ? "a" : rt >= 1050 ? "b" : "c"; };   // レートの帯：1400以上・1200以上・1050以上・それ未満
-async function ssAcct0(obj, req, h, action, now) {
+async function ssAcct0(obj, req, h, action, now, pre = null) {   // pre：ssAcct1 で先に読んだ本文 { t：文字列, b：解いた中身（解けた時だけ） }
   const view = (a, t, cc = "") => {
     const v = accountView(a, t, cc, obj.env);
     if (app && !b?.xmUi) Xmas.notice(v);
     return v;
   };
   const st = obj.ctx.storage, env = obj.env;
+  // オンラインの人・申請の受け取りの覚え：入れ物ごとに持つ（同じクラスの入れ物はメモリの置き場を共有することがあり、ss-v1-acct と ss-v1-fr で混ざらないように。12/18）
+  // PRES：フレンドID → [最後の見張りの時刻, 状態]／FQH：申請が届いてまだ読んでいない人／FQC：この入れ物が起きてから一度読んだ人／PRS：写しを最後に送った時刻
+  const { PRES, FQH, FQC, PRS } = obj.ssFr || (obj.ssFr = { PRES: new Map(), FQH: new Set(), FQC: new Set(), PRS: { t: 0 } });
   const ownerError = async (input, forbidden = false) => {
     const value = typeof input === "string" ? input.trim().toLowerCase() : "";
     const status = await checkPass(st, req, "owner", value, env.OWNER_HASH ?? MAIL_OWNH, "ss-owner:");
@@ -1529,9 +1534,9 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     return J({ ok: 1 });
   }
   if (req.method !== "POST") return J({ err: "method" }, 405);
-  const txt = await req.text();
+  const txt = pre ? pre.t : await req.text();
   if (txt.length > (action === "save" ? 70000 : action === "rhput" ? 1300000 : action === "rpt" ? 140000 : 40000)) return J({ err: "too large" }, 413);   // rhput はバトル履歴（50試合を縮めたもの）   // 保存は土台（bs）も一緒に来るので大きめ
-  let b; try { b = JSON.parse(txt || "{}"); } catch (e) { return J({ err: "bad" }, 400); }
+  let b; if (pre && pre.b !== undefined) b = pre.b; else try { b = JSON.parse(txt || "{}"); } catch (e) { return J({ err: "bad" }, 400); }
   if (action === "ping") return J({ ok: 1 });   // 試合が止まっている間、ゲームが「自分はつながっているか」を確かめる（とぎれた側を決めるため）。何も読み書きしない
   if (action === "xstats") {
     const status = await obj.passStatus(req);
@@ -1568,11 +1573,24 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     if (x) { if (now - x.t > 11) x.g = now; x.t = now; if (Array.isArray(b.s) && b.s.length === 2) { x.s = [Math.max(0, Math.min(99, b.s[0] | 0)), Math.max(0, Math.min(99, b.s[1] | 0))]; x.sv = b.sv ? 1 : 0; } const aw = +b.aw || 0; if (aw >= 8000) x.aw = { t: now, d: Math.min(600000, aw) }; if (b.q) x.q = 1; }   // q：あとでランクを引く仕組み（lqa）を知っている版   // aw：画面を離れている／画面が止まっている時間（ミリ秒）。8秒以上なら「いなかった」と記録する
     // 点数が変わった時と、離れていたと分かった時だけ、ストレージにも残す（12/13）：前はメモリだけで、サーバーの入れかえ（公開のたび）で消え、
     // 片方だけ結果が届いた試合や、両方が「勝った」と送った試合のレートが決まらなかった。レートの決め方（rate）だけが使う。途中抜け（rff）は今までどおりメモリだけ
-    if (x) { const sig = JSON.stringify([x.s || null, x.sv | 0, x.aw ? x.aw.t : 0]); if (x._k !== sig) { x._k = sig; try { const hk = "hs:" + m, o = (await st.get(hk)) || {}; o[id] = { s: x.s || null, sv: x.sv | 0, t: now, aw: x.aw || null }; if (Object.keys(o).length <= 4) await st.put(hk, o); } catch (e) {} } }
+    // 12/18：前は1点ごと（両方の人の合図のたびに）書いていて、混む時間はこれがいちばん多い書き込みだった。書くのは、最初・離れていたと分かった時・どちらかが9点以上（終わり近く）、
+    // それ以外は同じ人について20秒に1回までにする（サーバーの入れかえで消えた時に使う控えなので、終わり近くの点数と「離れていた」が残れば決め方は変わらない）
+    if (x) { const sig = JSON.stringify([x.s || null, x.sv | 0, x.aw ? x.aw.t : 0]), awT = x.aw ? x.aw.t : 0;
+      if (x._k !== sig && !(x._w && awT === (x._wa | 0) && !(x.s && Math.max(x.s[0], x.s[1]) >= 9) && now - x._w < 20)) { x._k = sig; x._w = now; x._wa = awT; try { const hk = "hs:" + m, o = (await st.get(hk)) || {}; o[id] = { s: x.s || null, sv: x.sv | 0, t: now, aw: x.aw || null }; if (Object.keys(o).length <= 4) await st.put(hk, o); } catch (e) {} } }
+    return J({ ok: 1 });
+  }
+  // 入れ物 ss-v1-fr（フレンドの見張り・申請・オンラインの人数・接続失敗の数。12/18 から）で受けた問い合わせか。印は入口（worker.js）が付け、外から付けても入口で消える
+  const isFr = req.headers.get("X-Fr") === "1", acctStub = () => env.TOPIC.get(env.TOPIC.idFromName("ss-v1-acct"));
+  if (action === "pres_in") {   // ss-v1-fr から20秒ごとに届く「いまゲームを開いている人」の写し（クランの一覧の「オンライン」表示に使う）。入口は外からのこの処理を断る
+    if (isFr || req.headers.get("X-In") !== String(env.STRIPE_WEBHOOK_SECRET || "")) return J({ err: "forbidden" }, 403);
+    PRES.clear();
+    for (const x of (Array.isArray(b.L) ? b.L : []).slice(0, 30000)) if (Array.isArray(x) && /^\d{8}$/.test(String(x[0]))) PRES.set(String(x[0]), [x[1] | 0, String(x[2] || "on").replace(/[^a-z]/g, "").slice(0, 8) || "on"]);
     return J({ ok: 1 });
   }
   if (action === "online") { const c = { all: 0 }; for (const [, v] of PRES) if (now - v[0] < 75) { c.all++; c[v[1]] = (c[v[1]] | 0) + 1; } return J(c); }   // いまゲームを開いている人数（フレンドの見張りの知らせから数える）
-  if (action === "flogr") { const o = {}; for (let i = 0; i < 2; i++) { const d = jstDay(now - i * 86400); o[d] = (await st.get("flog:" + d)) || {}; } return J(o); }   // 接続失敗の数（中身は数だけ）
+  if (action === "flogr") { const o = {}; for (let i = 0; i < 2; i++) { const d = jstDay(now - i * 86400); o[d] = (await st.get("flog:" + d)) || {}; }
+    if (isFr) { try { const m = await (await acctStub().fetch(new Request("https://relay/ss-v1-acct/flogr", { method: "POST", body: "{}" }))).json(); for (const d of Object.keys(o)) for (const [k, v] of Object.entries((m && m[d]) || {})) o[d][k] = (o[d][k] | 0) + (v | 0); } catch (e) {} }   // 分ける前に ss-v1-acct で数えた分も足す
+    return J(o); }   // 接続失敗の数（中身は数だけ）
   if (action === "freq" || action === "fpull" || action === "fsync" || action === "flog") {
     const fid = v => /^\d{8}$/.test(String(v || "")) ? String(v) : "";
     const ip = req.headers.get("CF-Connecting-IP") || "x";
@@ -1596,15 +1614,23 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const me = fid(b.me); if (!me) return J({ err: "bad" }, 400);
     let q = [];
     if (FQH.has(me) || !FQC.has(me)) {
+      const first = !FQC.has(me);
       FQC.add(me); if (FQC.size > 50000) FQC.clear();
       q = (await st.get("fq:" + me)) || [];
       if (q.length) await st.delete("fq:" + me);
       FQH.delete(me);
+      // 入れ物を分ける前（12/18）に届いて、まだ受け取られていない申請・さそいは ss-v1-acct に残っている。その人の最初の見張りの時に引き取る（向こうで消してから返る）
+      if (isFr && first && now < FQ_MOVE_END) { try { const j = await (await acctStub().fetch(new Request("https://relay/ss-v1-acct/fpull", { method: "POST", body: JSON.stringify({ me }) }))).json(); if (j && Array.isArray(j.q) && j.q.length) q = q.concat(j.q); } catch (e) { FQC.delete(me); } }
       q = q.filter(x => now - x.t < 30 * 86400 && (x.k !== "inv" || now - x.t < 90));
     }
     if (action === "fpull") return J({ q });
     const sv = String(b.s || "on").replace(/[^a-z]/g, "").slice(0, 8) || "on";
     PRES.set(me, [now, sv]); if (PRES.size > 30000) { for (const [k, v] of PRES) if (now - v[0] > 120) PRES.delete(k); }
+    if (isFr && now - PRS.t >= 20) {   // クランの一覧の「オンライン」表示のために、ss-v1-acct へ写しを送る（待たない）
+      PRS.t = now; const L = []; for (const [k, v] of PRES) if (now - v[0] < 75) L.push([k, v[0], v[1]]);
+      const w = acctStub().fetch(new Request("https://relay/ss-v1-acct/pres_in", { method: "POST", headers: { "X-In": String(env.STRIPE_WEBHOOK_SECRET || "") }, body: JSON.stringify({ L }) })).catch(() => {});
+      if (obj.ctx.waitUntil) obj.ctx.waitUntil(w);
+    }
     const stt = {};
     for (const x of (Array.isArray(b.ids) ? b.ids : []).slice(0, 40)) { const id = fid(x); if (!id) continue; const v = PRES.get(id); stt[id] = v && now - v[0] < 75 ? v[1] : "off"; }
     return J({ q, st: stt, v: SS_VER, a: { v: APP_VER, m: APP_MIN, u: APP_URL } });

@@ -59,6 +59,8 @@ function cors(req) {
     "Vary": "Origin",
   };
 }
+// 入れ物 ss-v1-fr で受ける処理（アカウントを読まない：フレンドの見張り・申請・受け取り・オンラインの人数・接続失敗の数）
+const FR_ACTS = new Set(["fsync", "fpull", "freq", "flog", "flogr", "online"]);
 function originOk(req) {
   const o = req.headers.get("Origin");
   return !o || ORIGINS.some(r => r.test(o));   // ブラウザ以外（Originなし）は許可
@@ -74,11 +76,17 @@ export default {
       const sp = parts[0].replace("-tally", "-stats");
       url.pathname = "/" + sp + "/hit"; req = new Request(url.toString(), req); parts = [sp, "hit"];
     }
+    // 中の入れ物どうしの知らせ（pres_in）は外から受けない
+    if (parts[0] === "ss-v1-acct" && parts[1] === "pres_in") return new Response("forbidden\n", { status: 403 });
+    // フレンドの見張り・申請・オンラインの人数・接続失敗の数（アカウントを読まない処理）は、別の入れ物 ss-v1-fr で受ける（12/18）。
+    // アカウントの入れ物は1つで全員の処理を順番にこなしていて、混む時間に詰まっていた。問い合わせの約3割がこれなので、分けて軽くする
+    const fr = parts[0] === "ss-v1-acct" && FR_ACTS.has(parts[1] || "");
     // 国とアプリの判定は中継側で付ける。送る側が書いた値は上書き。
     if (parts[0] === "ss-v1-acct" || ((parts[0] === "bocch-v1-stats" || parts[0] === "ss-v1-stats") && parts[1] === "hit")) {
       const hd = new Headers(req.headers);
       hd.set("X-CC", String(req.cf?.country || ""));
       hd.set("X-App", isAppRequest(req) ? "1" : "0");
+      if (fr) hd.set("X-Fr", "1"); else hd.delete("X-Fr");
       req = new Request(req, { headers: hd });
     }
     const topic = parts[0] || "";
@@ -86,7 +94,7 @@ export default {
       return new Response("bocch relay ok\n", { headers: { ...cors(req), "Content-Type": "text/plain; charset=utf-8" } });
     }
     if (!originOk(req)) return new Response("forbidden\n", { status: 403 });
-    const stub = env.TOPIC.get(env.TOPIC.idFromName(topic));
+    const stub = env.TOPIC.get(env.TOPIC.idFromName(fr ? "ss-v1-fr" : topic));
     return stub.fetch(req);
   },
 };
