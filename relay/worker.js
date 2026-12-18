@@ -94,6 +94,10 @@ export default {
       return new Response("bocch relay ok\n", { headers: { ...cors(req), "Content-Type": "text/plain; charset=utf-8" } });
     }
     if (!originOk(req)) return new Response("forbidden\n", { status: 403 });
+    // 試合が止まった時の「自分はつながっているか」の確かめ（ping）は、入れ物まで送らずにここで返す（12/19）。
+    // 前はアカウントの入れ物で返していて、混む時間に入れ物が数秒止まると、ちゃんとつながっている人の ping も0.9秒で切れ、
+    // 「とぎれた側の失点」の判定で、止まりに当たった側が失点にされていた（どちらがとぎれたかの判定がサーバーの止まりに左右された）
+    if (topic === "ss-v1-acct" && parts[1] === "ping") return new Response('{"ok":1}', { headers: { ...cors(req), "Content-Type": "application/json", "Cache-Control": "no-store" } });
     const stub = env.TOPIC.get(env.TOPIC.idFromName(fr ? "ss-v1-fr" : topic));
     return stub.fetch(req);
   },
