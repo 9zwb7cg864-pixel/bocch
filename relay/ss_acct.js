@@ -1205,7 +1205,18 @@ const RTLOG = [];
 // 処理ごとのかかった時間（メモリだけ・遊び方は変わらない）：サーバーが数秒止まる時に、どの処理が長いか・止まりの前に何が走っていたかを持ち主の orl で見る
 // 入れ物（ss-v1-acct・ss-v1-fr）ごとに持つ（同じメモリの置き場に2つが入ると、片方の処理でもう片方の止まりが見えなくなるため。12/18）
 // ACTS：処理ごとの数と時間／SLOW：止まりの記録／RUN：いま走っている処理／LASTA＝最後に始まった処理、LASTF＝最後に終わった処理
-const monOf = obj => obj.ssMon || (obj.ssMon = { ACTS: new Map(), SLOW: [], RUN: new Map(), RUNN: 0, LASTT: 0, LASTA: "", LASTF: "" });
+const monOf = obj => obj.ssMon || (obj.ssMon = { ACTS: new Map(), SLOW: [], RUN: new Map(), RUNN: 0, LASTT: 0, LASTA: "", LASTF: "", LFT: 0, tk: 0, tkMax: 0, tkI: 0 });
+// 止まりの見分け（12/18）：入れ物の中で0.25秒ごとに時計を見る。問い合わせが2秒以上来なかった間も時計が0.25秒ごとに進んでいれば「入れ物は動いていて、問い合わせが届いていない」、
+// 時計も止まっていれば「入れ物そのものが止まっていた」。60秒だれも来なければ止める（来たらまた始める）
+function monTick(M) {
+  if (M.tkI) return;
+  M.tk = Date.now(); M.tkMax = 0;
+  M.tkI = setInterval(() => {
+    try { const t = Date.now(), d = t - M.tk; M.tk = t; if (d > M.tkMax) M.tkMax = d;
+      if (d >= 1500) { M.SLOW.push({ t: Math.floor(t / 1000), tick: d }); if (M.SLOW.length > 600) M.SLOW.splice(0, M.SLOW.length - 600); }
+      if (t - M.LASTT > 60000) { clearInterval(M.tkI); M.tkI = 0; } } catch (e) {}
+  }, 250);
+}
 // 同じメモリの置き場（isolate）で動いているほかの入れ物の処理（どの入れ物が何回）。止まった間にほかの入れ物が動いていたか、を見る手がかり（12/18）
 const ISO = { born: 0, T: new Float64Array(8192), G: new Array(8192), i: 0, C: new Map() };
 export function isoNote(tag) {
@@ -1217,7 +1228,9 @@ function isoSince(t0, t1) {   // t0 より後・t1 より前に始まったほ�
 export async function ssAcct(obj, req, h, action, now) {
   const M = monOf(obj), t0 = Date.now(), me = ++M.RUNN; let ok = 0, err = "";
   try {   // 前の処理が始まってから2秒以上だれも始まらなかった時は、その間に走っていた処理を残す（サーバー全体が止まっていた手がかり）
-    if (M.LASTT && t0 - M.LASTT >= 2000) { M.SLOW.push({ t: Math.floor(t0 / 1000), gap: t0 - M.LASTT, run: [...M.RUN.values()].slice(0, 8), last: M.LASTA, fin: M.LASTF, oth: isoSince(M.LASTT, t0) }); if (M.SLOW.length > 600) M.SLOW.splice(0, M.SLOW.length - 600); }
+    // tk＝止まった間の時計の最大の間（0.25秒前後なら入れ物は動いていた）、lf＝最後に処理が終わってから今までの時間
+    if (M.LASTT && t0 - M.LASTT >= 2000) { M.SLOW.push({ t: Math.floor(t0 / 1000), gap: t0 - M.LASTT, run: [...M.RUN.values()].slice(0, 8), last: M.LASTA, fin: M.LASTF, oth: isoSince(M.LASTT, t0), tk: M.tkI ? Math.max(M.tkMax, t0 - M.tk) : -1, lf: M.LFT ? t0 - M.LFT : -1 }); if (M.SLOW.length > 600) M.SLOW.splice(0, M.SLOW.length - 600); }
+    M.tkMax = 0; monTick(M);
     M.LASTT = t0; M.LASTA = String(action || "").slice(0, 16); M.RUN.set(me, M.LASTA); if (M.RUN.size > 500) M.RUN.clear();
   } catch (e) {}
   try { const r = await ssAcct1(obj, req, h, action, now); ok = 1; return r; }
@@ -1228,7 +1241,7 @@ export async function ssAcct(obj, req, h, action, now) {
       let x = M.ACTS.get(k); if (!x) { if (M.ACTS.size > 300) M.ACTS.clear(); x = [0, 0, 0, 0, 0]; M.ACTS.set(k, x); }
       x[0]++; x[1] += dt; if (dt > x[2]) x[2] = dt; if (dt >= 3000) x[3]++; if (!ok) x[4]++;
       if (dt >= 3000 || !ok) { M.SLOW.push({ t: Math.floor(t0 / 1000), a: k, ms: dt, e: err || undefined }); if (M.SLOW.length > 600) M.SLOW.splice(0, M.SLOW.length - 600); }
-      M.RUN.delete(me); M.LASTF = k;
+      M.RUN.delete(me); M.LASTF = k; M.LFT = Date.now();
     } catch (e) {}
   }
 }
