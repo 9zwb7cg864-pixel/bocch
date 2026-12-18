@@ -194,7 +194,7 @@ const SS_VER = 2;
 //           それより前のアプリはオンライン対戦の入口だけ止まる。ひろとさんの決まり（12/16）：新しい版が出たら、更新しないと遊べない
 //           → ふだんは APP_VER と同じ数（下の行のまま）。新しい版を App Store に出して、ページで更新できるのを確かめてから APP_VER を進める。
 //  APP_URL＝App Store のページ。
-const APP_VER = 6, APP_MIN = APP_VER, APP_URL = "https://apps.apple.com/jp/app/id6845876443";
+const APP_VER = 7, APP_MIN = APP_VER, APP_URL = "https://apps.apple.com/jp/app/id6845876443";
 const T1_LST = "sysm_t1top";   // 試験版に誘う上位10人の一覧の置き場
 // 運営の決まったメール（合言葉なしで出す分）。lst があるものは、出した瞬間の対象者を1回だけ数えて、その人たちにだけ届ける
 const SYSM = [
