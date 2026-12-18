@@ -1164,22 +1164,32 @@ export function isAppRequest(req) {
 // 試合の結果（rate）が届いたか・どう返したかの控え（メモリだけ、最新4000件）。「勝ったのにレートが入らない」を、届いていないのか・断ったのかで分けるため（12/17）。持ち主の orl で見る
 const RTLOG = [];
 // 処理ごとのかかった時間（メモリだけ・遊び方は変わらない）：サーバーが数秒止まる時に、どの処理が長いか・止まりの前に何が走っていたかを持ち主の orl で見る
-const ACTS = new Map(), SLOW = [], RUN = new Map(); let RUNN = 0, LASTT = 0, LASTA = "", LASTF = "";   // LASTA＝最後に始まった処理、LASTF＝最後に終わった処理（止まった間の直前に動いていた手がかり。12/18）
+// 入れ物（ss-v1-acct・ss-v1-fr）ごとに持つ（同じメモリの置き場に2つが入ると、片方の処理でもう片方の止まりが見えなくなるため。12/18）
+// ACTS：処理ごとの数と時間／SLOW：止まりの記録／RUN：いま走っている処理／LASTA＝最後に始まった処理、LASTF＝最後に終わった処理
+const monOf = obj => obj.ssMon || (obj.ssMon = { ACTS: new Map(), SLOW: [], RUN: new Map(), RUNN: 0, LASTT: 0, LASTA: "", LASTF: "" });
+// 同じメモリの置き場（isolate）で動いているほかの入れ物の処理（どの入れ物が何回）。止まった間にほかの入れ物が動いていたか、を見る手がかり（12/18）
+const ISO = { born: 0, T: new Float64Array(8192), G: new Array(8192), i: 0, C: new Map() };
+export function isoNote(tag) {
+  try { tag = String(tag || "?").slice(0, 24); const n = ISO.i++ & 8191, t = Date.now(); if (!ISO.born) ISO.born = t; ISO.T[n] = t; ISO.G[n] = tag; if (ISO.C.size > 60 && !ISO.C.has(tag)) tag = "etc"; ISO.C.set(tag, (ISO.C.get(tag) | 0) + 1); } catch (e) {}
+}
+function isoSince(t0, t1) {   // t0 より後・t1 より前に始まったほかの処理の数（入れ物ごと）
+  const o = {}; for (let k = 0; k < 8192 && k < ISO.i; k++) { const n = (ISO.i - 1 - k) & 8191, t = ISO.T[n]; if (t <= t0) break; if (t < t1) o[ISO.G[n]] = (o[ISO.G[n]] | 0) + 1; } return o;
+}
 export async function ssAcct(obj, req, h, action, now) {
-  const t0 = Date.now(), me = ++RUNN; let ok = 0, err = "";
+  const M = monOf(obj), t0 = Date.now(), me = ++M.RUNN; let ok = 0, err = "";
   try {   // 前の処理が始まってから2秒以上だれも始まらなかった時は、その間に走っていた処理を残す（サーバー全体が止まっていた手がかり）
-    if (LASTT && t0 - LASTT >= 2000) { SLOW.push({ t: Math.floor(t0 / 1000), gap: t0 - LASTT, run: [...RUN.values()].slice(0, 8), last: LASTA, fin: LASTF }); if (SLOW.length > 600) SLOW.splice(0, SLOW.length - 600); }
-    LASTT = t0; LASTA = String(action || "").slice(0, 16); RUN.set(me, LASTA); if (RUN.size > 500) RUN.clear();
+    if (M.LASTT && t0 - M.LASTT >= 2000) { M.SLOW.push({ t: Math.floor(t0 / 1000), gap: t0 - M.LASTT, run: [...M.RUN.values()].slice(0, 8), last: M.LASTA, fin: M.LASTF, oth: isoSince(M.LASTT, t0) }); if (M.SLOW.length > 600) M.SLOW.splice(0, M.SLOW.length - 600); }
+    M.LASTT = t0; M.LASTA = String(action || "").slice(0, 16); M.RUN.set(me, M.LASTA); if (M.RUN.size > 500) M.RUN.clear();
   } catch (e) {}
   try { const r = await ssAcct1(obj, req, h, action, now); ok = 1; return r; }
   catch (e) { err = String(e && e.message || e).slice(0, 80); throw e; }
   finally {
     try {
       const dt = Date.now() - t0, k = String(action || "").slice(0, 16);
-      let x = ACTS.get(k); if (!x) { if (ACTS.size > 300) ACTS.clear(); x = [0, 0, 0, 0, 0]; ACTS.set(k, x); }
+      let x = M.ACTS.get(k); if (!x) { if (M.ACTS.size > 300) M.ACTS.clear(); x = [0, 0, 0, 0, 0]; M.ACTS.set(k, x); }
       x[0]++; x[1] += dt; if (dt > x[2]) x[2] = dt; if (dt >= 3000) x[3]++; if (!ok) x[4]++;
-      if (dt >= 3000 || !ok) { SLOW.push({ t: Math.floor(t0 / 1000), a: k, ms: dt, e: err || undefined }); if (SLOW.length > 600) SLOW.splice(0, SLOW.length - 600); }
-      RUN.delete(me); LASTF = k;
+      if (dt >= 3000 || !ok) { M.SLOW.push({ t: Math.floor(t0 / 1000), a: k, ms: dt, e: err || undefined }); if (M.SLOW.length > 600) M.SLOW.splice(0, M.SLOW.length - 600); }
+      M.RUN.delete(me); M.LASTF = k;
     } catch (e) {}
   }
 }
@@ -1199,8 +1209,9 @@ async function ssAcct1(obj, req, h, action, now) {
     let q = {}; try { q = JSON.parse((await req.clone().text()) || "{}") || {}; } catch (e) {}
     const r0 = await ssAcct0(obj, new Request(req.url, { method: "POST", headers: req.headers, body: JSON.stringify({ code: q.code }) }), h, "orlchk", now);
     if (r0.status !== 200) return r0;
-    const since = +q.since || 0, acts = {}; for (const [k, v] of ACTS) acts[k] = v;
-    return new Response(JSON.stringify({ n: RTLOG.length, list: RTLOG.filter(x => x.t > since), acts, slow: SLOW.filter(x => x.t > since) }), { headers: { ...h, "Content-Type": "application/json", "Cache-Control": "no-store" } });
+    const M = monOf(obj), since = +q.since || 0, acts = {}; for (const [k, v] of M.ACTS) acts[k] = v;
+    const iso = { born: Math.floor(ISO.born / 1000), c: Object.fromEntries(ISO.C) };   // この置き場で動いた入れ物ごとの処理の数（起きてから）
+    return new Response(JSON.stringify({ n: RTLOG.length, list: RTLOG.filter(x => x.t > since), acts, slow: M.SLOW.filter(x => x.t > since), iso }), { headers: { ...h, "Content-Type": "application/json", "Cache-Control": "no-store" } });
   }
   const res = await ssAcct0(obj, req, h, action, now, pre);
   if (B) { try { await lgNote(obj.ctx.storage, id, action, b, B, now); } catch (e) {} }   // 記録に失敗しても、本来の返事はそのまま返す
@@ -1535,7 +1546,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   }
   if (req.method !== "POST") return J({ err: "method" }, 405);
   const txt = pre ? pre.t : await req.text();
-  if (txt.length > (action === "save" ? 70000 : action === "rhput" ? 1300000 : action === "rpt" ? 140000 : 40000)) return J({ err: "too large" }, 413);   // rhput はバトル履歴（50試合を縮めたもの）   // 保存は土台（bs）も一緒に来るので大きめ
+  if (txt.length > (action === "save" ? 70000 : action === "rhput" || action === "pres_in" ? 1300000 : action === "rpt" ? 140000 : 40000)) return J({ err: "too large" }, 413);   // pres_in は最大3万人分（1人約20文字）   // rhput はバトル履歴（50試合を縮めたもの）   // 保存は土台（bs）も一緒に来るので大きめ
   let b; if (pre && pre.b !== undefined) b = pre.b; else try { b = JSON.parse(txt || "{}"); } catch (e) { return J({ err: "bad" }, 400); }
   if (action === "ping") return J({ ok: 1 });   // 試合が止まっている間、ゲームが「自分はつながっているか」を確かめる（とぎれた側を決めるため）。何も読み書きしない
   if (action === "xstats") {
@@ -1584,7 +1595,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   if (action === "pres_in") {   // ss-v1-fr から20秒ごとに届く「いまゲームを開いている人」の写し（クランの一覧の「オンライン」表示に使う）。入口は外からのこの処理を断る
     if (isFr || req.headers.get("X-In") !== String(env.STRIPE_WEBHOOK_SECRET || "")) return J({ err: "forbidden" }, 403);
     PRES.clear();
-    for (const x of (Array.isArray(b.L) ? b.L : []).slice(0, 30000)) if (Array.isArray(x) && /^\d{8}$/.test(String(x[0]))) PRES.set(String(x[0]), [x[1] | 0, String(x[2] || "on").replace(/[^a-z]/g, "").slice(0, 8) || "on"]);
+    for (const x of (Array.isArray(b.L) ? b.L : []).slice(0, 30000)) if (Array.isArray(x) && /^\d{8}$/.test(String(x[0]))) PRES.set(String(x[0]), [now - Math.max(0, Math.min(120, x[1] | 0)), String(x[2] || "on").replace(/[^a-z]/g, "").slice(0, 8) || "on"]);
     return J({ ok: 1 });
   }
   if (action === "online") { const c = { all: 0 }; for (const [, v] of PRES) if (now - v[0] < 75) { c.all++; c[v[1]] = (c[v[1]] | 0) + 1; } return J(c); }   // いまゲームを開いている人数（フレンドの見張りの知らせから数える）
@@ -1627,7 +1638,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const sv = String(b.s || "on").replace(/[^a-z]/g, "").slice(0, 8) || "on";
     PRES.set(me, [now, sv]); if (PRES.size > 30000) { for (const [k, v] of PRES) if (now - v[0] > 120) PRES.delete(k); }
     if (isFr && now - PRS.t >= 20) {   // クランの一覧の「オンライン」表示のために、ss-v1-acct へ写しを送る（待たない）
-      PRS.t = now; const L = []; for (const [k, v] of PRES) if (now - v[0] < 75) L.push([k, v[0], v[1]]);
+      PRS.t = now; const L = []; for (const [k, v] of PRES) if (now - v[0] < 75) L.push([k, now - v[0], v[1]]);   // [フレンドID, 何秒前, 状態]（本文を小さくするため時刻ではなく経過秒）
       const w = acctStub().fetch(new Request("https://relay/ss-v1-acct/pres_in", { method: "POST", headers: { "X-In": String(env.STRIPE_WEBHOOK_SECRET || "") }, body: JSON.stringify({ L }) })).catch(() => {});
       if (obj.ctx.waitUntil) obj.ctx.waitUntil(w);
     }

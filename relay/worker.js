@@ -34,7 +34,7 @@ import { checkPass, digest } from "./security.js";
 // フレンドの受信箱（bocch-v1-in-…）だけは30日保存する（12時間だと、開かない人に申請が届かない）
 // since は all / 90s / 15m / 3h / UNIX秒。
 import { DurableObject } from "cloudflare:workers";
-import { ssAcct, isAppRequest, SS_PLINK, SS_SEA_PL, SEA_CC } from "./ss_acct.js";
+import { ssAcct, isAppRequest, SS_PLINK, SS_SEA_PL, SEA_CC, isoNote } from "./ss_acct.js";
 
 const KEEP_SEC = 12 * 3600;     // 保存期間
 const KEEP_IN = 30 * 86400;     // フレンドの受信箱の保存期間
@@ -288,6 +288,8 @@ export class Topic extends DurableObject {
     const topic = parts[0], action = parts[1] || "";
     const now = Math.floor(Date.now() / 1000);
     const h = cors(req);
+    // 同じメモリの置き場で動く入れ物ごとの処理の数（ss-v1-acct の止まりの手がかり。中身は数だけ。12/18）
+    isoNote(topic === "ss-v1-acct" && req.headers.get("X-Fr") === "1" ? "ss-v1-fr" : (/^[a-z]+-v1-[a-z]+/.exec(topic || "") || ["x:" + String(topic || "").slice(0, 6)])[0]);
 
     if (topic === "ss-v1-peer") {
       if (req.method === "GET" && action === "peerjs") return this.peerFetch(req, url, parts, h);
@@ -984,6 +986,7 @@ export class Topic extends DurableObject {
     if (name) await this.ctx.storage.setAlarm(Date.now() + 60000);
   }
   async alarm() {
+    isoNote("alarm");
     const name = await this.ctx.storage.get("name");
     if (!name || this.players(null) > 0) return;
     const live = this.env.TOPIC.get(this.env.TOPIC.idFromName("bocch-v1-live"));
@@ -991,7 +994,7 @@ export class Topic extends DurableObject {
   }
 
   // 受け取ったメッセージ（ping 以外）は使わない。送信は POST で行う
-  async webSocketMessage(ws, msg) { if (this.isPeer) { const a = ws.deserializeAttachment() || {}; if (a.p) this.peerMsg(ws, a, msg); } }
+  async webSocketMessage(ws, msg) { isoNote(this.isPeer ? "ws:peer" : "ws"); if (this.isPeer) { const a = ws.deserializeAttachment() || {}; if (a.p) this.peerMsg(ws, a, msg); } }
   async webSocketClose(ws, code) { try { ws.close(code === 1005 ? 1000 : code, "bye"); } catch (e) {} if (this.isPeer) return; await this.gone(ws); }
   async webSocketError(ws) { try { ws.close(1011, "error"); } catch (e) {} if (this.isPeer) return; await this.gone(ws); }
 }
