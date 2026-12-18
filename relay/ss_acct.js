@@ -88,6 +88,7 @@ const COS = ["sausage_santa", "chorizo_santa", "frank_santa", "wiener_santa", ..
 // 衣装ガチャ（ひろとさん 12/17）：ジェムだけ。1回40・10連400（10連はレア以上1つ確定）。N80・R18・SR2%。SRが出ないまま100回目はSR確定（全キャラ合わせて数え、SRで0に戻る）。かぶりはコイン N35・R105・SR280
 export const COSGA_OFF = new Set(["frank_blackcoat", "frank_samurai", "frank_hoodie", "frank_wizard", "sausage_baseball"]);   // 衣装ガチャから外したスーパーレア（どのキャラも4着。持っている人の分はそのまま）
 export const COSGA = { c1: 40, odds: [["N", 80], ["R", 18], ["SR", 2]], ten: 100, dupe: { N: 35, R: 105, SR: 280 } };
+const RK_LIM = 100;   // パスの50段目の限定ラケットの番号（ゲームの LIM と同じ）
 const COS_BP = { 1: ["sausage_santa", "chorizo_santa", "frank_santa", "wiener_santa"] };   // 50段目でもらえる衣装（ボロニアのサンタは無し）
 // 持っている衣装。今のシーズンの有料50段目を受け取り済みなら、その衣装も入れる（衣装を足す前に受け取った人の分）
 const cosOf = (a, now) => { const s = new Set((a && a.cos) || []), sn = seaN(now), c = COS_BP[sn]; if (c && a && a.bpu === sn && a.bpc && a.bpc.s === sn && (a.bpc.p || []).includes(50)) c.forEach(k => s.add(k)); return [...s].filter(k => COS.includes(k)); };
@@ -273,7 +274,7 @@ const TURNC = {};
 const FQ_MOVE_END = Date.parse("2026-12-25T00:00:00+09:00") / 1000;   // 分ける前（12/18）の申請・さそいを ss-v1-acct から引き取るのはこの時まで
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
-const SRV_VER = "12/18-xmas18";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/18-xmas20";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -2255,7 +2256,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     if (!l.rv) { l.rv = 1; l.earned = (l.earned | 0) + 1; l.rev = (l.rev | 0) + 1; await st.put(k, l); }
   }
   if (action === "lunch") return J({ lunch: lunchView(await st.get("lunch:" + a.id), now) });
-  if ((action === "cosga" || action === "lunchStart") && now < GO_1219 && env.SS_GO_EARLY !== "1" && !(app && (b.av | 0) >= 7)) return J({ err: "soon" }, 409);   // アプリ1.0.4（版の番号7）からは、審査で確かめられるように先に使える（公開は 12/19 0:00 以降に手動で行う）   // 衣装ガチャとランチボックスは 12/19 0:00（日本時間）から。端末の時計を進めても先に使えないように
+  if (action === "cosga" && now < GO_1219 && env.SS_GO_EARLY !== "1" && !(app && (b.av | 0) >= 7)) return J({ err: "soon" }, 409);   // ランチボックスは 12/18 からブラウザ版でも使える（アプリ1.0.4と同じに。持ち主の判断）。衣装ガチャは 12/19 0:00 から   // アプリ1.0.4（版の番号7）からは、審査で確かめられるように先に使える（公開は 12/19 0:00 以降に手動で行う）   // 衣装ガチャとランチボックスは 12/19 0:00（日本時間）から。端末の時計を進めても先に使えないように
   if (["lunchStart", "lunchPlay", "lunchEnd", "lunchOpen"].includes(action)) {
     const result = await st.transaction(async tx => {
       const current = await tx.get(accountKey);
@@ -2357,6 +2358,24 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       return current;
     });
     if (!a) return J({ err: "auth" }, 401);
+  }
+  // 12/18：パスの50段目をサーバーで受け取ったのに、端末で足す限定ラケットが写しに無い人がいた（端末側の受け取りが途中で止まった）。
+  // サーバーが写し（ss-prof）に限定ラケットを足し、次に開いた時に端末に読み込ませる。シーズンごとに1回だけ
+  if (action === "me" && a.bpu === sn && a.bpc && a.bpc.s === sn && (a.bpc.p || []).includes(50) && a.rkLim !== sn) {
+    const r = await st.transaction(async tx => {
+      const current = await tx.get(accountKey);
+      if (!signedIn(current, hh)) return null;
+      if (current.rkLim === sn) return current;
+      let pr = null; try { pr = JSON.parse((current.p || {})["ss-prof"] || "null"); } catch (e) {}
+      if (!pr || typeof pr !== "object") return current;   // 写しがまだ無い人は、写しが届いてから
+      if (!pr.rk || typeof pr.rk !== "object") pr.rk = { own: { 0: 1 }, eq: 0 };
+      if (!pr.rk.own || typeof pr.rk.own !== "object") pr.rk.own = { 0: 1 };
+      if (!pr.rk.own[RK_LIM]) { pr.rk.own[RK_LIM] = 1; current.p = { ...current.p, "ss-prof": JSON.stringify(pr) }; current.pt = now; current.pd = "srv"; }
+      current.rkLim = sn;
+      await tx.put(accountKey, current);
+      return current;
+    });
+    if (r) a = r;
   }
   if (action === "me") {
     // 旧アプリが別のアカウントを調べるだけの me（名前もフレンド番号もなし）は来場にしない。
