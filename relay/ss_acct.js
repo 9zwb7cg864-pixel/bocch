@@ -3149,7 +3149,7 @@ await dropReq(a.clq, t.id);
     const rq = String(b.rq || "").replace(/[^0-9a-zA-Z_-]/g, "").slice(0, 40);   // 端末が1回ごとに作る番号。通信が切れて送り直しても二重に引かない
     // ノーマル・レアは5キャラ全部からまぜて出る。選んだキャラが効くのはスーパーレアだけ（ひろとさん 12/17）
     const by = { N: [], R: [], SR: [] }; let known = false;
-    for (const [k, [c, r]] of Object.entries(SS_COS)) { if (c === ch) known = true; if (COSGA_OFF.has(k)) continue; if (r !== "SR" || c === ch) by[r].push(k); }
+    for (const [k, [c, r]] of Object.entries(SS_COS)) { if (c === ch) known = true; if (COSGA_OFF.has(k) || CH_SOON.includes(c)) continue; if (r !== "SR" || c === ch) by[r].push(k); }
     if (!known) return J({ err: "bad" }, 400);
     if (!by.SR.length) return J({ err: "soon" }, 409);   // スーパーレアがまだないキャラ（ボロニア）は準備中
     const rk = rq ? "cgrq:" + a.id + ":" + rq : "";
