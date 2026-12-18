@@ -274,12 +274,13 @@ const TURNC = {};
 const FQ_MOVE_END = Date.parse("2026-12-25T00:00:00+09:00") / 1000;   // 分ける前（12/18）の申請・さそいを ss-v1-acct から引き取るのはこの時まで
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
-const SRV_VER = "12/18-xmas20";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/19-sq1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
 const ffWhy = y => { const s = String(y || ""); return /gap|stopped|nohb/.test(s) ? "gap" : /away/.test(s) ? "away" : /^done/.test(s) ? "done" : /^score/.test(s) ? "score" : ""; };
 const RHB = new Map();   // 対戦中の合図：試合の番号 → { アカウント: { t: 最後に届いた時刻, g: 途切れに気づいた時刻 } }（メモリだけ）
+const SQ_FAR_WAIT = 6;   // 国がちがう人と組むまでに待つ秒数
 const SQ = new Map(), SQM = new Map(), SQT = new Map();   // シングルスのランダムマッチの列：待っている人、決まった組み合わせ、待ち始めた時刻（メモリだけ）
 const DQ = new Map(), DQM = new Map();   // ダブルスのランダムマッチ：待っている人と、決まった組み合わせ（メモリだけ）   // オンライン表示・預かりの有無（メモリだけ）
 const jstDay = now => new Date(now * 1000 + 9 * 3600e3).toISOString().slice(0, 10);
@@ -2926,6 +2927,7 @@ await dropReq(a.clq, t.id);
   // ---- ダブルスのランダムマッチ：1人でも2人組でも並べる。4人そろったら、レートの近い2チームで組む ----
   // ---- シングルスのランダムマッチ：サーバーの列に並び、サーバーが2人を組ませる（1.8秒ごとに呼ぶ） ----
   // レートの近い人を優先し、待つほど幅を広げる（12秒待ったら誰とでも）。組まれたら2人だけの部屋の番号を返す。先に知った側が部屋を作る
+  // 回線の遅れを減らすため、同じ国の人を先に組む（12/19）。国がちがう人とは、どちらかが6秒待ってから組む。国はアクセス元から分かる分だけ（分からない人は今までどおり）
   if (action === "sq") {
     if (b.x) { SQ.delete(a.id); SQM.delete(a.id); return J({ ok: 1 }); }
     // 組まれた相手が、まだ知らせを受け取りに来ていないか（12/13）。部屋を作って待つ側が聞く。6秒たっても受け取りに来ない相手は、もういない（探すのをやめた・閉じた）ので、
@@ -2937,11 +2939,12 @@ await dropReq(a.clq, t.id);
     const got = SQM.get(a.id); if (got) { SQM.delete(a.id); return J({ m: { code: got.code, host: got.host } }); }
     for (const [k, v] of SQ) if (now - v.t > 8) SQ.delete(k);
     const t0 = (SQT.get(a.id) || {}).t0 || now; SQT.set(a.id, { t0, t: now });
-    const me = { id: a.id, rt: a.rt || RT0, t: now, t0 }; SQ.set(a.id, me);
+    const me = { id: a.id, rt: a.rt || RT0, t: now, t0, cc: CC }; SQ.set(a.id, me);
     const cand = [];
     for (const v of SQ.values()) { if (v.id === a.id) continue; if (now - v.t > 5) continue;   // 5秒より前から問い合わせの無い人（1.8秒おきに来るはず）は、もういない見込み：組ませない（12/13。前は8秒残っていて、いない人と組まれると20秒待たされた）
-      const w = Math.max(now - me.t0, now - v.t0), d = Math.abs(v.rt - me.rt); if (w < 12 && d > 120 + 80 * w) continue; cand.push([d, v, w]); }
-    cand.sort((x, y) => x[0] - y[0]);
+      const w = Math.max(now - me.t0, now - v.t0), d = Math.abs(v.rt - me.rt); if (w < 12 && d > 120 + 80 * w) continue;
+      const far = me.cc && v.cc && me.cc !== v.cc ? 1 : 0; if (far && w < SQ_FAR_WAIT) continue; cand.push([d, v, w, far]); }
+    cand.sort((x, y) => x[3] - y[3] || x[0] - y[0]);
     const best = cand[0] || null;
     if (best) {
       const o = best[1], code = "s" + rnd(9, ID_A).toLowerCase();
