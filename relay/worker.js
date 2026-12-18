@@ -34,7 +34,7 @@ import { checkPass, digest } from "./security.js";
 // フレンドの受信箱（bocch-v1-in-…）だけは30日保存する（12時間だと、開かない人に申請が届かない）
 // since は all / 90s / 15m / 3h / UNIX秒。
 import { DurableObject } from "cloudflare:workers";
-import { ssAcct, isAppRequest, SS_PLINK, SS_SEA_PL, SEA_CC, isoNote } from "./ss_acct.js";
+import { ssAcct, isAppRequest, SS_PLINK, SS_SEA_PL, SEA_CC, isoNote, MAIL_OWNH } from "./ss_acct.js";
 
 const KEEP_SEC = 12 * 3600;     // 保存期間
 const KEEP_IN = 30 * 86400;     // フレンドの受信箱の保存期間
@@ -951,7 +951,17 @@ export class Topic extends DurableObject {
   async passStatus(req) {
     // 設定があれば古い照合値は使わない。既存の平文設定も引き続き使える。
     const expected = this.env.STATS_HASH ?? (this.env.STATS_PASS != null ? await digest(this.env.STATS_PASS) : STATS_HASH);
-    const status = await checkPass(this.ctx.storage, req, "stats", req.headers.get("X-Pass") || "", expected, "", 6);
+    const got = req.headers.get("X-Pass") || "";
+    // 12/19 ひろとさん：Sausage Smash の利用状況は、持ち主の合言葉（課金の一覧と同じもの）でも開ける。今までのパスワードもそのまま使える。
+    // 失敗の数え方・しめ出しは今までと同じ1つの数え（stats）を使う。bocch 側のページには広げない。
+    if (new URL(req.url).pathname.startsWith("/ss-v1-")) {
+      const own = got.trim().toLowerCase(), ownHash = this.env.OWNER_HASH ?? MAIL_OWNH;
+      if (own && typeof ownHash === "string" && await digest("ss-owner:" + own) === ownHash.trim().toLowerCase()) {
+        const s = await checkPass(this.ctx.storage, req, "stats", own, ownHash, "ss-owner:");
+        if (s !== 401) return s;
+      }
+    }
+    const status = await checkPass(this.ctx.storage, req, "stats", got, expected, "", 6);
     if (status === 401) await new Promise(r => setTimeout(r, 800));
     return status;
   }

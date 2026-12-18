@@ -66,3 +66,15 @@ test("JST日跨ぎと同一端末登録・対人二重報告",async t=>{
   assert.deepEqual(groups["環境/Web"],{0:2,1:1});
   assert.deepEqual(co,{0:2,1:1,last:{0:1,1:1}});
 });
+test("利用状況は、利用状況のパスワードでも持ち主の合言葉でも開ける（bocch 側は今までどおり）",async()=>{
+  const {obj}=fixture();
+  const hash=s=>createHash("sha256").update(s).digest("hex");
+  obj.env={OWNER_HASH:hash("ss-owner:ownerword"),STATS_HASH:hash("statsword")};
+  const view=(path,pass)=>obj.statView(new Request("https://relay/"+path,{headers:{"X-Pass":pass}}),{}).then(r=>r.status);
+  assert.equal(await view("ss-v1-stats/view","statsword"),200);
+  assert.equal(await view("ss-v1-stats/view","ownerword"),200);
+  assert.equal(await view("ss-v1-stats/view"," OwnerWord "),200);   // 持ち主の合言葉は、ほかの持ち主の画面と同じく前後の空白と大文字小文字を気にしない
+  assert.equal(await view("ss-v1-stats/view","nope-nope"),401);
+  assert.equal(await view("bocch-v1-stats/view","ownerword"),401);
+  assert.equal(await view("bocch-v1-stats/view","statsword"),200);
+});
