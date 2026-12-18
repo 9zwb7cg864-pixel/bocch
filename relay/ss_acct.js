@@ -242,10 +242,24 @@ async function sysmList(st, m, now) {   // 対象者の一覧（出した瞬間�
   if (!SYSB.has(m.lst)) { const job = sysmBuild(st, m, now).catch(() => null).finally(() => SYSB.delete(m.lst)); SYSB.set(m.lst, job); }
   return null;
 }
+// シングルスのランキング（lb:季節）はメモリに持ち、ストレージへの書き込みは10秒に1回にまとめる（12/18）。
+// 前は試合が決まるたびに最大1600人分（約100KB）を読み書きしていた。中身はアカウント（a:）の写しなので、入れ物が入れかわって最後の10秒分が消えても、次の試合で戻る
+const LBC = new WeakMap();
+async function lbGet(st, lk) {
+  let C = LBC.get(st); if (!C) { C = { k: "", v: null, dirty: false, tm: 0 }; LBC.set(st, C); }
+  if (C.k !== lk) { if (C.dirty) await lbFlush(st); const v = (await st.get(lk)) || {}; if (C.k !== lk) { C.k = lk; C.v = v; C.dirty = false; } }
+  return C.v;
+}
+function lbDirty(st) {   // 中身を変えた後に呼ぶ（10秒以内に書く）
+  const C = LBC.get(st); if (!C) return; C.dirty = true;
+  if (!C.tm) C.tm = setTimeout(() => { C.tm = 0; lbFlush(st).catch(() => {}); }, 10000);
+}
+async function lbFlush(st) { const C = LBC.get(st); if (!C || !C.dirty || !C.k) return; C.dirty = false; await st.put(C.k, C.v); }
+function lbTrim(lb) { const ks = Object.keys(lb); if (ks.length > 1600) ks.sort((p, q) => lb[q][0] - lb[p][0]).slice(1500).forEach(k => delete lb[k]); }
 async function sysmBuild(st, m, now) {
   let L;
   if (m.top) {   // シングルスのランキング（レート）の上位 m.top 人。作った瞬間の順位で固定する（並べ方はランキングの画面 lb と同じ）。top は確かめ用の [レート, 名前]
-    const all = Object.entries((await st.get("lb:" + seaN(now))) || {}).sort((p, q) => q[1][0] - p[1][0]).slice(0, m.top);
+    const all = Object.entries(await lbGet(st, "lb:" + seaN(now))).sort((p, q) => q[1][0] - p[1][0]).slice(0, m.top);
     L = { t: now, ids: all.map(x => x[0]), top: all.map(x => [x[1][0], x[1][1] || ""]) }; await st.put(m.lst, L); return L;
   }
   const ids = []; let after;   // 全部のアカウントを一度に覚えない（500件ずつ見て、番号だけ残す）
@@ -259,7 +273,7 @@ const TURNC = {};
 const FQ_MOVE_END = Date.parse("2026-12-25T00:00:00+09:00") / 1000;   // 分ける前（12/18）の申請・さそいを ss-v1-acct から引き取るのはこの時まで
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
-const SRV_VER = "12/18-xmas15";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/18-xmas16";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -1663,7 +1677,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const denied = await ownerError(b.code); if (denied) return denied;
     if (action === "oban") {   // 持ち主：アカウントを停止する { id, on: 1, why } ／ 解く { id, on: 0 }。停止の時はランキングからも外す
       const t = await st.get("a:" + String(b.id || "")); if (!t) return J({ err: "none" }, 404);
-      if (b.on) { t.ban = { t: now, why: String(b.why || "").slice(0, 60) }; for (const k of ["lb:", "lbd:"]) { const lk = k + seaN(now), lb = await st.get(lk); if (lb && lb[t.id]) { delete lb[t.id]; await st.put(lk, lb); } } }
+      if (b.on) { t.ban = { t: now, why: String(b.why || "").slice(0, 60) }; { const lb = await lbGet(st, "lb:" + seaN(now)); if (lb[t.id]) { delete lb[t.id]; lbDirty(st); } } { const lk = "lbd:" + seaN(now), lb = await st.get(lk); if (lb && lb[t.id]) { delete lb[t.id]; await st.put(lk, lb); } } }
       else delete t.ban;
       t.adj = [...(t.adj || []), { t: now, ban: b.on ? 1 : 0, why: String(b.why || "").slice(0, 60) }].slice(-30); await st.put("a:" + t.id, t);
       return J({ ok: 1, id: t.id, nm: t.nm || "", ban: t.ban || null });
@@ -1784,7 +1798,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       if (bpT) { let pr = {}; try { pr = JSON.parse((t.p || {})["ss-prof"] || "{}"); } catch (e) {} const sn = seaN(now), cur = pr.bp && pr.bp.s === sn ? pr.bp : { s: sn, p: 0, cf: {}, cp: {}, dn: { d: "", n: 0, a: 0 } }; out.bp0 = Math.floor((cur.p | 0) / 150);
         if (bpT * 150 > (cur.p | 0)) { cur.p = bpT * 150; pr.bp = cur; if (t.pd !== "srv" || t.pt !== now) await st.put("pv:" + t.id, { p: saveFields((await st.get("a:" + t.id)).p), pt: t.pt, pd: t.pd || "", t: now }); t.p = Object.assign({}, t.p || {}, { "ss-prof": JSON.stringify(pr) }); t.pt = now; t.pd = "srv"; out.bp = bpT; } }
       const rtD = Math.max(-500, Math.min(500, b.rt | 0));   // レートの足し引き（切断の判定まちがいの埋め合わせ）
-      if (rtD) { season(t, now); out.rt0 = t.rt || RT0; t.rt = Math.max(0, out.rt0 + rtD); out.rt = t.rt; const lk = "lb:" + seaN(now), lb = (await st.get(lk)) || {}; lb[t.id] = [t.rt, t.nm || "", t.ch || "", t.rw | 0, t.rl | 0]; await st.put(lk, lb); }
+      if (rtD) { season(t, now); out.rt0 = t.rt || RT0; t.rt = Math.max(0, out.rt0 + rtD); out.rt = t.rt; const lb = await lbGet(st, "lb:" + seaN(now)); lb[t.id] = [t.rt, t.nm || "", t.ch || "", t.rw | 0, t.rl | 0]; lbDirty(st); }
       const give = String(b.give || "").trim(), gv = [];   // 例 "rk:65 sh:18 hd:7 ch:frank cos:sausage_santa"（アイテムを渡す）
       for (const w of give.split(/[\s,、]+/)) { const m = /^(rk|sh|gt|hd|ch|cos):([a-z0-9_]+)$/.exec(w); if (!m) continue;
         if (m[1] === "cos") { if (!COS.includes(m[2])) continue; t.cos = t.cos || []; if (!t.cos.includes(m[2])) { t.cos.push(m[2]); gv.push(w); } continue; }
@@ -1844,7 +1858,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       t.rt = Math.max(0, before.rt + cl(b.rt, 500)); t.rw = Math.max(0, before.rw + cl(b.rw, 50)); t.rl = Math.max(0, before.rl + cl(b.rl, 50));
       (t.adj = t.adj || []).push({ t: now, rt: cl(b.rt, 500), rw: cl(b.rw, 50), rl: cl(b.rl, 50), why: String(b.why || "").slice(0, 60) }); t.adj = t.adj.slice(-20);
       await st.put("a:" + t.id, t);
-      const lk = "lb:" + seaN(now), lb = (await st.get(lk)) || {}; lb[t.id] = [t.rt, t.nm || "", t.ch || "", t.rw | 0, t.rl | 0]; await st.put(lk, lb);
+      { const lb = await lbGet(st, "lb:" + seaN(now)); lb[t.id] = [t.rt, t.nm || "", t.ch || "", t.rw | 0, t.rl | 0]; lbDirty(st); }
       return J({ id: t.id, nm: t.nm || "", before, after: { rt: t.rt, rw: t.rw, rl: t.rl } });
     }
     if (action === "ocode") {
@@ -2271,6 +2285,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
         else { if (me && me.r === 2) { const nx = c.mem.filter(m => m.r === 1).sort((x, y) => x.t - y.t)[0] || c.mem.slice().sort((x, y) => x.t - y.t)[0]; nx.r = 2; } await tx.put("cl:" + c.id, c); if (I[c.id]) I[c.id][1] = c.mem.length; }
         await tx.put("clidx", I); } }
       for (const k of ["lb:", "lbd:"]) { const lk = k + seaN(now), lb = await tx.get(lk); if (lb && lb[a.id]) { delete lb[a.id]; await tx.put(lk, lb); } }
+      { const C = LBC.get(st); if (C && C.v && C.v[a.id]) { delete C.v[a.id]; lbDirty(st); } }   // メモリのランキングからも外す（あとで古い写しで書き戻さないように）
       if (a.titleKey) {
         await tx.delete("px:" + a.titleKey);
         await tx.delete("title:" + a.id);
@@ -3284,10 +3299,7 @@ await dropReq(a.clq, t.id);
     const d = Math.max(1, Math.round(RK * (1 - 1 / (1 + Math.pow(10, (rl - rw) / 400)))));
     W_.rt = rw + d; if (!prot) { L_.rt = Math.max(0, rl - d); L_.rl = (L_.rl | 0) + 1; if ((r.q && r.q[lid]) || (hb[lid] && hb[lid].q)) lqAdd(L_, m, now); } W_.rw = (W_.rw | 0) + 1;   // lqAdd：負けた側が結果の画面を見ないまま閉じていた時に、あとでランクを引くための控え
     await cwWin(st, W_, now);
-    const lk = "lb:" + seaN(now), lb = (await st.get(lk)) || {};
-    for (const x of [a, o]) lb[x.id] = [x.rt, x.nm || "", x.ch || "", x.rw | 0, x.rl | 0];
-    const ks = Object.keys(lb); if (ks.length > 1600) { ks.sort((p, q) => lb[q][0] - lb[p][0]).slice(1500).forEach(kk => delete lb[kk]); }
-    await st.put(lk, lb);
+    { const lb = await lbGet(st, "lb:" + seaN(now)); for (const x of [a, o]) lb[x.id] = [x.rt, x.nm || "", x.ch || "", x.rw | 0, x.rl | 0]; lbTrim(lb); lbDirty(st); }
     await susNote(st, day, W_, L_, fpn + 1, now);
     r.w = wid; r.d = d; if (prot) r.p = lid; r.y = y; r.e = now; await st.put(k, r);   // y・e：決まった道と時刻（あとから「なぜ負けになったか」を記録で答えられるように）
     await st.put("a:" + o.id, o); await st.put("a:" + a.id, a);
@@ -3308,9 +3320,8 @@ await dropReq(a.clq, t.id);
       a.rt = Math.max(0, my + d); if (win) a.rw = (a.rw | 0) + 1; else a.rl = (a.rl | 0) + 1;
       if (win) await clWk(st, a, now);   // 自分の申告だけの勝ちは、クラン戦の勝ち数には入れない（相手の確認が無いので、試合をせずに勝ち数を足せてしまう）。週の勝ち数の表示には入れる
       await st.put(sk, sn + 1);
-      const lk = "lb:" + seaN(now), lb = (await st.get(lk)) || {}; lb[a.id] = [a.rt, a.nm || "", a.ch || "", a.rw | 0, a.rl | 0];
-      const ks = Object.keys(lb); if (ks.length > 1600) { ks.sort((p, q) => lb[q][0] - lb[p][0]).slice(1500).forEach(k => delete lb[k]); }
-      await st.put(lk, lb); await st.put("a:" + a.id, a);
+      { const lb = await lbGet(st, "lb:" + seaN(now)); lb[a.id] = [a.rt, a.nm || "", a.ch || "", a.rw | 0, a.rl | 0]; lbTrim(lb); lbDirty(st); }
+      await st.put("a:" + a.id, a);
       return J({ ...view(a, now, CC), d });
     }
     if (m.length < 8 || !op || op === a.id) return J({ err: "bad" }, 400);
@@ -3373,10 +3384,7 @@ await dropReq(a.clq, t.id);
       W_.rt = rw + d; L_.rt = Math.max(0, rl - d); W_.rw = (W_.rw | 0) + 1; L_.rl = (L_.rl | 0) + 1;
       await cwWin(st, W_, now);
       await st.put(pk, pn + 1); await susNote(st, day, W_, L_, pn + 1, now);
-      const lk = "lb:" + seaN(now), lb = (await st.get(lk)) || {};
-      for (const x of [a, o]) lb[x.id] = [x.rt, x.nm || "", x.ch || "", x.rw | 0, x.rl | 0];
-      const ks = Object.keys(lb); if (ks.length > 1600) { ks.sort((p, q) => lb[q][0] - lb[p][0]).slice(1500).forEach(k => delete lb[k]); }
-      await st.put(lk, lb);
+      { const lb = await lbGet(st, "lb:" + seaN(now)); for (const x of [a, o]) lb[x.id] = [x.rt, x.nm || "", x.ch || "", x.rw | 0, x.rl | 0]; lbTrim(lb); lbDirty(st); }
     }
     await st.delete(mk);
     if (RMD.size > 4000) { for (const [k, v] of RMD) if (now - v.t > 900) RMD.delete(k); }
@@ -3397,7 +3405,7 @@ await dropReq(a.clq, t.id);
     return J({ off, top: pg.map(([id, v]) => ({ title: title(id.split("+")[0]), title2: title(id.split("+")[1]), me: id.split("+").includes(a.id) ? 1 : 0, rt: v[0], nm: ngSafe(v[1] || ""), nm2: ngSafe(v[2] || ""), ch: profileChar(v[3]), ch2: profileChar(v[4]), w: v[5], l: v[6] })), my: i < 0 ? 0 : i + 1, n: all.length, band: [], ...view(a, now, CC) });
   }
   if (action === "lb") {
-    const lb = (await st.get((b.k === "d" ? "lbd:" : "lb:") + seaN(now))) || {};
+    const lb = b.k === "d" ? (await st.get("lbd:" + seaN(now))) || {} : await lbGet(st, "lb:" + seaN(now));
     const all = Object.entries(lb).sort((p, q) => q[1][0] - p[1][0]);
     const i = all.findIndex(x => x[0] === a.id);
     const off = Math.max(0, Math.min(all.length, b.off | 0));
