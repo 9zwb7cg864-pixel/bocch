@@ -274,7 +274,7 @@ const TURNC = {};
 const FQ_MOVE_END = Date.parse("2026-12-25T00:00:00+09:00") / 1000;   // 分ける前（12/18）の申請・さそいを ss-v1-acct から引き取るのはこの時まで
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
-const SRV_VER = "12/18-xmas20";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/18-xmas21";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -875,13 +875,32 @@ async function lunchResult(tx, id, b, now, mid) {
   return lunchAward(tx, m, x, id, now);
 }
 // 結果報告が先に全員分届いたときは、レート確定時に処理。画面を閉じても再送に頼らない。
-async function lunchRated(st, m, id, now) {
+async function lunchRated(st, m, id, now, wl) {
   try {
     await st.transaction(async tx => {
       const x = await tx.get("lunchMatch:" + m);
-      if (x?.end && !x.done && (x.mode === "rand" || x.mode === "dq")) await lunchAward(tx, m, x, id, now);
+      if (x?.done) return;
+      if (x?.end && (x.mode === "rand" || x.mode === "dq")) { const r = await lunchAward(tx, m, x, id, now); if (r && !r.err && !r.wait) return; }
+      // 両方の結果がそろって決まったランダム対戦は、相手が古い版（箱の数え方を知らない）でも、ここで2人に加点する。
+      if (wl) await lunchAwardRated(tx, m, wl, now);
     });
   } catch {}   // 箱の記録で通常の対戦を止めない。端末の再確認でも同じ判定をする。
+}
+// wl = [勝った人, 負けた人]。加点の決まりは lunchAward と同じ（勝ち2・負け1、10で1箱、1日5箱まで）。
+async function lunchAwardRated(tx, m, wl, now) {
+  const awards = {}, day = jstDay(now);
+  for (let i = 0; i < 2; i++) {
+    const uid = wl[i], a = uid && await tx.get("a:" + uid);
+    if (!a || a.ban) continue;
+    const k = "lunch:" + uid, l = (await tx.get(k)) || { points: 0, earned: 0, opened: 0, rev: 0 };
+    if (l.day !== day) { l.day = day; l.today = 0; }
+    awards[uid] = l.today >= 5 ? 0 : i === 0 ? 2 : 1;
+    if (!awards[uid]) continue;
+    l.points += awards[uid]; l.rev++;
+    if (l.points >= 10) { l.points -= 10; l.today++; l.earned++; }
+    await tx.put(k, l);
+  }
+  await tx.put("lunchMatch:" + m, { done: true, awards });
 }
 async function lunchAward(tx, m, x, id, now) {
   const winner = x.winner, key = "lunchMatch:" + m;
@@ -3427,7 +3446,7 @@ await dropReq(a.clq, t.id);
       await Xmas.rated(st, m, [win ? a.id : op], [win ? op : a.id], now, env);
       if (!await reloadAccount()) return J({ err: "auth" }, 401);
     }
-    if (both) await lunchRated(st, m, a.id, now);
+    if (both) await lunchRated(st, m, a.id, now, [win ? a.id : op, win ? op : a.id]);
     return J({ ...view(a, now, CC), d: win ? d : -d, cap: pn >= PAIR_MAX ? 1 : 0 });
   }
   if (action === "lb" && b.k === "p") {

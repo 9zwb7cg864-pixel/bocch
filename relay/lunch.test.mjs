@@ -142,6 +142,24 @@ test("ランダムは両者の開始とレートの通常決着が必要。旧�
   assert.equal((await a.state()).points, 2);
 });
 
+test("ランダムは相手が旧版（箱の開始・終了を送らない）でも、両方の結果がそろえば一度だけ加点", async () => {
+  const { users: [a, b] } = await fixture();
+  const m = "oldopp123456";
+  await a.api("rstart", { m, op: b.id });
+  await b.api("rstart", { m, op: a.id });
+  const first = a.api("rate", { m, op: b.id, win: false });
+  await new Promise(resolve => setTimeout(resolve, 30));
+  await b.api("rate", { m, op: a.id, win: true });
+  await first;
+  assert.equal((await b.state()).points, 2);
+  assert.equal((await a.state()).points, 1);
+  await b.api("rate", { m, op: a.id, win: true }, 409).catch(() => {});
+  assert.equal((await b.state()).points, 2);   // 送り直しで増えない
+  const solo = await a.api("rate", { m: "oldsingle999", solo: 1, win: true });
+  assert.ok(solo.d > 0);
+  assert.equal((await a.state()).points, 1);   // 片方だけの報告では付かない
+});
+
 test("ダブルスは席と両チームの勝敗を照合。片方の報告・途中抜けは無効", async () => {
   const { users, start, end, storage } = await fixture(4);
   const [a, b, c, d] = users.map(u => u.id);
