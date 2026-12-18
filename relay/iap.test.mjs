@@ -581,6 +581,13 @@ test("衣装ガチャから外したスーパーレアは出ない（どのキ�
   }
 });
 
+test("衣装ガチャにまだ出ていないボロニアの衣装は入らず、ボロニアを選んでも引けない", async () => {
+  const f = await fixture();
+  await f.update({ gem: 100000 });
+  for (let i = 0; i < 40; i++) for (const [k] of (await f.api("cosga", { n: 10, ch: "sausage" })).got) assert.notEqual(SS_COS[k][0], "bologna", k);
+  await assert.rejects(() => f.api("cosga", { n: 1, ch: "bologna" }), /409/);   // ボロニアは引けない（準備中）
+});
+
 test("ギアガチャを券で引くと言われた時、券が無ければジェムを使わない", async () => {
   const f = await fixture();
   await f.update({ gem: 500, gtk: 0 });
