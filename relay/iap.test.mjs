@@ -565,11 +565,11 @@ test("衣装ガチャの10連券：券があればジェムを使わず1枚減�
   assert.equal(one.ctk10, 3);
 });
 
-test("衣装ガチャとランチボックスは 12/19 0:00（日本時間）より前はサーバーでも受け付けず、ジェムも減らない", async () => {
+test("衣装ガチャは 12/19 0:00（日本時間）より前はサーバーでも受け付けず、ジェムも減らない（ランチボックスは先に使える）", async () => {
   const f = await fixture({ SS_GO_EARLY: "0" });
   await f.update({ gem: 450 });
   assert.equal((await f.api("cosga", { n: 10, ch: "frank" }, 409)).err, "soon");
-  assert.equal((await f.api("lunchStart", { mode: "cpu", seat: 0, mask: 1 }, 409)).err, "soon");
+  assert.notEqual((await f.api("lunchStart", { mode: "cpu", seat: 0, mask: 1 }, 409)).err, "soon");   // ランチボックスは 12/18 から使える（ここでは人の対戦ではないので別の理由で断られる）
   assert.equal((await f.read()).gem, 450);
 });
 
