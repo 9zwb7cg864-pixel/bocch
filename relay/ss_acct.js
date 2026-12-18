@@ -236,9 +236,11 @@ async function slowList(st, o) {
 const SYSB = new Map(), XSC = {};   // 対象者の一覧を作っている途中（同じ一覧を何人もが同時に作り始めないように）
 async function sysmList(st, m, now) {   // 対象者の一覧（出した瞬間に1回だけ作る）
   let L = await st.get(m.lst); if (L) return L;
-  if (SYSB.has(m.lst)) return SYSB.get(m.lst);
-  const job = sysmBuild(st, m, now); SYSB.set(m.lst, job);
-  try { return await job; } finally { SYSB.delete(m.lst); }
+  if (m.top) return sysmBuild(st, m, now);   // ランキングの上位は1件読むだけなので、その場で作る
+  // 全部のアカウントから作る一覧は、100件ずつ一息つきながら作るので、この問い合わせでは待たない（待つ間に同じ人の別の処理が入り、
+  // 呼んだ側が読んだ古いアカウントで上書きしないように。Codex の指摘 12/18）。できるまでは「まだ入っていない」として扱い、次の問い合わせから届く
+  if (!SYSB.has(m.lst)) { const job = sysmBuild(st, m, now).catch(() => null).finally(() => SYSB.delete(m.lst)); SYSB.set(m.lst, job); }
+  return null;
 }
 async function sysmBuild(st, m, now) {
   let L;
@@ -2314,7 +2316,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const fid = String(b.fid || "").replace(/\D/g, "").slice(0, 8);
     const mine0 = MAILC.v.filter(m => now - m.t < 30 * 86400 && (!m.bf || (a.t || 0) <= m.t) && (!m.to || m.to.includes(a.id) || (fid && m.to.includes(fid))));
     const sys = [];
-    for (const m of SYSM) { if (m.t > now || now - m.t >= 30 * 86400) continue; if (m.fids && !(fid && m.fids.includes(fid))) continue; if (m.lst) { const L = await sysmList(st, m, now); if (!L.ids.includes(a.id)) continue; } sys.push(m); }
+    for (const m of SYSM) { if (m.t > now || now - m.t >= 30 * 86400) continue; if (m.fids && !(fid && m.fids.includes(fid))) continue; if (m.lst) { const L = await sysmList(st, m, now); if (!L || !L.ids.includes(a.id)) continue; } sys.push(m); }
     const mine = mine0.concat(sys).sort((x, y) => x.t - y.t);
     if (action === "mclaim") {
       const m = mine.find(x => x.id === String(b.mid || "")); if (!m || !m.g) return J({ err: "none" }, 404);
