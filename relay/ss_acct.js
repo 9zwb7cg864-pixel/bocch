@@ -2144,7 +2144,10 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     return J({ reps: (await st.get("clrep")) || [] });
   }
   if (action === "obusiness") {
-    const denied = await ownerError(b?.code);
+    // 12/18 ひろとさん：経営分析は利用状況のパスワード（X-Pass）でも開ける。持ち主の合言葉（code）も今までどおり使える
+    let denied;
+    if (b?.code) denied = await ownerError(b.code);
+    else { const s = await obj.passStatus(req); denied = s === 200 ? null : s === 429 ? J({ err: "wait" }, 429) : J({ err: "auth" }, 401); }
     return denied || business(obj, b, J, now);
   }
   if (action === "orlchk") { const denied = await ownerError(b.code); if (denied) return denied; return J({ ok: 1 }); }   // 持ち主の orl（rate の控え）の合言葉の確かめ
