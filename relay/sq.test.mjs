@@ -78,3 +78,22 @@ test("国が分からない人（印なし）は、今までどおりだれと�
   await a.sq();
   assert.ok((await b.sq()).m);
 });
+
+test("調整の版（bv）がちがう人どうしは組まれない。同じ版どうしは組まれる", async () => {
+  const f = await fixture(), a = await f.user("JP"), b = await f.user("JP"), c = await f.user("JP");
+  assert.ok("w" in await a.sq({ bv: 1 }));
+  assert.ok("w" in await b.sq());           // 古い版（bv を送らない）
+  const j = await c.sq({ bv: 1 });
+  assert.equal(j.m.host, 1);
+  assert.equal((await a.sq({ bv: 1 })).m.code, j.m.code);
+  f.tick(13);                                // 12秒待って誰とでも、になっても版はまたがない
+  assert.ok("w" in await b.sq());
+  await f.leave(a, b, c);
+});
+
+test("古い版どうしは今まで通り組まれる", async () => {
+  const f = await fixture(), a = await f.user("JP"), b = await f.user("JP");
+  assert.ok("w" in await a.sq());
+  assert.equal((await b.sq()).m.host, 1);
+  await f.leave(a, b);
+});
