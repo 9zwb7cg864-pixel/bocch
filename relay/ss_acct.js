@@ -274,8 +274,9 @@ export { MAIL_OWNH };
 const TURNC = {};
 const FQ_MOVE_END = Date.parse("2026-12-25T00:00:00+09:00") / 1000;   // 分ける前（12/18）の申請・さそいを ss-v1-acct から引き取るのはこの時まで
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
+const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = await st.get("rd:" + m); } catch (e) {} } return dn || null; };   // 結果（rate）で決まった試合か（メモリ → ストレージ。rd: は消さないので古い試合も分かる）
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
-const SRV_VER = "12/19-ff1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/19-ff2";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -3289,6 +3290,7 @@ await dropReq(a.clq, t.id);
   if (action === "rstart") {
     const m = String(b.m || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 24), op = String(b.op || "").slice(0, 20);
     if (m.length < 8 || !op || op === a.id) return J({ err: "bad" }, 400);
+    if (await rdGet(st, m)) return J({ ok: 1, done: 1 });   // もう結果で決まった試合（12/19）：登録を作り直さない（決まった後に片方だけで登録し直し、途中抜けの申し出で結果を変えられないように）
     const k = "rf:" + m; let r = await st.get(k), ch = false;
     if (!r) { r = { a: a.id, op, t: now }; ch = true; }
     else if (r.a === op && r.op === a.id && !r.b) { r.b = a.id; r.t = now; ch = true; }
@@ -3299,6 +3301,7 @@ await dropReq(a.clq, t.id);
   if (action === "rff") {
     const m = String(b.m || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 24), k = "rf:" + m, r = await st.get(k);
     if (!r || now - r.t > 3600) return J({ err: "no" }, 404);
+    { const dn = await rdGet(st, m); if (dn) { if (dn.w !== a.id && dn.l !== a.id) return J({ err: "no" }, 404); return J({ ...view(a, now, CC), d: dn.w === a.id ? dn.d : -dn.d }); } }   // もう結果（rate）で決まった試合（12/19）：申し出で決め直さず、決まった結果を返す
     if (!r.b) {   // 片方の「試合を始めた」登録が届いていない（12/19）：届いていない側の、本人の鍵つきの合図がこの試合に来ていれば、2人で試合をしていた証拠として登録を埋める
       const h0 = RHB.get(m) || {}, miss = r.a === a.id ? r.op : r.op === a.id ? a.id : "", hv = miss ? h0[miss] : null;
       if (!hv || !hv.au) return J({ err: "no" }, 404);

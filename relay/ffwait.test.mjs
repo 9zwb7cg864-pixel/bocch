@@ -35,7 +35,7 @@ async function fixture() {
     const api = (action, data) => post(action, { id, sec, ...data });
     return { id, api, hb: (m, s, extra = {}) => post("rhb", { m, id, sec, s, sv: 1, q: 1, ...extra }), rt: async () => (await api("me", {})).rt };
   };
-  return { user, rows, post, tick: s => { now += s; } };
+  return { user, rows, post, tick: s => { now += s; }, now: () => now };
 }
 const mid = () => "ffw" + Math.random().toString(36).slice(2, 12);
 // 片方（u）だけが合図を送り続け、もう片方は黙っている時間（秒）。ふつうの端末は5秒おきに送る
@@ -148,4 +148,29 @@ test("止まった側が画面を離れていた（away）時は、待たずに�
   const j = await b.api("rff", { m, sc: [0, 5], sv: 0 });
   assert.ok(j.d > 0, JSON.stringify({ d: j.d, wait: j.wait }));
   assert.equal(f.rows.get("rf:" + m).y, "win_away");
+});
+
+test("結果（rate）で決まった試合は、負けた側が登録を送り直して1人で合図・申し出をしても結果が変わらない", async () => {
+  const f = await fixture(), a = await f.user(), b = await f.user(), m = mid();
+  await a.api("rstart", { m, op: b.id, q: 1 }); await b.api("rstart", { m, op: a.id, q: 1 });
+  for (let i = 1; i <= 11; i++) { f.tick(5); await a.hb(m, [i, Math.min(i, 5)]); await b.hb(m, [Math.min(i, 5), i]); }
+  const ra = a.api("rate", { m, op: b.id, win: true });
+  await new Promise(r => setTimeout(r, 30));
+  const rb = await b.api("rate", { m, op: a.id, win: false }), d = (await ra).d;
+  assert.ok(d > 0 && rb.d === -d, "ふつうに決まる " + JSON.stringify({ d, bd: rb.d }));
+  const ra1 = await a.rt(), rb1 = await b.rt();
+  const again = await b.api("rstart", { m, op: a.id, q: 1 });   // 負けた側が同じ試合の登録を送り直す
+  assert.equal(again.done, 1);
+  assert.equal(f.rows.get("rf:" + m), undefined, "決まった試合の登録は作り直さない");
+  await alone(f, b, m, [5, 11], 14);
+  assert.equal((await b.api("rff", { m, sc: [5, 11], sv: 0 })).err, "no");
+  await alone(f, b, m, [5, 11], 16);
+  assert.equal((await b.api("rff", { m, sc: [5, 11], sv: 0 })).err, "no");
+  // 前の版のサーバーで登録が作り直されていた時も、申し出では決め直さず、決まった結果を返す
+  f.rows.set("rf:" + m, { a: b.id, op: a.id, b: a.id, t: f.now() });
+  await alone(f, b, m, [5, 11], 16);
+  const j = await b.api("rff", { m, sc: [5, 11], sv: 0 });
+  assert.equal(j.d, rb.d, "決まった結果（b の負け）を返す " + JSON.stringify({ d: j.d, err: j.err, wait: j.wait }));
+  assert.equal(f.rows.get("rf:" + m).w, undefined, "決め直さない");
+  assert.equal(await a.rt(), ra1); assert.equal(await b.rt(), rb1);
 });
