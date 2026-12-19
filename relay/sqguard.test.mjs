@@ -196,6 +196,23 @@ test("サーバーが入れかわった後も、結果（rate）で決まった�
   assert.ok(j.m, JSON.stringify(j));
 });
 
+test("サーバーが入れかわった後も、結果（rate）で決まった試合の始めの登録（rstart）が遅れて届いても対戦中にしない", async () => {
+  const f = await f0(), a = await f.user(), b = await f.user(), m = mid();
+  await pair(a, b);
+  await b.api("rstart", { m, op: a.id, q: 1 }); await a.api("rstart", { m, op: b.id, q: 1 });
+  for (let i = 1; i <= 3; i++) { f.tick(4); await a.hb(m, [i, 0]); await b.hb(m, [0, i]); }
+  const ra = a.api("rate", { m, op: b.id, win: true });
+  await new Promise(r => setTimeout(r, 30));
+  await b.api("rate", { m, op: a.id, win: false }); await ra;
+  await f.restart();
+  const c = await f.user();
+  f.tick(1); await a.api("rstart", { m, op: b.id, q: 1 });   // 合図より先に、送り直しの登録が届いた
+  assert.ok("w" in await c.sq());
+  const j = await a.sq();
+  assert.ok(j.m, JSON.stringify(j));
+  assert.equal((await c.sq()).m.code, j.m.code);
+});
+
 test("サーバーが入れかわった後も、続いている試合は合図で対戦中に戻る（決まっていない試合は今までどおり守る）", async () => {
   const f = await f0(), a = await f.user(), b = await f.user(), m = mid();
   await pair(a, b);
