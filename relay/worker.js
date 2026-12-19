@@ -77,7 +77,7 @@ export default {
       url.pathname = "/" + sp + "/hit"; req = new Request(url.toString(), req); parts = [sp, "hit"];
     }
     // 中の入れ物どうしの知らせ（pres_in）は外から受けない
-    if (parts[0] === "ss-v1-acct" && parts[1] === "pres_in") return new Response("forbidden\n", { status: 403 });
+    if (parts[0] === "ss-v1-acct" && ["pres_in", "matchCounts"].includes(parts[1])) return new Response("forbidden\n", { status: 403 });
     // フレンドの見張り・申請・オンラインの人数・接続失敗の数（アカウントを読まない処理）は、別の入れ物 ss-v1-fr で受ける（12/18）。
     // アカウントの入れ物は1つで全員の処理を順番にこなしていて、混む時間に詰まっていた。問い合わせの約3割がこれなので、分けて軽くする
     const fr = parts[0] === "ss-v1-acct" && FR_ACTS.has(parts[1] || "");
@@ -351,6 +351,10 @@ export class Topic extends DurableObject {
     if (topic === "ss-v1-live") return this.ssLive(req, h, action);
     if (topic === "ss-v1-clip") return this.ssClip(req, h, action, url);
     // Sausage Smash のアカウント・ジェム（話題 ss-v1-acct だけ。中身は ss_acct.js）
+    // 外からの呼び出しは入口で遮断。認証済みの利用状況から全期間の確定試合数だけを読む。
+    if (topic === "ss-v1-acct" && action === "matchCounts") {
+      return Response.json(await this.ctx.storage.get("matchCounts") || { ranked: 0, casual: 0 });
+    }
     if (topic === "ss-v1-acct" && action === "lunchStats" && req.method === "GET") {
       const status = await this.passStatus(req);
       if (status !== 200) return new Response("forbidden", { status, headers: h });
@@ -985,6 +989,14 @@ export class Topic extends DurableObject {
     }
     const days = {}; for (const [k, v] of await st.list({ prefix: "day:", reverse: true, limit: 60 })) days[k.slice(4)] = v;
     const modes = {}; for (const [k, v] of await st.list({ prefix: "gm:" })) modes[k.slice(3)] = v;
+    if (new URL(req.url).pathname === "/ss-v1-stats/view" && this.env.TOPIC) {
+      try {
+        const acct = this.env.TOPIC.get(this.env.TOPIC.idFromName("ss-v1-acct"));
+        const counts = await (await acct.fetch(new Request("https://relay/ss-v1-acct/matchCounts"))).json();
+        modes["ランク戦"] = counts.ranked;
+        modes["カジュアル"] = counts.casual;
+      } catch { /* 集計の取得に失敗してもほかの統計は表示する */ }
+    }
     const co = {}; for (const [k, v] of await st.list({ prefix: "co:", reverse: true, limit: 120 })) co[k.slice(3)] = v;
     return new Response(JSON.stringify({ tot, days, modes, co, now: Date.now() }), { headers: { ...h, "Content-Type": "application/json", "Cache-Control": "no-store" } });
   }

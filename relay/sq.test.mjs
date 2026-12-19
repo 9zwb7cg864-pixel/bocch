@@ -26,7 +26,11 @@ async function fixture() {
     const res = await ssAcct({ ctx: { storage }, env: {} }, req, {}, action, now);
     return res.json();
   };
-  const user = async cc => { const { id, sec } = await post("new", {}, cc); return { id, cc, sq: (data = {}) => post("sq", { id, sec, v: 2, ...data }, cc) }; };
+  const user = async cc => {
+    const { id, sec } = await post("new", {}, cc);
+    rows.get("a:" + id).p = { "ss-prof": JSON.stringify({ lv: 5 }) };
+    return { id, cc, sq: (data = {}) => post("sq", { id, sec, v: 2, ...data }, cc) };
+  };
   return { user, tick: s => { now += s; }, leave: async (...us) => { for (const u of us) await u.sq({ x: 1 }); } };
 }
 
