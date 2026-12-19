@@ -26,8 +26,8 @@ async function fixture() {
     const res = await ssAcct({ ctx: { storage }, env: {} }, req, {}, action, now);
     return res.json();
   };
-  const user = async cc => { const { id, sec } = await post("new", {}, cc); return { id, cc, sq: (data = {}) => post("sq", { id, sec, v: 2, ...data }, cc) }; };
-  return { user, tick: s => { now += s; }, leave: async (...us) => { for (const u of us) await u.sq({ x: 1 }); } };
+  const user = async cc => { const { id, sec } = await post("new", {}, cc); return { id, sec, cc, sq: (data = {}) => post("sq", { id, sec, v: 2, ...data }, cc) }; };
+  return { user, post, tick: s => { now += s; }, leave: async (...us) => { for (const u of us) await u.sq({ x: 1 }); } };
 }
 
 test("同じ国の人どうしは、すぐ組まれる", async () => {
@@ -96,4 +96,26 @@ test("古い版どうしは今まで通り組まれる", async () => {
   assert.ok("w" in await a.sq());
   assert.equal((await b.sq()).m.host, 1);
   await f.leave(a, b);
+});
+
+test("組まれた後に、同じアカウントで別の版から受け取りに来ても渡さない", async () => {
+  const f = await fixture(), a = await f.user("JP"), b = await f.user("JP");
+  assert.ok("w" in await a.sq());
+  assert.equal((await b.sq()).m.host, 1);
+  const j = await a.sq({ bv: 1 });
+  assert.ok(!j.m);
+  await f.leave(a, b);
+});
+
+test("ダブルス：版がちがう2人組は待たせずに err ver を返す。同じ版の4人は組まれる", async () => {
+  const f = await fixture(), us = [];
+  for (let i = 0; i < 6; i++) us.push(await f.user("JP"));
+  const dq = (u, d) => u.sq.call ? f.post("dq", { id: u.id, sec: u.sec, ...d }) : null;
+  const [a, b, c, d, e, g] = us;
+  assert.ok(!(await dq(a, { g: "pt1", gn: 2, bv: 1 })).err);
+  assert.equal((await dq(b, { g: "pt1", gn: 2 })).err, "ver");
+  for (const u of [c, d, e]) assert.ok(!(await dq(u, { bv: 1 })).m);
+  const j = await dq(g, { bv: 1 });
+  assert.ok(j.m && j.m.code && j.m.bv === undefined);
+  for (const u of us) await dq(u, { x: 1 });
 });

@@ -2953,10 +2953,11 @@ await dropReq(a.clq, t.id);
     if ((b.v | 0) < 2) return J({ err: "old" }, 426);   // 対戦中の合図と点数を送らない古い版は、新しい版と当てない（古い版どうしは今までの方法で当たる）
     for (const [k, v] of SQM) if (now - v.t > 60) SQM.delete(k);
     for (const [k, v] of SQT) if (now - v.t > 40) SQT.delete(k);
-    const got = SQM.get(a.id); if (got) { SQM.delete(a.id); return J({ m: { code: got.code, host: got.host } }); }
+    const sbv = Math.max(0, Math.min(99, b.bv | 0));   // ゲームの調整の版（12/19〜。送らない古い版は 0）
+    const got = SQM.get(a.id); if (got) { SQM.delete(a.id); if ((got.bv | 0) === sbv) return J({ m: { code: got.code, host: got.host } }); }   // 組まれた時と版がちがう（同じアカウントで別の版を開いた）なら渡さない。相手は6秒で「いない」と分かる
     for (const [k, v] of SQ) if (now - v.t > 8) SQ.delete(k);
     const t0 = (SQT.get(a.id) || {}).t0 || now; SQT.set(a.id, { t0, t: now });
-    const me = { id: a.id, rt: a.rt || RT0, t: now, t0, cc: CC, bv: Math.max(0, Math.min(99, b.bv | 0)) }; SQ.set(a.id, me);   // bv＝ゲームの調整の版（12/19〜。送らない古い版は 0）。球の動きがちがう版どうしは組まない
+    const me = { id: a.id, rt: a.rt || RT0, t: now, t0, cc: CC, bv: sbv }; SQ.set(a.id, me);   // bv＝ゲームの調整の版（12/19〜。送らない古い版は 0）。球の動きがちがう版どうしは組まない
     const cand = [];
     for (const v of SQ.values()) { if (v.id === a.id) continue; if (now - v.t > 5) continue; if ((v.bv | 0) !== me.bv) continue;   // 5秒より前から問い合わせの無い人（1.8秒おきに来るはず）は、もういない見込み：組ませない（12/13。前は8秒残っていて、いない人と組まれると20秒待たされた）
       const w = Math.max(now - me.t0, now - v.t0), d = Math.abs(v.rt - me.rt); if (w < 12 && d > 120 + 80 * w) continue;
@@ -2966,7 +2967,7 @@ await dropReq(a.clq, t.id);
     if (best) {
       const o = best[1], code = "s" + rnd(9, ID_A).toLowerCase();
       SQ.delete(a.id); SQ.delete(o.id); SQT.delete(a.id); SQT.delete(o.id);
-      SQM.set(o.id, { code, host: 0, t: now });
+      SQM.set(o.id, { code, host: 0, t: now, bv: me.bv });
       return J({ m: { code, host: 1 } });
     }
     return J({ w: SQ.size });
@@ -2978,11 +2979,12 @@ await dropReq(a.clq, t.id);
     // 組まれた4人のうち、まだ知らせを受け取りに来ていない人がいるか（12/13）。6秒たっても来ない人がいれば、そろわないので、待たずに並び直せる
     if (b.q) { const qc = String(b.q).replace(/[^a-z0-9]/g, "").slice(0, 12); let n = 0, old = 0; for (const v of DQM.values()) if (v.code === qc) { n++; if (now - v.t >= 6) old++; } return J(old ? { gone: old } : n ? { wait: 1 } : { ok: 1 }); }
     for (const [k, v] of DQM) if (now - v.t > 90) DQM.delete(k);
-    const got = DQM.get(a.id); if (got) { DQM.delete(a.id); return J({ m: got }); }
+    const bv = Math.max(0, Math.min(99, b.bv | 0));   // ゲームの調整の版（12/19〜。送らない古い版は 0）。ちがう版どうしは同じ試合に入れない
+    const got = DQM.get(a.id); if (got) { DQM.delete(a.id); if ((got.bv | 0) === bv) { const { bv: _b, ...m } = got; return J({ m }); } }   // 組まれた時と版がちがうなら渡さない
     for (const [k, v] of DQ) if (now - v.t > 8) DQ.delete(k);
     const prev = DQ.get(a.id);
-    const bv = Math.max(0, Math.min(99, b.bv | 0));   // ゲームの調整の版（12/19〜。送らない古い版は 0）。ちがう版どうしは同じ試合に入れない
     DQ.set(a.id, { id: a.id, g, gn, bv, rt: a.drt || RT0, nm: nmq, t: now, t0: prev && prev.g === g ? prev.t0 : now });
+    for (const v of DQ.values()) if (v.g === g && v.id !== a.id && now - v.t <= 5 && (v.bv | 0) !== bv) { DQ.delete(a.id); return J({ err: "ver" }); }   // 2人組の相方と版がちがう：待たせ続けず、更新して組み直してもらう
     const G = new Map(); for (const v of DQ.values()) { if (now - v.t > 5) continue;   // 5秒より前から問い合わせの無い人（2秒おきに来るはず）は組ませない（12/13）
       if ((v.bv | 0) !== bv) continue; if (!G.has(v.g)) G.set(v.g, []); G.get(v.g).push(v); }
     const teams = [], solo = [];
@@ -2996,8 +2998,8 @@ await dropReq(a.clq, t.id);
       const [, A, B] = best, code = "q" + rnd(9, ID_A).toLowerCase(), seat = [[A[0], 0], [B[0], 1], [A[1], 2], [B[1], 3]], r = [null, null, null, null];
       for (const [x, q] of seat) r[q] = x.nm;
       await st.put("dqx:" + code, { A: A.map(x => x.id), B: B.map(x => x.id), t: now, rp: {}, pt: [A[0].gn === 2 && A[0].g === A[1].g ? 1 : 0, B[0].gn === 2 && B[0].g === B[1].g ? 1 : 0] });
-      for (const [x, q] of seat) { DQ.delete(x.id); DQM.set(x.id, { code, seat: q, r, t: now }); }
-      const me = DQM.get(a.id); if (me) { DQM.delete(a.id); return J({ m: me }); }
+      for (const [x, q] of seat) { DQ.delete(x.id); DQM.set(x.id, { code, seat: q, r, t: now, bv }); }
+      const me = DQM.get(a.id); if (me) { DQM.delete(a.id); const { bv: _b, ...m } = me; return J({ m }); }
     }
     return J({ w: DQ.size });
   }
