@@ -277,7 +277,7 @@ const TURNC = {};
 const FQ_MOVE_END = Date.parse("2026-12-25T00:00:00+09:00") / 1000;   // 分ける前（12/18）の申請・さそいを ss-v1-acct から引き取るのはこの時まで
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
-const SRV_VER = "12/19-tv1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/19-tv2";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -380,6 +380,32 @@ const GD_FIRST = { g: 1000, x: 20000, l: 1000, b: 3000, c: 50000 };   // サー�
 // コインのたまり方（x11）：1分に3（毎日のミッション・ログインボーナス・広告・今週のミッション 2000/週の分）、はじめと上限 15000（パスの段のコインをまとめて受け取る分 約11000）。
 // ガチャのかぶりのコインは、サーバーでガチャを引いた時に 1回280 ずつ足す（gacha）。x8〜x10 は1分に30で、コインを書きかえた人が1日4万まで増やせた
 const GD_PER = { x: 120, l: 25, b: 12, c: 30 };   // 1試合で増えうる量（経験値 20＋点×2＋勝ち30、ランクのポイントはランダム対戦の勝ち25、パスは勝ち12、コインは勝ち30）
+// ---- 形のおかしいプロフィールは受け取らない（12/19）----
+// 数のはずの項目（試合数・コインなど）に配列やオブジェクトを入れた保存を送ると、足し合わせや増えすぎ止めの計算が途中で止まる（例外）。
+// 前は、止まった時は確かめを飛ばしてそのまま保存していたので、こういう値を1つまぜるだけで、増えすぎ止めをまるごと素通りできた
+// （例：games に {"toString":0} を入れてコインを +90000 → 全部保存された）。
+// ・保存の入口で、こういう形のプロフィール（と土台）は断る（ゲームが作る保存には出てこない形）
+// ・サーバーにもう残っている物は、その項目を 0 に直してから使う
+// ・それでも確かめの途中で止まった時は、保存を受け取らない（何も書かない）。端末の中身はそのままなので、直した後の保存で届く
+const PROF_NUM = ["games", "wins", "msN", "lv", "xp", "lp", "coin", "xmCoin", "fid", "lxNo"], BP_NUM = ["s", "p"];
+const isObj = v => v !== null && typeof v === "object";
+function profBad(str) {   // 届いた ss-prof（文字列）の形。0＝よい（無い・読めない時も 0：今までどおり「プロフィールなし」として扱う）／1＝断る
+  if (typeof str !== "string" || str === "") return 0;
+  let o; try { o = JSON.parse(str); } catch (e) { return 0; }
+  if (o === null) return 0;
+  if (!isObj(o) || Array.isArray(o)) return 1;   // 配列・数・文字だけのプロフィール
+  for (const k of PROF_NUM) if (isObj(o[k])) return 1;
+  if (isObj(o.bp)) { if (Array.isArray(o.bp)) return 1; for (const k of BP_NUM) if (isObj(o.bp[k])) return 1; }
+  return 0;
+}
+function profFix(P) {   // サーバーに残っている中身 {キー: 文字列} の ss-prof を、上の形に合うように直す（直したら true）
+  if (!P || typeof P["ss-prof"] !== "string" || !profBad(P["ss-prof"])) return false;
+  let o = null; try { o = JSON.parse(P["ss-prof"]); } catch (e) {}
+  if (!isObj(o) || Array.isArray(o)) o = {};
+  for (const k of PROF_NUM) if (isObj(o[k])) o[k] = 0;
+  if (Array.isArray(o.bp)) delete o.bp; else if (isObj(o.bp)) for (const k of BP_NUM) if (isObj(o.bp[k])) o.bp[k] = 0;
+  P["ss-prof"] = JSON.stringify(o); return true;
+}
 // ---- 受け取りの印で確かめられる報酬は、使える分が無くても止めない（12/19）----
 // コインの使える分が空になった人は、パスの段・毎日のミッション・今週のミッションの本物の報酬まで止まり、「受け取りずみ」の印だけが残っていた
 // （ゲーム内の報告：ミッションの報酬を受け取った後に「合わせました」と出てコインが減る／パスをアップグレードして段をまとめて受け取った人）。
@@ -415,13 +441,13 @@ function gdExtra(S, N, gd, now, pts, paid) {   // 返事 { c, x, pr, md, mw }：
   const nm = obj(N.ms), nl = nm && Array.isArray(nm.list) ? nm.list.slice(0, 6) : [];
   if (nl.length) {   // 毎日のミッション：同じ日の一覧で、前は受け取っていなかった物
     const sm = obj(s.ms), sl = sm && sm.d === nm.d && Array.isArray(sm.list) ? sm.list : [];
-    let c = 0; for (const m of nl) if (m && m.c && Object.hasOwn(MS_R, m.id) && !sl.some(x => x && x.id === m.id && x.c)) c += MS_R[m.id];
+    let c = 0; for (const m of nl) if (m && m.c && typeof m.id === "string" && Object.hasOwn(MS_R, m.id) && !sl.some(x => x && x.id === m.id && x.c)) c += MS_R[m.id];   // id は文字だけ（物を入れると、表を引く所で止まった）
     c = Math.min(c, Math.max(0, GD_MS_DAY - md)); ex.c += c; md += c;
   }
   const nw = obj(N.wk), wl = nw && Array.isArray(nw.list) ? nw.list.slice(0, 12) : [];
   if (wl.length) {   // 今週のミッション
     const sw = obj(s.wk), sl = sw && sw.w === nw.w && Array.isArray(sw.list) ? sw.list : [];
-    let n = 0; for (const m of wl) if (m && m.c && !sl.some(x => x && x.id === m.id && x.c)) n++;
+    let n = 0; for (const m of wl) if (m && m.c && typeof m.id === "string" && !sl.some(x => x && x.id === m.id && x.c)) n++;
     n = Math.min(n, Math.max(0, GD_WK_N - mw)); ex.c += n * WK_R; mw += n;
   }
   if (md > 0) ex.md = [day, md]; if (mw > 0) ex.mw = [wk, mw];
@@ -440,7 +466,7 @@ function gdCheck(S, N, gd, now, t0, paid) {   // S＝サーバーの今のプロ
   const g = Math.min(inc.g, Math.floor(bk.g)), k = inc.g > g ? g / inc.g : 1, sc = v => Math.floor(v * k);
   const ok = { g, w: Math.min(sc(inc.w), Math.max(g, (s.games | 0) + g - (s.wins | 0))) };   // 勝ちは試合数をこえない（負けがあとで勝ちに直ることがあるので、その保存の試合の増えより多いのはよい。x13 まではそこで止めていた）
   ok.b = Math.min(sc(inc.b), g * GD_PER.b + Math.floor(bk.b));
-  const ex = gdExtra(S, N, run ? gd : null, now, (sb ? sb.p | 0 : 0) + ok.b, paid);   // 受け取りの印で確かめられる分（12/19）
+  let ex = { c: 0, x: 0 }; try { ex = gdExtra(S, N, run ? gd : null, now, (sb ? sb.p | 0 : 0) + ok.b, paid); } catch (e) { ex = { c: 0, x: 0 }; }   // 受け取りの印で確かめられる分（12/19）。途中で止まった時は別枠を出さず、使える分だけで確かめる
   for (const q of ["x", "l", "c"]) ok[q] = Math.min(sc(inc[q]), g * GD_PER[q] + Math.floor(bk[q] + (q === "c" ? gc : 0)) + (ex[q] || 0));
   const r2 = v => Math.round(v * 100) / 100, ngd = { v: GD_V, t: now, g: r2(Math.min(GD.g[2], bk.g - g)) };   // 最初の保存で多めに受け取った分は、次に持ち越さない（上限まで）
   let uc = Math.max(0, ok.c - g * GD_PER.c - ex.c); const fromGc = Math.min(gc, uc); uc -= fromGc; if (gc - fromGc > 0) ngd.gc = r2(gc - fromGc);   // 使う順：試合の分 → 受け取りの印の分 → サーバーが数えた分（gc）→ 時間でたまる分
@@ -465,6 +491,11 @@ async function gdApply(st, a, pOut, now) {   // pOut（保存する予定の中�
   try { const fk = "mgs:" + jstDay(now), f = (await st.get(fk)) || {}; f.cap = (f.cap | 0) + 1; await st.put(fk, f); } catch (e) {}
   try { const G = (await st.get("gdlog")) || []; G.push(Object.assign({ t: now, id: a.id, nm: a.nm || "", w: r.w }, a.warnT ? { warn: 1 } : {})); await st.put("gdlog", G.slice(-200)); } catch (e) {}
   return r.w;
+}
+// 確かめの途中で止まった保存は断る（呼ぶ側が 400 を返す。アカウントには何も書かない）。日ごとの数（mgs の gerr）と止めた記録（gdlog）にだけ残す
+async function gdFail(st, a, now) {
+  try { const fk = "mgs:" + jstDay(now), f = (await st.get(fk)) || {}; f.gerr = (f.gerr | 0) + 1; await st.put(fk, f); } catch (e) {}
+  try { const G = (await st.get("gdlog")) || []; G.push({ t: now, id: a.id, nm: a.nm || "", w: { err: [1, 0] } }); await st.put("gdlog", G.slice(-200)); } catch (e) {}
 }
 const xpLv = t => { let lv = 1; t = Math.max(0, Math.floor(t)); while (lv < 500 && t >= 100 + 40 * lv) { t -= 100 + 40 * lv; lv++; } return [lv, t]; };
 const sjs = x => JSON.stringify(x === undefined ? null : x);
@@ -2555,8 +2586,9 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   }
   if (action === "save") {
     const p = saveFields(b.p); if (!p) return J({ err: "bad" }, 400);
+    if (profBad(p["ss-prof"])) return J({ err: "bad" }, 400);   // 数の項目に配列・オブジェクトを入れたプロフィールは受け取らない（12/19。確かめを止めて増えすぎ止めを素通りできた）
     // 旧版の端末が送る土台や控えも同じ項目に限定する。
-    if (a.p) a.p = saveFields(a.p);
+    if (a.p) { a.p = saveFields(a.p); profFix(a.p); }
     // 許可外の項目だけが届いたときに、空の保存で進行を消さない。
     if (!Object.keys(p).length) return J({ ok: 1, pt: a.pt | 0 });
     if (JSON.stringify(p).length > 32000) return J({ err: "too large" }, 413);
@@ -2566,6 +2598,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     // 前の版の端末で「ほかの端末があとから保存していた」時は、サーバーに残っている控えから、その端末が最後に保存した中身を探して土台にする
     // （前は断っていた → その端末で増えたコインや持ち物が、ホームに戻って読み込み直した時に消えていた）
     const filteredBase = saveFields(b.bs);
+    if (filteredBase && profBad(filteredBase["ss-prof"])) return J({ err: "bad" }, 400);
     const bs = filteredBase && JSON.stringify(filteredBase).length <= 32000 ? filteredBase : null, bq = Math.max(0, +b.bq || 0), nq = Math.max(0, +b.nq || 0);
     const isNew = !!(bs && nq && dv), behind = !!(dv && a.pt && a.pd && a.pd !== dv && !b.force && (!bpt || a.pt > bpt));
     let base = null, D = null; const dk = "dl:" + a.id + ":" + dv;
@@ -2581,7 +2614,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       let p3 = null; try { p3 = ssMerge3(a.p, p, base, (+b.fm | 0) >= 2, a.srGift); if (JSON.stringify(p3).length > 32000) p3 = null; } catch (e) { p3 = null; }
       if (p3) {
         Xmas.reconcileCoins(a, p3, p, base);
-        let cut = null; try { cut = await gdApply(st, a, p3, now); } catch (e) {}   // ありえない増え方を止める（12/16）
+        let cut = null; try { cut = await gdApply(st, a, p3, now); } catch (e) { await gdFail(st, a, now); return J({ err: "bad" }, 400); }   // ありえない増え方を止める（12/16）。確かめの途中で止まった時は、確かめていない中身を保存しない（12/19。前はそのまま保存していた）
         if (a.p && a.pd !== dv) await st.put("pv:" + a.id, { p: a.p, pt: a.pt, pd: a.pd || "", t: now });   // 別の端末の保存と合わせる時は、1つ前を残す（戻せるように）
         try { const pr = JSON.parse(p3["ss-prof"] || "{}"), fid = String(pr.fid || ""); if (/^\d{8}$/.test(fid) && a.fidx !== fid) { await st.put("fx:" + fid, a.id); a.fidx = fid; } } catch (e) {}
         a.p = p3; a.pt = now; a.pd = dv; await st.put("a:" + a.id, a);
@@ -2605,7 +2638,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     try { const pr = JSON.parse(p["ss-prof"] || "{}"), fid = String(pr.fid || ""); if (/^\d{8}$/.test(fid) && a.fidx !== fid) { await st.put("fx:" + fid, a.id); a.fidx = fid; } } catch (e) {}   // フレンドIDからプロフィールを開けるように
     if (a.p?.["ss-prof"] && !p["ss-prof"]) p["ss-prof"] = a.p["ss-prof"];
     let mg = { p, older: 0 }; try { mg = ssMerge(a.p, p); if (JSON.stringify(mg.p).length > 32000) mg = { p, older: 0 }; } catch (e) { mg = { p, older: 0 }; }   // 根絶の第1段階：古い保存でも進みは減らさない
-    let cut = null; try { if (mg.p === p) mg = { p: Object.assign({}, p), older: mg.older }; Xmas.reconcileCoins(a, mg.p, p, null); cut = await gdApply(st, a, mg.p, now); } catch (e) {}   // ありえない増え方を止める（12/16）
+    let cut = null; try { if (mg.p === p) mg = { p: Object.assign({}, p), older: mg.older }; Xmas.reconcileCoins(a, mg.p, p, null); cut = await gdApply(st, a, mg.p, now); } catch (e) { await gdFail(st, a, now); return J({ err: "bad" }, 400); }   // ありえない増え方を止める（12/16）。途中で止まった時は保存しない（12/19）
     if (mg.older) { try { const fk = "mgs:" + jstDay(now), f = (await st.get(fk)) || {}; f.older = (f.older | 0) + 1; await st.put(fk, f); } catch (e) {} }   // 古い保存が来て守った回数（日ごと）
     a.p = mg.p; a.pt = now; a.pd = dv; await st.put("a:" + a.id, a); const nz = v => { try { return JSON.stringify(JSON.parse(v)); } catch (e) { return v; } };   // 書き方のちがい（空白など）は同じとみなす
     return J(Object.assign({ ok: 1, pt: now, mg: Object.keys(mg.p).some(k => mg.p[k] !== p[k] && nz(mg.p[k]) !== nz(p[k])) ? 1 : 0 }, cut ? { cut } : {}));   // pd：どの端末が保存したか（自分の保存を読み込み直さないため）

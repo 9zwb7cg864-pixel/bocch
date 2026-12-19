@@ -186,3 +186,95 @@ test("ふつうの人：パス50段をまとめて受け取っても使える分
   j = await F.raw("save", { id: acc.id, sec: acc.sec, p: { "ss-prof": JSON.stringify(Object.assign({}, pr, { coin: pr.coin + 90000 })) }, dv: "oldA", bpt: F.acct(acc.id).pt });
   assert.ok(j.ok === 1 && j.cut.c[0] >= 89000, JSON.stringify(j));
 });
+
+// ---- 形のおかしいプロフィールで、確かめを止めて素通りする手（12/19。レビューの指摘）----
+const W = { toString: 0, valueOf: 0 };   // 数や文字に直そうとすると止まる（例外になる）値
+const deep = n => { let v = 1; for (let i = 0; i < n; i++) v = [v]; return v; };
+const rawSave = (F, acc, prof, more) => F.raw("save", Object.assign({ id: acc.id, sec: acc.sec, p: { "ss-prof": typeof prof === "string" ? prof : JSON.stringify(prof), "ss-lang": "ja" }, dv: "devA", bpt: F.acct(acc.id).pt }, more || {}));   // 土台を送らない保存（前の版の端末）
+
+test("ミッションの id に物を入れても確かめは止まらず、増えすぎ止めは効く", async () => {
+  const F = fixture(), { acc, d, pr: p0 } = await F.start(); await F.drain(acc, d, p0);
+  for (let i = 0; i < 2; i++) {   // 同じ時刻に2回
+    const c0 = F.prof(acc.id).coin, n = copy(F.prof(acc.id));
+    n.ms = { d: "D1", list: [{ id: { toString: 0 }, p: 0, c: 1 }] }; n.wk = { w: "W1", list: [{ id: { toString: 0 }, p: 0, c: 1 }] }; n.coin += 90000;
+    const j = await d.save(n);
+    assert.ok(j.ok === 1 && j.cut && j.cut.c[0] === 90000, JSON.stringify(j));
+    assert.ok(F.prof(acc.id).coin - c0 <= 2, "コインは増えない：" + (F.prof(acc.id).coin - c0)); d.adopt();
+  }
+  const c0 = F.prof(acc.id).coin, n = copy(F.prof(acc.id)); n.ms = { d: "D1", list: [{ id: { toString: 0 }, p: 0, c: 1 }] }; n.coin += 90000;
+  const j = await rawSave(F, acc, n);
+  assert.ok(j.ok === 1 && j.cut && F.prof(acc.id).coin - c0 <= 2, "土台を送らない保存でも同じ：" + JSON.stringify(j));
+});
+
+test("数の項目に配列・オブジェクトを入れた保存は断る（前は確かめが止まり、増やした分がそのまま保存された）", async () => {
+  const EDIT = { games: p => { p.games = W; }, wins: p => { p.wins = W; }, msN: p => { p.msN = W; }, lv: p => { p.lv = W; }, xp: p => { p.xp = W; }, lp: p => { p.lp = W; }, coin: p => { p.coin = W; },
+    xmCoin: p => { p.xmCoin = W; }, fid: p => { p.fid = W; }, lxNo: p => { p.lxNo = W; }, "bp.p": p => { p.bp.p = W; }, "bp.s": p => { p.bp.s = W; }, "bp が配列": p => { p.bp = [1]; },
+    "toString だけ": p => { p.games = { toString: 0 }; }, "配列の中": p => { p.wins = [{ toString: 0 }]; }, "深い配列": p => { p.games = deep(3000); } };
+  for (const style of ["土台あり", "土台なし"]) for (const [name, edit] of Object.entries(EDIT)) {
+    const F = fixture(), { acc, d, pr: p0 } = await F.start(); await F.drain(acc, d, p0); d.adopt();
+    const before = F.acct(acc.id), n = copy(F.prof(acc.id)); n.coin += 90000; edit(n);
+    const j = style === "土台あり" ? await d.save(n) : await rawSave(F, acc, n);
+    assert.deepEqual([j._s, j.err], [400, "bad"], style + "・" + name + "：" + JSON.stringify(j));
+    assert.deepEqual([F.acct(acc.id).p["ss-prof"], F.acct(acc.id).pt], [before.p["ss-prof"], before.pt], style + "・" + name + "：サーバーの中身は変わらない");
+  }
+  // 土台（bs）の方に入れても同じ
+  const F = fixture(), { acc, d, pr: p0 } = await F.start(); await F.drain(acc, d, p0);
+  const before = F.acct(acc.id), n = copy(F.prof(acc.id)); n.coin += 90000;
+  const j = await F.raw("save", { id: acc.id, sec: acc.sec, p: { "ss-prof": JSON.stringify(n) }, bs: { "ss-prof": JSON.stringify(Object.assign(copy(F.prof(acc.id)), { games: W })) }, bq: 5, nq: 6, fm: 2, dv: "devA", bpt: before.pt });
+  assert.deepEqual([j._s, j.err], [400, "bad"]);
+  assert.equal(F.acct(acc.id).p["ss-prof"], before.p["ss-prof"]);
+});
+
+test("配列や数だけのプロフィールは断る。読めない・空のプロフィールは、今までどおりサーバーの中身を残す", async () => {
+  const F = fixture(), { acc, d, pr: p0 } = await F.start(); await F.drain(acc, d, p0);
+  const keep = F.acct(acc.id).p["ss-prof"];
+  for (const v of ["[]", "[1,2]", "5", "\"x\"", "true"]) {
+    const j = await rawSave(F, acc, v); assert.deepEqual([j._s, j.err], [400, "bad"], v);
+    const j2 = await F.raw("save", { id: acc.id, sec: acc.sec, p: { "ss-prof": v }, bs: F.acct(acc.id).p, bq: 9, nq: 10, fm: 2, dv: "devA", bpt: F.acct(acc.id).pt }); assert.deepEqual([j2._s, j2.err], [400, "bad"], "土台あり " + v);
+    assert.equal(F.acct(acc.id).p["ss-prof"], keep, v);
+  }
+  for (const v of ["null", "{oops", ""]) { const j = await rawSave(F, acc, v); assert.equal(j.ok, 1, v + JSON.stringify(j)); assert.equal(F.acct(acc.id).p["ss-prof"], keep, v); }
+});
+
+test("作ったばかりのアカウントで、プロフィールを数だけにして『最初の保存』の受け取り分をくり返し使う手は通らない", async () => {
+  // 前は、レベルの無いプロフィールで始める → コインを使い切る → プロフィールに "5" を保存 → もう一度保存、で毎回 50000 まで受け取れた
+  const F = fixture(), acc = await F.raw("new", {}), fresh = c => ({ name: "t", coin: c });
+  let j = await rawSave(F, acc, fresh(50000)); assert.equal(j.ok, 1);
+  assert.equal(F.prof(acc.id).coin, 50000, "最初の保存は、前から手元で遊んでいた分として 50000 まで受け取る");
+  for (let i = 0; i < 3; i++) {
+    F.tick(5); j = await rawSave(F, acc, fresh(0)); assert.equal(F.prof(acc.id).coin, 0);
+    j = await rawSave(F, acc, "5"); assert.deepEqual([j._s, j.err], [400, "bad"]);
+    F.tick(5); j = await rawSave(F, acc, fresh(50000));
+    assert.ok(j.ok === 1 && j.cut && F.prof(acc.id).coin < 100, "2回目からは最初の保存として扱わない：" + F.prof(acc.id).coin);
+  }
+});
+
+test("サーバーにもう残っている形のおかしいプロフィールは、直してから確かめる", async () => {
+  let F = fixture(), { acc, d, pr: p0 } = await F.start(); await F.drain(acc, d, p0);
+  const good = copy(F.prof(acc.id));
+  F.patch(acc.id, a => { const f = JSON.parse(a.p["ss-prof"]); f.games = W; f.lp = [W]; f.bp.p = W; a.p = Object.assign({}, a.p, { "ss-prof": JSON.stringify(f) }); });
+  let n = copy(good); n.coin += 90000; let j = await rawSave(F, acc, n);
+  assert.ok(j.ok === 1 && j.cut, JSON.stringify(j));
+  let s = F.prof(acc.id);
+  // 直した項目は 0 から数え直すので、試合数5の分（1試合 30 コイン）だけは通る。+90000 は止まる
+  assert.ok(s.coin - good.coin <= 5 * 30 + 2 && s.games === 5 && typeof s.lp === "number" && typeof s.bp.p === "number", JSON.stringify([s.coin - good.coin, s.games, s.lp, s.bp]));
+  // 数だけのプロフィールが残っているアカウント：空のプロフィールに直す（「最初の保存」としては扱わない）
+  ({ acc, d, pr: p0 } = await F.start()); await F.drain(acc, d, p0);
+  F.patch(acc.id, a => { a.p = Object.assign({}, a.p, { "ss-prof": "5" }); });
+  n = copy(good); n.coin = 90000; j = await rawSave(F, acc, n);
+  assert.ok(j.ok === 1 && j.cut && F.prof(acc.id).coin < 1000, JSON.stringify([j, F.prof(acc.id).coin]));
+});
+
+test("確かめの途中で止まった時は、保存を受け取らない（何も書かず、数だけ残す）", async () => {
+  for (const style of ["土台あり", "土台なし"]) {
+    const F = fixture(), { acc, d } = await F.start();
+    F.patch(acc.id, a => { a.gd = Object.assign({}, a.gd, { c: W }); });   // サーバー側の覚えがこわれている時のまね（確かめの計算が途中で止まる）
+    const before = F.acct(acc.id), n = copy(F.prof(acc.id)); n.coin += 90000;
+    const j = style === "土台あり" ? await d.save(n) : await rawSave(F, acc, n);
+    assert.deepEqual([j._s, j.err], [400, "bad"], style + JSON.stringify(j));
+    assert.deepEqual([F.acct(acc.id).p["ss-prof"], F.acct(acc.id).pt], [before.p["ss-prof"], before.pt], style + "：サーバーの中身は変わらない");
+    const mk = [...F.M.keys()].find(k => k.startsWith("mgs:")), G = F.M.get("gdlog") || [];
+    assert.equal(F.M.get(mk).gerr, 1, style + "：日ごとの数");
+    assert.deepEqual(G[G.length - 1].w, { err: [1, 0] }, style + "：止めた記録");
+  }
+});
