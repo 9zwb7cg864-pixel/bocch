@@ -383,25 +383,33 @@ const GD_PER = { x: 120, l: 25, b: 12, c: 30 };   // 1試合で増えうる量�
 // ---- 受け取りの印で確かめられる報酬は、使える分が無くても止めない（12/19）----
 // コインの使える分が空になった人は、パスの段・毎日のミッション・今週のミッションの本物の報酬まで止まり、「受け取りずみ」の印だけが残っていた
 // （ゲーム内の報告：ミッションの報酬を受け取った後に「合わせました」と出てコインが減る／パスをアップグレードして段をまとめて受け取った人）。
-// この保存で新しく付いた印の分は、使える分とは別に通す。パスの段の印はシーズンに1回しか付かず、ミッションは下の数までなので、くり返しては増やせない。
-// 段はサーバーの今のシーズンだけ・止めた後のパスのポイントで届いている所まで・有料の列はアップグレードした人だけ
+// この保存で新しく付いた印の分は、使える分とは別に通す。
+// 段はサーバーの今のシーズンだけ・止めた後のパスのポイントで届いている所まで・有料の列はアップグレードした人だけ。
+// 通した段はサーバーが覚える（gd.pr = { s: シーズン, f: [無料の列で通した段], p: [有料の列で通した段] }）。プロフィールの印（cf・cp）は端末が
+// 0 に書きかえて付け直せる（足し合わせは端末の値で上書きする）ので、印だけを見ると同じ段を何度でも通せた。覚えている段は、印を付け直しても二度と通さない。
+// ミッションは下の数まで（gd.md・gd.mw で数える）なので、印を付け直しても増やせない
 const BP_SP = new Set([3, 8, 12, 13, 17, 22, 23, 28, 30, 33, 37, 38, 42, 43, 47, 48, 50]);   // 有料の列で、コインでも経験値でもない段（ギア・レアのラケット・引換券・チケット・50段）
 const bpRowC = (row, t) => row === "f" ? (t % 5 === 0 ? 300 : 100) : BP_SP.has(t) ? (t === 17 || t === 33 ? 500 : 0) : t % 5 === 0 ? 150 : t % 2 ? 200 : 0;   // 段のコイン（ゲームの rew と同じ表。17・33段はレアのラケットを全部持っている時の 500）
 const bpRowX = (row, t) => row === "f" ? (t !== 50 && t % 7 === 0 ? 50 : 0) : BP_SP.has(t) || t % 5 === 0 || t % 2 ? 0 : 100;   // 段の経験値
 const MS_R = { perf: 60, smp: 60, mt: 40, win: 80, r10: 50, js: 50, pts: 50 };   // 毎日のミッションのコイン（ゲームの MPOOL と同じ表）
 const WK_R = 200, GD_MS_DAY = 480, GD_WK_N = 10;   // 今週のミッション1つのコイン／1日に通す毎日のミッションの分（端末の日付の変わり目がずれていても2日分まで）／1週間に通す今週のミッションの数
 const jstWeek = now => { const d = Math.floor((now + 9 * 3600) / 86400); return d - (d + 3) % 7; };   // その週の月曜（日本時間）の通し日
-function gdExtra(S, N, gd, now, pts, paid) {   // 返事 { c, x, md, mw }：c・x＝この保存で通す分、md・mw＝今日・今週もう通した分（次に持ち越す）
+function gdExtra(S, N, gd, now, pts, paid) {   // 返事 { c, x, pr, md, mw }：c・x＝この保存で通す分、pr＝このシーズンに通した段、md・mw＝今日・今週もう通した分（どれも次に持ち越す）
   const s = S || {}, obj = v => v && typeof v === "object" && !Array.isArray(v) ? v : null, ex = { c: 0, x: 0 };
   const nb = obj(N.bp), sn = seaN(now);
+  const pr0 = gd && obj(gd.pr) && gd.pr.s === sn ? gd.pr : null, rows = a => new Set((Array.isArray(a) ? a : []).filter(t => Number.isInteger(t) && t >= 1 && t <= 50));
+  const done = { f: rows(pr0 && pr0.f), p: rows(pr0 && pr0.p) };   // このシーズンに、もう通した段
+  const sb = obj(s.bp) && s.bp.s === sn ? s.bp : {}, COLS = [["f", "cf"], ["p", "cp"]];
+  for (const [row, key] of COLS) { const sf = obj(sb[key]) || {}; for (let t = 1; t <= 50; t++) if (sf[t]) done[row].add(t); }   // サーバーにもう印がある段（この仕組みの前に受け取った分も）は、通した段として覚える
   if (nb && nb.s === sn) {
-    const sb = obj(s.bp) && s.bp.s === sn ? s.bp : {}, tier = Math.min(50, Math.floor((pts | 0) / 150));
-    for (const [row, key] of [["f", "cf"], ["p", "cp"]]) {
+    const tier = Math.min(50, Math.floor((pts | 0) / 150));
+    for (const [row, key] of COLS) {
       if (row === "p" && !paid) continue;
-      const nf = obj(nb[key]) || {}, sf = obj(sb[key]) || {};
-      for (let t = 1; t <= tier; t++) if (nf[t] && !sf[t]) { ex.c += bpRowC(row, t); ex.x += bpRowX(row, t); }
+      const nf = obj(nb[key]) || {};
+      for (let t = 1; t <= tier; t++) if (nf[t] && !done[row].has(t)) { ex.c += bpRowC(row, t); ex.x += bpRowX(row, t); done[row].add(t); }
     }
   }
+  if (done.f.size || done.p.size) ex.pr = { s: sn, f: [...done.f].sort((x, y) => x - y), p: [...done.p].sort((x, y) => x - y) };
   const day = jstDay(now), wk = jstWeek(now);
   let md = gd && Array.isArray(gd.md) && gd.md[0] === day ? Math.max(0, +gd.md[1] || 0) : 0, mw = gd && Array.isArray(gd.mw) && gd.mw[0] === wk ? Math.max(0, gd.mw[1] | 0) : 0;
   const nm = obj(N.ms), nl = nm && Array.isArray(nm.list) ? nm.list.slice(0, 6) : [];
@@ -437,7 +445,7 @@ function gdCheck(S, N, gd, now, t0, paid) {   // S＝サーバーの今のプロ
   const r2 = v => Math.round(v * 100) / 100, ngd = { v: GD_V, t: now, g: r2(Math.min(GD.g[2], bk.g - g)) };   // 最初の保存で多めに受け取った分は、次に持ち越さない（上限まで）
   let uc = Math.max(0, ok.c - g * GD_PER.c - ex.c); const fromGc = Math.min(gc, uc); uc -= fromGc; if (gc - fromGc > 0) ngd.gc = r2(gc - fromGc);   // 使う順：試合の分 → 受け取りの印の分 → サーバーが数えた分（gc）→ 時間でたまる分
   for (const q of ["x", "l", "b", "c"]) ngd[q] = r2(Math.min(GD[q][2], bk[q] - (q === "c" ? uc : Math.max(0, ok[q] - g * GD_PER[q] - (ex[q] || 0)))));
-  if (ex.md) ngd.md = ex.md; if (ex.mw) ngd.mw = ex.mw;
+  if (ex.pr) ngd.pr = ex.pr; if (ex.md) ngd.md = ex.md; if (ex.mw) ngd.mw = ex.mw;
   const w = {}; let cut = false; for (const q of Object.keys(inc)) if (ok[q] < inc[q]) { w[q] = [inc[q], ok[q]]; cut = true; }
   if ((N.lv | 0) > 500) { w.lv = [N.lv | 0, 0]; cut = true; }
   if (!cut) return { N, gd: ngd, w: null };

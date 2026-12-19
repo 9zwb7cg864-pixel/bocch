@@ -118,6 +118,29 @@ test("パスの段：この保存で新しく付いた印の分は、使える�
   assert.ok(F.prof(acc.id).coin - c0 <= 10 && j.cut.c, "サーバーのシーズンとちがう印は止まる");
 });
 
+test("パスの段：印を 0 に書きかえて付け直しても、同じ段は二度と通さない（この仕組みの前に受け取った段も）", async () => {
+  const F = fixture(), { acc, d, pr: p0 } = await F.start(p => { p.bp.p = 1100; p.bp.cf = { 1: 1, 2: 1 }; });   // 1・2段は、前の版のサーバーの時に受け取りずみ（覚えが無い）
+  let pr = (await F.drain(acc, d, p0)).s, c0, n, j;
+  const claim = async () => { F.tick(20); c0 = F.prof(acc.id).coin; n = copy(F.prof(acc.id)); for (let t = 1; t <= 7; t++) n.bp.cf[t] = 1; n.coin += 900; j = await d.save(n); d.adopt(); return F.prof(acc.id).coin - c0; };
+  const clear = async () => { F.tick(20); n = copy(F.prof(acc.id)); for (let t = 1; t <= 7; t++) n.bp.cf[t] = 0; await d.save(n); d.adopt(); };
+  const first = await claim();
+  assert.ok(first >= 700 && first <= 703 && j.cut && j.cut.c[0] === 900, "はじめは 3〜7段の分（700）だけ。1・2段は前に受け取りずみ：" + first);
+  assert.deepEqual(F.acct(acc.id).gd.pr, { s: 1, f: [1, 2, 3, 4, 5, 6, 7], p: [] });
+  for (let i = 0; i < 4; i++) { await clear(); assert.equal(F.prof(acc.id).bp.cf[1], 0, "印は端末が 0 に書きかえられる"); const again = await claim(); assert.ok(again <= 3 && j.cut && j.cut.c[0] === 900, "付け直しでは通さない：" + again); }
+  assert.deepEqual(F.acct(acc.id).gd.pr.f, [1, 2, 3, 4, 5, 6, 7]);
+  // パスの入れ物ごと消して作り直しても同じ
+  F.tick(20); n = copy(F.prof(acc.id)); delete n.bp; await d.save(n); d.adopt();
+  F.tick(20); c0 = F.prof(acc.id).coin; n = copy(F.prof(acc.id)); n.bp = { s: 1, p: 1100, cf: { 1: 1, 2: 1, 3: 1, 4: 1, 5: 1, 6: 1, 7: 1 }, cp: {}, dn: { d: "", n: 0, a: 0 } }; n.coin += 900; j = await d.save(n);
+  assert.ok(F.prof(acc.id).coin - c0 <= 3 && j.cut, "入れ物を作り直しても通さない");
+  // 次のシーズンになったら、覚えは新しくなる（その時の段はまた通る）
+  F.now = Date.parse("2027-02-03T12:00:00+09:00") / 1000; d.adopt();
+  c0 = F.prof(acc.id).coin; n = copy(F.prof(acc.id)); n.bp = { s: 2, p: 0, cf: {}, cp: {}, dn: { d: "", n: 0, a: 0 } }; await d.save(n); d.adopt();
+  F.patch(acc.id, a => { const f = JSON.parse(a.p["ss-prof"]); f.bp.p = 300; a.p = Object.assign({}, a.p, { "ss-prof": JSON.stringify(f) }); a.gd = Object.assign({}, a.gd, { c: 0, gc: 0 }); }); d.adopt();
+  F.tick(20); c0 = F.prof(acc.id).coin; n = copy(F.prof(acc.id)); n.bp.cf[1] = 1; n.bp.cf[2] = 1; n.coin += 200; j = await d.save(n);
+  assert.ok(F.prof(acc.id).coin - c0 === 200 && !j.cut, "次のシーズンの 1・2段（+200）は通る");
+  assert.deepEqual(F.acct(acc.id).gd.pr, { s: 2, f: [1, 2], p: [] });
+});
+
 test("パスのポイントも一緒に書きかえた時は、止めた後のポイントで届く段まで", async () => {
   const F = fixture(), { acc, d, pr: p0 } = await F.start();
   const pr = (await F.drain(acc, d, p0)).s;
