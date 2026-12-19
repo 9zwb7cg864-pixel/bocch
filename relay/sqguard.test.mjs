@@ -1,0 +1,144 @@
+// node --test sqguard.test.mjs。シングルスの相手探し（sq）：同じ人を2つの試合に組まない（12/19）。
+// 組まれた直後の6秒・対戦中（試合の始めの登録 rstart と本人の鍵つきの合図 rhb が続く間）は、別のタブ・すぐの探し直しでも別の人と組まない。
+// 結果が決まったら、すぐ次の相手を探せる。実際の受け口（ssAcct）を通す。
+import test from "node:test";
+import assert from "node:assert/strict";
+import { ssAcct } from "./ss_acct.js";
+
+let seq = 0;
+async function fixture() {
+  const rows = new Map();
+  let tail = Promise.resolve(), now = Math.floor(Date.parse("2026-12-19T23:00:00+09:00") / 1000) + (seq++) * 7200;
+  const storage = {
+    async get(k) { return structuredClone(rows.get(k)); },
+    async put(k, v) { rows.set(k, structuredClone(v)); },
+    async delete(k) { rows.delete(k); },
+    async list() { return new Map(); },
+    transaction(fn) {
+      const p = tail.then(async () => {
+        const before = new Map(rows);
+        try { return await fn(storage); }
+        catch (e) { rows.clear(); for (const [k, v] of before) rows.set(k, v); throw e; }
+      });
+      tail = p.catch(() => {});
+      return p;
+    }
+  };
+  const post = async (action, data) => {
+    const req = new Request("https://local.invalid/", { method: "POST", body: JSON.stringify(data), headers: { "X-CC": "JP" } });
+    const res = await ssAcct({ ctx: { storage }, env: {} }, req, {}, action, now);
+    const j = await res.json(); j._s = res.status; return j;
+  };
+  const user = async () => {
+    const { id, sec } = await post("new", {});
+    const api = (action, data) => post(action, { id, sec, ...data });
+    return { id, api, sq: (data = {}) => api("sq", { v: 2, ...data }), hb: (m, s) => post("rhb", { m, id, sec, s, sv: 1, q: 1 }) };
+  };
+  return { user, post, rows, tick: s => { now += s; } };
+}
+const mid = () => "sqg" + Math.random().toString(36).slice(2, 12);
+// 2人を組ませる（先に並んだ a が受け取る側、b が部屋を作る側）
+async function pair(a, b) {
+  assert.ok("w" in await a.sq());
+  const j = await b.sq(); assert.equal(j.m && j.m.host, 1, "組まれる " + JSON.stringify(j));
+  const k = await a.sq(); assert.equal(k.m && k.m.code, j.m.code);
+  return j.m.code;
+}
+
+test("組まれた直後の6秒は、部屋を作った側がもう一度探しても、別の人と組まない", async () => {
+  const f = await f0(), a = await f.user(), b = await f.user(), c = await f.user();
+  await pair(a, b);
+  assert.ok("w" in await c.sq());
+  const again = await b.sq();                 // 古い版の2本目の探す流れ・別のタブ
+  assert.ok("w" in again && !again.m, "組まない " + JSON.stringify(again));
+  assert.ok("w" in await c.sq(), "c も b と組まれない");
+  f.tick(3); assert.ok(!(await b.sq()).m);
+});
+
+test("受け取った側も、受け取ってから6秒は別の人と組まない", async () => {
+  const f = await f0(), a = await f.user(), b = await f.user(), c = await f.user();
+  await pair(a, b);
+  assert.ok("w" in await c.sq());
+  const again = await a.sq();
+  assert.ok("w" in again && !again.m, JSON.stringify(again));
+  assert.ok("w" in await c.sq());
+});
+
+test("「やめる」（x）だけでは、組まれた直後の印は消えない", async () => {
+  const f = await f0(), a = await f.user(), b = await f.user(), c = await f.user();
+  await pair(a, b);
+  await b.sq({ x: 1 });
+  assert.ok("w" in await c.sq());
+  assert.ok(!(await b.sq()).m);
+});
+
+test("組まれた後、試合が始まらないまま6秒たてば、また組める（相手が来なかった時の探し直し）", async () => {
+  const f = await f0(), a = await f.user(), b = await f.user(), c = await f.user();
+  await pair(a, b);
+  f.tick(7);
+  assert.ok("w" in await c.sq());
+  const j = await b.sq();
+  assert.ok(j.m, "組まれる " + JSON.stringify(j));
+  assert.equal((await c.sq()).m.code, j.m.code);
+});
+
+test("対戦が始まったら（両方の rstart・鍵つきの合図）、ほかのタブから探しても組まない。結果が決まったらすぐ組める", async () => {
+  const f = await f0(), a = await f.user(), b = await f.user(), c = await f.user(), m = mid();
+  await pair(a, b);
+  await b.api("rstart", { m, op: a.id, q: 1 }); await a.api("rstart", { m, op: b.id, q: 1 });
+  for (let i = 1; i <= 4; i++) { f.tick(4); await a.hb(m, [i, 0]); await b.hb(m, [0, i]); }
+  assert.ok("w" in await c.sq());
+  const again = await a.sq();
+  assert.ok("w" in again && !again.m, "対戦中は組まない " + JSON.stringify(again));
+  assert.ok("w" in await c.sq());
+  const ra = a.api("rate", { m, op: b.id, win: true });
+  await new Promise(r => setTimeout(r, 30));
+  await b.api("rate", { m, op: a.id, win: false }); await ra;
+  const j = await a.sq();
+  assert.ok(j.m, "結果が決まればすぐ組める " + JSON.stringify(j));
+  assert.equal((await c.sq()).m.code, j.m.code);
+});
+
+test("始めの登録（rstart）が届いた時点で、ほかのタブで並んでいた分は列から外れる", async () => {
+  const f = await f0(), a = await f.user(), b = await f.user(), c = await f.user(), m = mid();
+  await pair(a, b);
+  f.tick(7);
+  assert.ok("w" in await a.sq());              // 別のタブがまた並んだ（組まれた直後の6秒は過ぎた）
+  await b.api("rstart", { m, op: a.id, q: 1 }); await a.api("rstart", { m, op: b.id, q: 1 });
+  const j = await c.sq();
+  assert.ok("w" in j && !j.m, "対戦を始めた a とは組まない " + JSON.stringify(j));
+});
+
+test("合図が15秒より長く止まったら（試合をやめた）、また組める", async () => {
+  const f = await f0(), a = await f.user(), b = await f.user(), c = await f.user(), m = mid();
+  await pair(a, b);
+  await b.api("rstart", { m, op: a.id, q: 1 }); await a.api("rstart", { m, op: b.id, q: 1 });
+  f.tick(4); await a.hb(m, [1, 0]);
+  f.tick(16);
+  assert.ok("w" in await c.sq());
+  const j = await a.sq();
+  assert.ok(j.m, JSON.stringify(j));
+});
+
+test("鍵なしの合図（ほかの人でも送れる）では対戦中にしない＝相手探しを止められない", async () => {
+  const f = await f0(), a = await f.user(), c = await f.user(), m = mid();
+  await f.post("rhb", { m, id: a.id, s: [0, 0], sv: 0 });
+  assert.ok("w" in await c.sq());
+  const j = await a.sq();
+  assert.ok(j.m, JSON.stringify(j));
+});
+
+test("途中抜け（rff）で決まった時も、すぐ次の相手を探せる", async () => {
+  const f = await f0(), a = await f.user(), b = await f.user(), c = await f.user(), m = mid();
+  await pair(a, b);
+  await b.api("rstart", { m, op: a.id, q: 1 }); await a.api("rstart", { m, op: b.id, q: 1 });
+  for (let i = 1; i <= 3; i++) { f.tick(4); await a.hb(m, [i, 0]); await b.hb(m, [0, i]); }
+  for (let t = 0; t < 14; t += 4) { f.tick(4); await a.hb(m, [3, 0]); }   // b が切れた
+  const d = await a.api("rff", { m, sc: [3, 0], sv: 1 });
+  assert.ok(d.d > 0, JSON.stringify(d));
+  assert.ok("w" in await c.sq());
+  const j = await a.sq();
+  assert.ok(j.m, JSON.stringify(j));
+});
+
+const f0 = fixture;
