@@ -3,19 +3,19 @@ const {buildSync}=require("esbuild");
 const assert=require("node:assert/strict");
 (async()=>{
  const source=buildSync({entryPoints:["monitor/worker.mjs"],bundle:true,write:false,format:"esm",external:["cloudflare:workers"]}).outputFiles[0].text;
- const script=source.replace(/catch \{\s*return fail\("transport"\);/,'catch (err) { console.log(err.message); return fail("transport");').replace(/https:\/\/[^"\s]+\/rpread/g,"https://fixture.invalid/rpread");
+ const script=source.replace(/https:\/\/[^"\s]+\/rpread/g,"https://fixture.invalid/rpread");
  assert(!script.includes("workers.dev"));
  let calls=0;
  const now=Math.floor(Date.now()/1000);
  const mf=new Miniflare(convertV4MiniflareOptions({workers:[{
-  name:"monitor",modules:true,script,compatibilityDate:"2026-12-01",
+  name:"monitor",modules:true,script,compatibilityDate:"2026-12-01",compatibilityFlags:["fetch_redirect_error"],
   bindings:{ENABLED:"true",REPORT_READ_KEY:"fixture-only"},
   durableObjects:{MONITOR:{className:"ReportMonitor",useSQLite:true}},
   outboundService:async req=>{
    assert.equal(new URL(req.url).hostname,"fixture.invalid");
    assert.equal(req.headers.get("authorization"),"Bearer fixture-only");
    assert.equal(new URL(req.url).searchParams.get("view"),"recent");
-   calls++; console.log("Mock endpoint called", calls);
+   calls++;console.log("Mock endpoint called",calls);
    return Response.json({incomplete:false,checkedAt:now,reports:[{id:"sample",t:now}]});
   }
  }]}));
