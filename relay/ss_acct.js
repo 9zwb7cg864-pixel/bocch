@@ -275,7 +275,7 @@ const TURNC = {};
 const FQ_MOVE_END = Date.parse("2026-12-25T00:00:00+09:00") / 1000;   // 分ける前（12/18）の申請・さそいを ss-v1-acct から引き取るのはこの時まで
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
-const SRV_VER = "12/19-rel1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/19-dq1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -1224,6 +1224,21 @@ export function isoNote(tag) {
 }
 function isoSince(t0, t1) {   // t0 より後・t1 より前に始まったほかの処理の数（入れ物ごと）
   const o = {}; for (let k = 0; k < 8192 && k < ISO.i; k++) { const n = (ISO.i - 1 - k) & 8191, t = ISO.T[n]; if (t <= t0) break; if (t < t1) o[ISO.G[n]] = (o[ISO.G[n]] | 0) + 1; } return o;
+}
+// ダブルスのランダムで「もう一度」で続けた試合（n 試合目、n≥1）の記録を、まだ無ければ作る。作らない時は null（rate2・dqff は bad を返す）。
+// 前（12/13〜）は「1つ前の試合の記録に結果が1つでも届いている」時だけ作っていた。1試合ぶん結果が1つも届かないと（12/19：部屋を作った人が古い版で、
+// 「もう一度」が結果の画面より前に勝手に始まった時など）、その後の番号の記録が作られず、部屋を出るまでレート・雪の結晶・ランチボックスが数えられなかった。
+// 1つ前の記録がある時は今までどおり。1つ前の記録が無い時だけ、3つ前までさかのぼり、いちばん近い記録が決まって（done）いれば作る。
+// 番号を飛ばして作れるのは今までと同じ4人の記録だけで、決め方（両チームから1件ずつ・片方だけの時は合図の点数）は変えない＝1つの記録が二重に決まる道は増えない
+async function dqNext(st, code, rn, now) {
+  const base = await st.get("dqx:" + code);
+  if (!base || now - base.t > 3 * 3600) return null;
+  const at = i => i ? st.get("dqx:" + code + "r" + i) : base;
+  const mk = () => ({ A: base.A, B: base.B, t: now, rp: {}, pt: base.pt });
+  const pv = await at(rn - 1);
+  if (pv) return pv.done || Object.keys(pv.rp || {}).length ? mk() : null;
+  for (let i = rn - 2; i >= 0 && i >= rn - 4; i--) { const q = await at(i); if (q) return q.done ? mk() : null; }
+  return null;
 }
 export async function ssAcct(obj, req, h, action, now) {
   const M = monOf(obj), t0 = Date.now(), me = ++M.RUNN; let ok = 0, err = "";
@@ -3006,8 +3021,7 @@ await dropReq(a.clq, t.id);
     // n＝その部屋で何試合目か（0＝最初）。2試合目からは、前の試合に結果が1つでも届いていれば、同じ4人の新しい記録を作る（30試合まで）
     const code = String(b.code || "").replace(/[^a-z0-9]/g, "").slice(0, 12), rn = Math.max(0, Math.min(30, b.n | 0)), rk = rn ? code + "r" + rn : code;
     let x = code && await st.get("dqx:" + rk);
-    if (!x && code && rn) { const base = await st.get("dqx:" + code), pv = rn > 1 ? await st.get("dqx:" + code + "r" + (rn - 1)) : base;
-      if (base && now - base.t <= 3 * 3600 && pv && (pv.done || Object.keys(pv.rp || {}).length)) x = { A: base.A, B: base.B, t: now, rp: {}, pt: base.pt }; }
+    if (!x && code && rn) x = await dqNext(st, code, rn, now);
     if (!x || now - x.t > 3 * 3600) return J({ err: "bad" }, 400);
     const side = x.A.includes(a.id) ? "A" : x.B.includes(a.id) ? "B" : ""; if (!side) return J({ err: "bad" }, 400);
     a.nm = ngSafe(String(b.nm || "").replace(/[<>&"'\n\r]/g, "").slice(0, 12)); if (b.ch) a.ch = profileChar(b.ch);
@@ -3095,8 +3109,7 @@ await dropReq(a.clq, t.id);
   if (action === "dqff") {
     const code = String(b.code || "").replace(/[^a-z0-9]/g, "").slice(0, 12), rn = Math.max(0, Math.min(30, b.n | 0)), rk = rn ? code + "r" + rn : code;
     let x = code && await st.get("dqx:" + rk);
-    if (!x && code && rn) { const base = await st.get("dqx:" + code), pv = rn > 1 ? await st.get("dqx:" + code + "r" + (rn - 1)) : base;
-      if (base && now - base.t <= 3 * 3600 && pv && (pv.done || Object.keys(pv.rp || {}).length)) x = { A: base.A, B: base.B, t: now, rp: {}, pt: base.pt }; }
+    if (!x && code && rn) x = await dqNext(st, code, rn, now);
     if (!x || now - x.t > 3 * 3600) return J({ err: "bad" }, 400);
     const host = x.A[0], mate = x.A[1], inA = x.A.includes(a.id), inB = x.B.includes(a.id);
     if ((!inA && !inB) || a.id === host) return J({ err: "bad" }, 400);
