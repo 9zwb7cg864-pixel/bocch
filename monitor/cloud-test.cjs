@@ -16,13 +16,20 @@ const assert=require("node:assert/strict");
    assert.equal(req.headers.get("authorization"),"Bearer fixture-only");
    assert.equal(new URL(req.url).searchParams.get("view"),"recent");
    calls++;console.log("Mock endpoint called",calls);
-   return Response.json({incomplete:false,checkedAt:now,reports:[{id:"sample",t:now}]});
+   return Response.json({incomplete:false,checkedAt:Math.floor(Date.now()/1000),reports:[{id:"sample",t:now}]});
   }
  }]}));
  try {
   const worker=await mf.getWorker("monitor");
   const start=Math.floor(now/300)*300000;
+  const first=Date.now();
   for(const offset of [0,0,300000]){
+   if(offset>0){
+     console.log("Waiting for the next 5-minute interval");
+     await new Promise(resolve=>setTimeout(resolve,300000));
+     assert.ok(Date.now()-first>=300000);
+     console.log("Elapsed milliseconds",Date.now()-first);
+   }
    const result=await worker.scheduled({scheduledTime:start+offset,cron:"*/5 * * * *"});
    assert.equal(result.outcome,"ok");
   }
