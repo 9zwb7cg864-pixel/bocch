@@ -44,7 +44,11 @@ function fixture(t) {
       env: { TOPIC: { idFromName: s => s, get: () => obj } } });
     return (await (await stats.statView(new Request("https://relay/ss-v1-stats/view"), {})).json()).modes;
   };
-  return { user, modes, rows, tick: s => { now += s; } };
+  const protect = (offset = -1) => {
+    obj.env.SS_TEST_NOW = "1";
+    obj.env.SS_TEST_PROTECT_FROM = now + offset;
+  };
+  return { user, modes, rows, protect, tick: s => { now += s; } };
 }
 
 async function singles(f, casual) {
@@ -58,9 +62,9 @@ async function singles(f, casual) {
   return { a, b, m };
 }
 
-async function doubles(f, casual) {
-  const players = [], seats = [];
-  for (let i = 0; i < 4; i++) players.push(await f.user());
+async function doubles(f, casual, players = []) {
+  const seats = [];
+  for (let i = players.length; i < 4; i++) players.push(await f.user());
   const q = i => players[i].api("dq", { gn: 2, g: "team" + (i >> 1), ...(casual ? { cs: 1 } : {}) });
   for (const i of [0, 1, 2]) assert.equal((await q(i)).w, i + 1);
   let code;
@@ -210,4 +214,147 @@ test("ダブルスのランク戦でホストが抜けても区分は変わら�
   assert.equal((await seats[0].read()).drt, 1084);
   assert.equal((await seats[2].read()).drt, 1100);
   await progress(f, seats[0], code, null, 0, 0);
+});
+
+async function finishSingles(f, a, b, m) {
+  if (!m) {
+    m = crypto.randomUUID().replaceAll("-", "").slice(0, 12);
+    for (const [u, op] of [[a, b], [b, a]]) assert.equal((await u.api("rstart", { m, op: op.id })).ok, 1);
+  }
+  f.tick(25);
+  const report = { m, op: a.id, win: false };
+  const first = b.api("rate", report);
+  for (let i = 0; i < 100 && !f.rows.has("rm:" + m); i++) await new Promise(resolve => setTimeout(resolve, 5));
+  assert.ok(f.rows.has("rm:" + m));
+  const won = await a.api("rate", { m, op: b.id, win: true });
+  const lost = await first;
+  const retry = await b.api("rate", report);
+  assert.equal(retry.d, lost.d);
+  assert.deepEqual(retry.prot, lost.prot);
+  return { won, lost };
+}
+
+test("最初の5敗は減らず勝者は毎回上がる。6試合目は通常。ダブルスは同じ人でも別枠", async t => {
+  const f = fixture(t);
+  f.protect();
+  const { a, b, m } = await singles(f, false);
+  for (let i = 1; i <= 6; i++) {
+    const before = (await a.read()).rt;
+    const { won, lost } = await finishSingles(f, a, b, i === 1 ? m : null);
+    assert.ok(won.d > 0);
+    assert.equal((await a.read()).rt, before + won.d);
+    assert.equal(lost.d, i <= 5 ? 0 : -won.d);
+    assert.equal((await b.read()).rt, 1100 + lost.d);
+    for (const result of [won, lost]) assert.deepEqual(result.prot, { s: Math.max(0, 5 - i), d: 5 });
+  }
+  const { seats, code } = await doubles(f, false, [a, b]);
+  for (let n = 0; n < 6; n++) {
+    f.tick(25);
+    for (const [seat, u] of seats.entries()) {
+      const win = seat % 2 === 1;
+      const report = { code, n, win };
+      const before = (await u.read()).drt;
+      const j = await u.api("rate2", report);
+      if (!seat) assert.equal(j.wait, 1);
+      const result = await u.api("rate2", report);
+      if (!seat) continue;
+      assert.equal(result.prot.d, Math.max(0, 4 - n));
+      if (win) assert.ok(result.d > 0);
+      else if (n < 5) assert.equal(result.d, 0);
+      else assert.ok(result.d < 0);
+      if (seat === 1) assert.equal((await u.read()).drt, before + result.d);
+    }
+    for (const u of [a, b]) {
+      assert.deepEqual((await u.api("me")).prot, { s: 0, d: Math.max(0, 4 - n) });
+      assert.equal((await u.read()).drt === 1100, n < 5);
+    }
+  }
+  f.protect();
+  assert.deepEqual((await b.api("me")).prot, { s: 5, d: 5 });
+});
+
+test("設定前・開始時刻ちょうどに開始した試合は終了時に保護しない", async t => {
+  const f = fixture(t);
+  const { a, b, m } = await singles(f, false);
+  assert.deepEqual((await a.api("me", { PROTECT_FROM: 1 })).prot, { s: 0, d: 0 });
+  f.protect(0);
+  const { lost } = await finishSingles(f, a, b, m);
+  assert.ok(lost.d < 0);
+  assert.deepEqual(lost.prot, { s: 5, d: 5 });
+  const { seats, code } = await doubles(f, false);
+  f.protect(10);
+  await seats[0].api("rate2", { code, win: true });
+  await seats[1].api("rate2", { code, win: false });
+  await seats[0].api("rhb", { m: code + "r1", s: [0, 0] });
+  f.tick(30);
+  await seats[0].api("rate2", { code, n: 1, win: true });
+  const j = await seats[1].api("rate2", { code, n: 1, win: false });
+  assert.ok(j.d < 0);
+  assert.equal(j.prot.d, 5);
+});
+
+test("カジュアルの勝敗はどちらも保護を消費しない", async t => {
+  const f = fixture(t);
+  f.protect();
+  const { a, b, m } = await singles(f, true);
+  await finishSingles(f, a, b, m);
+  const { seats, code } = await doubles(f, true, [a, b]);
+  for (const [i, u] of seats.entries()) await u.api("rate2", { code, win: i % 2 === 0 });
+  for (const u of seats) assert.deepEqual((await u.api("me")).prot, { s: 5, d: 5 });
+});
+
+test("途中抜けも1試合。本人の減少は0、相手は上昇。切断判定と保護残数を区別", async t => {
+  const f = fixture(t);
+  f.protect();
+  const { a, b, m } = await singles(f, false);
+  await b.api("rhb", { m, s: [2, 3] });
+  f.tick(20);
+  await a.api("rhb", { m, s: [3, 2] });
+  const won = await a.api("rff", { m });
+  assert.equal(won.d, 16);
+  assert.equal(won.prot, 0);
+  assert.deepEqual(won.rateProt, { s: 4, d: 5 });
+  assert.equal((await b.api("rff", { m })).d, 0);
+  assert.equal((await b.api("rate", { m, op: a.id, win: false })).d, 0);
+  assert.equal((await b.read()).rt, 1100);
+  const { seats, code } = await doubles(f, false, [b, a]);
+  await seats[0].api("rhb", { m: code, s: [2, 3] });
+  f.tick(20);
+  await seats[1].api("rhb", { m: code, s: [3, 2] });
+  assert.equal((await seats[1].api("dqff", { code })).d, 16);
+  assert.equal((await b.api("rate2", { code, win: false })).d, 0);
+  assert.equal((await b.read()).drt, 1100);
+  assert.deepEqual((await b.api("me")).prot, { s: 4, d: 4 });
+  assert.deepEqual((await a.api("me")).prot, { s: 4, d: 5 });
+});
+
+test("旧版の単独報告も勝敗で1回ずつ。再送は消費しない", async t => {
+  const f = fixture(t);
+  f.protect();
+  const { a, m } = await singles(f, false);
+  for (let i = 0; i < 2; i++) {
+    const j = await a.api("rate", { m: m + "x", solo: 1, win: false });
+    assert.equal(j.d, 0);
+    assert.deepEqual(j.prot, { s: 4, d: 5 });
+  }
+  const j = await a.api("rate", { m: m + "y", solo: 1, win: true });
+  assert.ok(j.d > 0);
+  assert.equal(j.prot.s, 3);
+});
+
+test("ダブルスで同じチームの2人の残数が違う場合にも個別に保護する", async t => {
+  const f = fixture(t);
+  f.protect();
+  const { seats, code } = await doubles(f, false);
+  for (let n = 0; n < 5; n++) {
+    await seats[0].api("rate2", { code, n, win: true });
+    await seats[1].api("rate2", { code, n, win: false });
+  }
+  const before = (await seats[0].read()).drt;
+  const next = await doubles(f, false, [seats[0]]);
+  await seats[0].api("rate2", { code: next.code, win: false });
+  await next.seats[1].api("rate2", { code: next.code, win: true });
+  assert.ok((await seats[0].read()).drt < before);
+  assert.equal((await next.seats[2].read()).drt, 1100);
+  assert.equal((await next.seats[2].api("me")).prot.d, 4);
 });

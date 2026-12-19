@@ -275,7 +275,7 @@ const TURNC = {};
 const FQ_MOVE_END = Date.parse("2026-12-25T00:00:00+09:00") / 1000;   // 分ける前（12/18）の申請・さそいを ss-v1-acct から引き取るのはこの時まで
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
-const SRV_VER = "12/19-ranked1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/19-ranked2";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -613,6 +613,52 @@ async function cwClaim(st, a, now) {
   if (cwRes(await cwTally(st, c.wk, c.cid), await cwTally(st, c.wk, op[0])) < 0) return 0;
   a.gem = (a.gem | 0) + CW_GEM; return CW_GEM;
 }
+// 調整の公開時刻。日本時間の Date.parse("YYYY-MM-DDTHH:mm:ss+09:00") / 1000 を設定。0 は無効。
+const PROTECT_FROM = 0, PROTECT_N = 5;
+function protectionLeft(a, from, now) {
+  if (!(from > 0 && now > from)) return { s: 0, d: 0 };
+  const used = a.rateGuard?.from === from ? a.rateGuard : null;
+  return { s: PROTECT_N - (used?.s || 0), d: PROTECT_N - (used?.d || 0) };
+}
+// 決着を初めて記録する時だけ、勝者・敗者それぞれの枠を使う。次の調整では数え直す。
+function useProtection(a, kind, started, from) {
+  if (!(from > 0 && started > from)) return false;
+  if (a.rateGuard?.from !== from) a.rateGuard = { from, s: 0, d: 0 };
+  if (a.rateGuard[kind] >= PROTECT_N) return false;
+  a.rateGuard[kind]++;
+  return true;
+}
+// ダブルス再戦は結果の受付時に試合記録を作るため、開始報告・最初の合図を先に調べる。
+async function rematchStart(st, m, base, now) {
+  const lunch = await st.get("lunchMatch:" + m);
+  const beats = await st.get("hs:" + m);
+  const times = [...base.A, ...base.B].map(id => beats?.[id]?.first);
+  if (lunch?.mode === "dq") times.push(lunch.start);
+  return Math.min(now, ...times.filter(t => t >= base.t));
+}
+function singlesDelta(r, id) {
+  if (r.w === id) return r.d;
+  if (r.l) return r.l === id ? (r.loss ?? -r.d) : 0;
+  // 旧版の切断記録には敗者の番号と減少量がなく、減少を免れた人だけ p に残る。
+  return r.p === id ? 0 : -r.d;
+}
+async function doublesRating(st, match, account, delta, now, from) {
+  if (!account) return;
+  const guarded = useProtection(account, "d", match.t, from);
+  const before = account.drt || RT0;
+  if (delta > 0) {
+    account.drt = before + delta;
+    peak(account);
+    account.drw = (account.drw | 0) + 1;
+    await cwWin(st, account, now);
+  } else {
+    account.drt = guarded ? before : Math.max(0, before + delta);
+    account.drl = (account.drl | 0) + 1;
+  }
+  // 補正時に戻し過ぎないよう、保護と下限を適用した実際の増減を記録する。
+  match.d[account.id] = account.drt - before;
+}
+
 const RT0 = 1000, RK = 32, PAIR_MAX = Infinity, SUS_N = 5;   // レートは毎回動かす（上限なし）。同じ人が同じ相手に1日 SUS_N 回以上勝ったら、見張りの一覧（sus）に記録する
 const RBAND = [[1600, 100], [1400, 50], [1200, 20], [1100, 10]];
 // シーズンの最高レート（rtx＝シングルス、drtx＝ダブルス）。レートが上がった所で呼ぶ。シーズンが変わったら、始まりのレートから数え直す
@@ -1342,8 +1388,13 @@ function bstAdd(D, o) {   // 足し合わせる
 }
 const bstBand = rt => { rt = rt | 0; return rt >= 1400 ? "s" : rt >= 1200 ? "a" : rt >= 1050 ? "b" : "c"; };   // レートの帯：1400以上・1200以上・1050以上・それ未満
 async function ssAcct0(obj, req, h, action, now, pre = null) {   // pre：ssAcct1 で先に読んだ本文 { t：文字列, b：解いた中身（解けた時だけ） }
+  const protectFrom = obj.env.SS_TEST_NOW === "1" && obj.env.SS_TEST_PROTECT_FROM != null
+    ? Number(obj.env.SS_TEST_PROTECT_FROM) : PROTECT_FROM;
   const view = (a, t, cc = "") => {
     const v = accountView(a, t, cc, obj.env);
+    // rff の prot は従来の切断判定（数値）。旧版の画面が真偽値として読む。
+    if (action === "rff") v.rateProt = protectionLeft(a, protectFrom, t);
+    else v.prot = protectionLeft(a, protectFrom, t);
     if (app && !b?.xmUi) Xmas.notice(v);
     return v;
   };
@@ -1688,7 +1739,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     // 12/18：前は1点ごと（両方の人の合図のたびに）書いていて、混む時間はこれがいちばん多い書き込みだった。書くのは、最初・離れていたと分かった時・どちらかが9点以上（終わり近く）、
     // それ以外は同じ人について20秒に1回までにする（サーバーの入れかえで消えた時に使う控えなので、終わり近くの点数と「離れていた」が残れば決め方は変わらない）
     if (x) { const sig = JSON.stringify([x.s || null, x.sv | 0, x.aw ? x.aw.t : 0]), awT = x.aw ? x.aw.t : 0;
-      if (x._k !== sig && !(x._w && awT === (x._wa | 0) && !(x.s && Math.max(x.s[0], x.s[1]) >= 9) && now - x._w < 20)) { x._k = sig; x._w = now; x._wa = awT; try { const hk = "hs:" + m, o = (await st.get(hk)) || {}; o[id] = { s: x.s || null, sv: x.sv | 0, t: now, aw: x.aw || null }; if (Object.keys(o).length <= 4) await st.put(hk, o); } catch (e) {} } }
+      if (x._k !== sig && !(x._w && awT === (x._wa | 0) && !(x.s && Math.max(x.s[0], x.s[1]) >= 9) && now - x._w < 20)) { x._k = sig; x._w = now; x._wa = awT; try { const hk = "hs:" + m, o = (await st.get(hk)) || {}; o[id] = { first: o[id]?.first || now, s: x.s || null, sv: x.sv | 0, t: now, aw: x.aw || null }; if (Object.keys(o).length <= 4) await st.put(hk, o); } catch (e) {} } }
     return J({ ok: 1 });
   }
   // 入れ物 ss-v1-fr（フレンドの見張り・申請・オンラインの人数・接続失敗の数。12/18 から）で受けた問い合わせか。印は入口（worker.js）が付け、外から付けても入口で消える
@@ -3086,7 +3137,7 @@ await dropReq(a.clq, t.id);
     const code = String(b.code || "").replace(/[^a-z0-9]/g, "").slice(0, 12), rn = Math.max(0, Math.min(30, b.n | 0)), rk = rn ? code + "r" + rn : code;
     let x = code && await st.get("dqx:" + rk);
     if (!x && code && rn) { const base = await st.get("dqx:" + code), pv = rn > 1 ? await st.get("dqx:" + code + "r" + (rn - 1)) : base;
-      if (base && now - base.t <= 3 * 3600 && pv && (pv.done || Object.keys(pv.rp || {}).length)) x = { cs: !!base.cs, A: base.A, B: base.B, t: now, rp: {}, pt: base.pt }; }
+      if (base && now - base.t <= 3 * 3600 && pv && (pv.done || Object.keys(pv.rp || {}).length)) x = { cs: !!base.cs, A: base.A, B: base.B, t: await rematchStart(st, rk, base, now), rp: {}, pt: base.pt }; }
     if (!x || now - x.t > 3 * 3600) return J({ err: "bad" }, 400);
     const side = x.A.includes(a.id) ? "A" : x.B.includes(a.id) ? "B" : ""; if (!side) return J({ err: "bad" }, 400);
     a.nm = ngSafe(String(b.nm || "").replace(/[<>&"'\n\r]/g, "").slice(0, 12)); if (b.ch) a.ch = profileChar(b.ch);
@@ -3151,8 +3202,8 @@ await dropReq(a.clq, t.id);
       const tr = T => T.reduce((t, i) => t + ((acc[i] && acc[i].drt) || RT0), 0) / T.length;
       const d = Math.max(1, Math.round(RK * (1 - 1 / (1 + Math.pow(10, (tr(L) - tr(W)) / 400)))));
       const lk = "lbd:" + seaN(now), lb = (await st.get(lk)) || {};
-      for (const i of W) { const o = acc[i]; if (!o) continue; o.drt = (o.drt || RT0) + d; peak(o); o.drw = (o.drw | 0) + 1; x.d[i] = d; await cwWin(st, o, now); }
-      for (const i of L) { const o = acc[i]; if (!o) continue; const b0 = o.drt || RT0; o.drt = Math.max(0, b0 - d); o.drl = (o.drl | 0) + 1; x.d[i] = o.drt - b0; }   // 記録には実際に減った分を残す（0で止まった時に、あとで戻す道具 odqfix が多く戻さないように）
+      for (const i of W) await doublesRating(st, x, acc[i], d, now, protectFrom);
+      for (const i of L) await doublesRating(st, x, acc[i], -d, now, protectFrom);
       for (const o of Object.values(acc)) { lb[o.id] = [o.drt, o.nm || "", o.ch || "", o.drw | 0, o.drl | 0]; await st.put("a:" + o.id, o); }
       const ks = Object.keys(lb); if (ks.length > 1600) { ks.sort((p, q) => lb[q][0] - lb[p][0]).slice(1500).forEach(k => delete lb[k]); }
       // パーティで組んだ2人組の順位表（表示だけ）。相手がパーティでなければ、相手2人のレートの平均を相手の強さとみる
@@ -3181,7 +3232,7 @@ await dropReq(a.clq, t.id);
     const code = String(b.code || "").replace(/[^a-z0-9]/g, "").slice(0, 12), rn = Math.max(0, Math.min(30, b.n | 0)), rk = rn ? code + "r" + rn : code;
     let x = code && await st.get("dqx:" + rk);
     if (!x && code && rn) { const base = await st.get("dqx:" + code), pv = rn > 1 ? await st.get("dqx:" + code + "r" + (rn - 1)) : base;
-      if (base && now - base.t <= 3 * 3600 && pv && (pv.done || Object.keys(pv.rp || {}).length)) x = { cs: !!base.cs, A: base.A, B: base.B, t: now, rp: {}, pt: base.pt }; }
+      if (base && now - base.t <= 3 * 3600 && pv && (pv.done || Object.keys(pv.rp || {}).length)) x = { cs: !!base.cs, A: base.A, B: base.B, t: await rematchStart(st, rk, base, now), rp: {}, pt: base.pt }; }
     if (!x || now - x.t > 3 * 3600) return J({ err: "bad" }, 400);
     const host = x.A[0], mate = x.A[1], inA = x.A.includes(a.id), inB = x.B.includes(a.id);
     if ((!inA && !inB) || a.id === host) return J({ err: "bad" }, 400);
@@ -3205,8 +3256,9 @@ await dropReq(a.clq, t.id);
     const tr = T => T.reduce((t, i) => t + ((acc[i] && acc[i].drt) || RT0), 0) / T.length;
     const d = Math.max(1, Math.round(RK * (1 - 1 / (1 + Math.pow(10, (tr([host]) - tr(x.B)) / 400)))));
     x.d = {}; const lk = "lbd:" + seaN(now), lb = (await st.get(lk)) || {};
-    for (const i of x.B) { const o = acc[i]; if (!o) continue; o.drt = (o.drt || RT0) + d; peak(o); o.drw = (o.drw | 0) + 1; x.d[i] = d; await cwWin(st, o, now); }
-    { const o = acc[host]; if (o) { const b0 = o.drt || RT0; o.drt = Math.max(0, b0 - d); o.drl = (o.drl | 0) + 1; x.d[host] = o.drt - b0; if (hh && hh.q) lqAdd(o, rk, now); } }   // 実際に減った分を残す
+    for (const i of x.B) await doublesRating(st, x, acc[i], d, now, protectFrom);
+    await doublesRating(st, x, acc[host], -d, now, protectFrom);
+    if (hh?.q) lqAdd(acc[host], rk, now);
     x.d[mate] = 0;
     for (const o of Object.values(acc)) { lb[o.id] = [o.drt, o.nm || "", o.ch || "", o.drw | 0, o.drl | 0]; await st.put("a:" + o.id, o); }
     await st.put(lk, lb); x.done = 1; x.lv = host; await recordResult(st, "dqx:" + rk, x); try { await st.delete("hs:" + rk); } catch (e) {}
@@ -3387,7 +3439,7 @@ await dropReq(a.clq, t.id);
         ((pending.id === a.id && pending.op === op) || (pending.id === op && pending.op === a.id))
         ? pending : await singlesPair(st, a.id, op, now);
       if (!pair) return J({ err: "match" }, 400);
-      r = { a: a.id, op, t: now, cs: pair.cs };
+      r = { a: a.id, op, t: now, started: pair.started ?? now, cs: pair.cs };
       ch = true;
     } else if (r.a === op && r.op === a.id && !r.b) { r.b = a.id; r.t = now; ch = true; }
     if (b.q && (r.a === a.id || r.b === a.id) && !(r.q && r.q[a.id])) { r.q = r.q || {}; r.q[a.id] = 1; ch = true; }   // q：あとでランクを引く仕組み（lqa）を知っている版（合図が1回も届く前に抜けた時のため、ここでも覚える）
@@ -3398,7 +3450,7 @@ await dropReq(a.clq, t.id);
     const m = String(b.m || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 24), k = "rf:" + m, r = await st.get(k);
     if (!r || !r.b || (r.a !== a.id && r.b !== a.id) || now - r.t > 3600) return J({ err: "no" }, 404);
     if (r.v) return J({ ...view(a, now, CC), void: 1 });
-    if (r.w) return J({ ...view(a, now, CC), d: r.w === a.id ? r.d : r.p === a.id ? 0 : -r.d, prot: r.p === a.id ? 1 : 0, cap: r.d ? 0 : 1, why: ffWhy(r.y) });
+    if (r.w) return J({ ...view(a, now, CC), d: singlesDelta(r, a.id), prot: r.p === a.id ? 1 : 0, cap: r.d ? 0 : 1, why: ffWhy(r.y) });
     // どちらが抜けたかは、申し出の早さではなく「サーバーへの合図（rhb、5秒おき）が途切れていたか」で決める。
     // 回線を切った側は、その間サーバーにも合図を送れない。切られた側は送り続けている
     const hb = RHB.get(m) || {}, stale = x => !!x && now - x.t > 12, oid = r.a === a.id ? r.b : r.a;   // 「切った」のは、いま合図が止まっている人だけ（過去の一瞬の途切れや、サーバーの入れかえで記録が消えたことでは決めない）
@@ -3458,18 +3510,20 @@ await dropReq(a.clq, t.id);
     const fpk = "rw:" + day + ":" + wid + ">" + lid, fpn = (await st.get(fpk)) | 0;
     await st.put(fpk, fpn + 1);
     const W_ = wid === a.id ? a : o, L_ = wid === a.id ? o : a, rw = W_.rt || RT0, rl = L_.rt || RT0;
+    useProtection(W_, "s", r.started ?? r.t, protectFrom);
+    const guarded = useProtection(L_, "s", r.started ?? r.t, protectFrom);
     if (prot) {   // 「分からない」でレートを守るのは、1人1日2回まで（わざと試合の通信だけ切る人を止める。3回目からは点数が下の側の負け）
       const pn = L_.dcp && L_.dcp.d === day ? L_.dcp.n | 0 : 0;
       if (pn >= 2) { prot = 0; await ffc("protect_over"); } else { L_.dcp = { d: day, n: pn + 1 }; await ffc("protect"); }
     }
     const d = Math.max(1, Math.round(RK * (1 - 1 / (1 + Math.pow(10, (rl - rw) / 400)))));
-    W_.rt = rw + d; peak(W_); if (!prot) { L_.rt = Math.max(0, rl - d); L_.rl = (L_.rl | 0) + 1; if ((r.q && r.q[lid]) || (hb[lid] && hb[lid].q)) lqAdd(L_, m, now); } W_.rw = (W_.rw | 0) + 1;   // lqAdd：負けた側が結果の画面を見ないまま閉じていた時に、あとでランクを引くための控え
+    W_.rt = rw + d; peak(W_); if (!prot) { L_.rt = guarded ? rl : Math.max(0, rl - d); L_.rl = (L_.rl | 0) + 1; if ((r.q && r.q[lid]) || (hb[lid] && hb[lid].q)) lqAdd(L_, m, now); } W_.rw = (W_.rw | 0) + 1;   // lqAdd：負けた側が結果の画面を見ないまま閉じていた時に、あとでランクを引くための控え
     await cwWin(st, W_, now);
     { const lb = await lbGet(st, "lb:" + seaN(now)); for (const x of [a, o]) lb[x.id] = [x.rt, x.nm || "", x.ch || "", x.rw | 0, x.rl | 0]; lbTrim(lb); lbDirty(st); }
     await susNote(st, day, W_, L_, fpn + 1, now);
-    r.w = wid; r.d = d; if (prot) r.p = lid; r.y = y; r.e = now; await recordResult(st, k, r);   // y・e：決まった道と時刻（あとから「なぜ負けになったか」を記録で答えられるように）
+    r.w = wid; r.l = lid; r.d = d; r.loss = prot || guarded ? 0 : -d; if (prot) r.p = lid; r.y = y; r.e = now; await recordResult(st, k, r);   // y・e：決まった道と時刻（あとから「なぜ負けになったか」を記録で答えられるように）
     await st.put("a:" + o.id, o); await st.put("a:" + a.id, a);
-    return J({ ...view(a, now, CC), d: wid === a.id ? d : prot ? 0 : -d, prot, why: ffWhy(y) });
+    return J({ ...view(a, now, CC), d: singlesDelta(r, a.id), prot, why: ffWhy(y) });
   }
   if (action === "rate") {
     const m = String(b.m || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 24), op = String(b.op || "").slice(0, 20); let win = !!b.win;
@@ -3483,10 +3537,15 @@ await dropReq(a.clq, t.id);
       if (!last || now - last.t > 10800) return J({ err: "match" }, 400);
       if (last.cs || await st.get("rf:" + m) || await st.get("rd:" + m))
         return J({ ...view(a, now, CC), d: 0 });
+      const soloKey = "rsDone:" + a.id + ":" + m;
+      const prev = await st.get(soloKey);
+      if (prev) return J({ ...view(a, now, CC), d: prev.d });
       const sk = "rs:" + day + ":" + a.id, sn = (await st.get(sk)) | 0;
       if (sn >= 15) { await st.put("a:" + a.id, a); return J({ ...view(a, now, CC), d: 0, cap: 1 }); }
       const my = a.rt || RT0, e = 1 / (1 + Math.pow(10, (RT0 - my) / 400));
       let d = Math.round((RK / 2) * ((win ? 1 : 0) - e)); if (win && d < 1) d = 1; if (!win && d > -1) d = -1;
+      if (useProtection(a, "s", last.t, protectFrom) && !win) d = 0;
+      await st.put(soloKey, { d, t: now });
       a.rt = Math.max(0, my + d); peak(a); if (win) a.rw = (a.rw | 0) + 1; else a.rl = (a.rl | 0) + 1;
       if (win) await clWk(st, a, now);   // 自分の申告だけの勝ちは、クラン戦の勝ち数には入れない（相手の確認が無いので、試合をせずに勝ち数を足せてしまう）。週の勝ち数の表示には入れる
       await st.put(sk, sn + 1);
@@ -3497,22 +3556,22 @@ await dropReq(a.clq, t.id);
     if (m.length < 8 || !op || op === a.id) return J({ err: "bad" }, 400);
     const rfx = await st.get("rf:" + m);
     if (rfx && !((rfx.a === a.id && rfx.op === op) || (rfx.a === op && rfx.op === a.id))) return J({ err: "match" }, 400);
-    if (rfx && (rfx.w || rfx.v)) return J({ ...view(a, now, CC), ...(rfx.w ? { d: rfx.w === a.id ? rfx.d : rfx.p === a.id ? 0 : -rfx.d } : {}) });   // 途中抜けでもう決着した試合は、二重に数えない（決まった結果は返す）
-    { let dn = RMD.get(m); if (!dn && m.length >= 8) { try { dn = await st.get("rd:" + m); } catch (e) {} } if (dn) return J({ ...view(a, now, CC), d: dn.w === a.id ? dn.d : dn.l === a.id ? -dn.d : 0 }); }   // もう決まった試合：決まった結果をそのまま返す（二重に数えない）。サーバーが入れかわっても、ストレージに残した結果で返す
+    if (rfx && (rfx.w || rfx.v)) return J({ ...view(a, now, CC), ...(rfx.w ? { d: singlesDelta(rfx, a.id) } : {}) });   // 途中抜けでもう決着した試合は、二重に数えない（決まった結果は返す）
+    { let dn = RMD.get(m); if (!dn && m.length >= 8) { try { dn = await st.get("rd:" + m); } catch (e) {} } if (dn) return J({ ...view(a, now, CC), d: singlesDelta(dn, a.id) }); }   // もう決まった試合：決まった結果をそのまま返す（二重に数えない）。サーバーが入れかわっても、ストレージに残した結果で返す
     const mk = "rm:" + m, r = await st.get(mk);
     const pending = r && now - r.t <= 900;
     if (pending && !((r.id === a.id && r.op === op) || (r.id === op && r.op === a.id))) return J({ err: "match" }, 400);
     const match = rfx || (pending ? r : await singlesPair(st, a.id, op, now));
     if (!match) return J({ err: "match" }, 400);
-    const cs = !!match.cs;
+    const cs = !!match.cs, started = match.started ?? match.t;
     if (!pending) {
-      await st.put(mk, { id: a.id, op, win, cs, reported: typeof b.win === "boolean", t: now }); await st.put("a:" + a.id, a);
+      await st.put(mk, { id: a.id, op, win, cs, started, reported: typeof b.win === "boolean", t: now }); await st.put("a:" + a.id, a);
       // 先に送った側（ふつうは部屋を作った側）は、前は「待ち」だけ返されて、22秒後の聞き直しまでレートの増減が結果画面に出なかった。
       // 相手の結果はふつう1秒以内に届くので、ここで4秒まで待ち、決まったらその結果を返す（a は古くなるので読み直す。ここから先は a を書かない）
       for (let i = 0; i < 8; i++) {
         await new Promise(r2 => setTimeout(r2, 500));
         const dn = RMD.get(m);
-        if (dn) { const a2 = (await st.get("a:" + a.id)) || a; return J({ ...view(a2, now, CC), d: dn.w === a.id ? dn.d : dn.l === a.id ? -dn.d : 0 }); }
+        if (dn) { const a2 = (await st.get("a:" + a.id)) || a; return J({ ...view(a2, now, CC), d: singlesDelta(dn, a.id) }); }
       }
       return J({ ...view(a, now, CC), wait: 1 });
     }
@@ -3553,19 +3612,22 @@ await dropReq(a.clq, t.id);
     const o = await st.get("a:" + op); if (!o) return J({ err: "no op" }, 404);
     season(o, now);
     const pk = "rw:" + day + ":" + (win ? a.id + ">" + op : op + ">" + a.id), pn = (await st.get(pk)) | 0;   // 同じ人が同じ相手に勝った回数（勝ったり負けたりの連戦は何回でも動く）
-    let d = 0;
+    let d = 0, loss = 0;
     if (!cs && pn < PAIR_MAX) {
       const W_ = win ? a : o, L_ = win ? o : a, rw = W_.rt || RT0, rl = L_.rt || RT0;
       d = Math.max(1, Math.round(RK * (1 - 1 / (1 + Math.pow(10, (rl - rw) / 400)))));
-      W_.rt = rw + d; peak(W_); L_.rt = Math.max(0, rl - d); W_.rw = (W_.rw | 0) + 1; L_.rl = (L_.rl | 0) + 1;
+      useProtection(W_, "s", started, protectFrom);
+      loss = useProtection(L_, "s", started, protectFrom) ? 0 : -d;
+      W_.rt = rw + d; peak(W_); L_.rt = Math.max(0, rl + loss); W_.rw = (W_.rw | 0) + 1; L_.rl = (L_.rl | 0) + 1;
       await cwWin(st, W_, now);
       await st.put(pk, pn + 1); await susNote(st, day, W_, L_, pn + 1, now);
       { const lb = await lbGet(st, "lb:" + seaN(now)); for (const x of [a, o]) lb[x.id] = [x.rt, x.nm || "", x.ch || "", x.rw | 0, x.rl | 0]; lbTrim(lb); lbDirty(st); }
     }
     await st.delete(mk);
     if (RMD.size > 4000) { for (const [k, v] of RMD) if (now - v.t > 900) RMD.delete(k); }
-    RMD.set(m, { t: now, w: win ? a.id : op, l: win ? op : a.id, d });   // 決まった結果をしばらく覚えておく（先に送って待っていた側が、あとで聞き直した時に返す）
-    await recordResult(st, "rd:" + m, { t: now, cs, both: !!both, w: win ? a.id : op, l: win ? op : a.id, d });
+    const result = { t: now, cs, both: !!both, w: win ? a.id : op, l: win ? op : a.id, d, loss };
+    RMD.set(m, result);   // 決まった結果をしばらく覚えておく（先に送って待っていた側が、あとで聞き直した時に返す）
+    await recordResult(st, "rd:" + m, result);
     try { await st.delete("hs:" + m); } catch (e) {}   // サーバーが入れかわっても返せるように、ストレージにも残す
     await st.put("a:" + o.id, o); await st.put("a:" + a.id, a);
     if (confirmed && (Xmas.active(now) || env.SS_TEST_NOW === "1")) {
@@ -3573,7 +3635,7 @@ await dropReq(a.clq, t.id);
       if (!await reloadAccount()) return J({ err: "auth" }, 401);
     }
     if (both) await lunchRated(st, m, a.id, now, [win ? a.id : op, win ? op : a.id]);
-    return J({ ...view(a, now, CC), d: win ? d : -d, cap: !cs && pn >= PAIR_MAX ? 1 : 0 });
+    return J({ ...view(a, now, CC), d: singlesDelta(result, a.id), cap: !cs && pn >= PAIR_MAX ? 1 : 0 });
   }
   if (action === "lb" && b.k === "p") {
     const pl = (await st.get("lbp:" + seaN(now))) || {}, all = Object.entries(pl).sort((p, q) => q[1][0] - p[1][0]);
