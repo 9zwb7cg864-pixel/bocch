@@ -3,11 +3,13 @@
 // 結果が決まったら、すぐ次の相手を探せる。実際の受け口（ssAcct）を通す。
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ssAcct } from "./ss_acct.js";
+import * as M0 from "./ss_acct.js";
 
 let seq = 0;
+let rsN = 0;
 async function fixture() {
   const rows = new Map();
+  let mod = M0;   // restart()：サーバーの入れかわり（メモリだけ空になり、ストレージは残る）
   let tail = Promise.resolve(), now = Math.floor(Date.parse("2026-12-19T23:00:00+09:00") / 1000) + (seq++) * 7200;
   const storage = {
     async get(k) { return structuredClone(rows.get(k)); },
@@ -26,7 +28,7 @@ async function fixture() {
   };
   const post = async (action, data) => {
     const req = new Request("https://local.invalid/", { method: "POST", body: JSON.stringify(data), headers: { "X-CC": "JP" } });
-    const res = await ssAcct({ ctx: { storage }, env: {} }, req, {}, action, now);
+    const res = await mod.ssAcct({ ctx: { storage }, env: {} }, req, {}, action, now);
     const j = await res.json(); j._s = res.status; return j;
   };
   const user = async () => {
@@ -34,7 +36,7 @@ async function fixture() {
     const api = (action, data) => post(action, { id, sec, ...data });
     return { id, api, sq: (data = {}) => api("sq", { v: 2, ...data }), hb: (m, s) => post("rhb", { m, id, sec, s, sv: 1, q: 1 }) };
   };
-  return { user, post, rows, tick: s => { now += s; } };
+  return { user, post, rows, tick: s => { now += s; }, restart: async () => { mod = await import("./ss_acct.js?restart=" + (++rsN)); } };
 }
 const mid = () => "sqg" + Math.random().toString(36).slice(2, 12);
 // 2人を組ませる（先に並んだ a が受け取る側、b が部屋を作る側）
@@ -139,6 +141,72 @@ test("途中抜け（rff）で決まった時も、すぐ次の相手を探せ�
   assert.ok("w" in await c.sq());
   const j = await a.sq();
   assert.ok(j.m, JSON.stringify(j));
+});
+
+// 途中抜け（rff）で b の負けに決まった試合を作る
+async function ffDone(f, a, b, m) {
+  await pair(a, b);
+  await b.api("rstart", { m, op: a.id, q: 1 }); await a.api("rstart", { m, op: b.id, q: 1 });
+  for (let i = 1; i <= 3; i++) { f.tick(4); await a.hb(m, [i, 0]); await b.hb(m, [0, i]); }
+  for (let t = 0; t < 14; t += 4) { f.tick(4); await a.hb(m, [3, 0]); }   // b が切れた
+  const d = await a.api("rff", { m, sc: [3, 0], sv: 1 });
+  assert.ok(d.d > 0, JSON.stringify(d));
+}
+
+test("途中抜け（rff）で決まった後に、その試合の鍵つきの合図や始めの登録が遅れて届いても、対戦中に戻さない", async () => {
+  const f = await f0(), a = await f.user(), b = await f.user(), c = await f.user(), e = await f.user(), m = mid();
+  await ffDone(f, a, b, m);
+  f.tick(1); await a.hb(m, [3, 0]); await b.hb(m, [0, 3]);              // 遅れて届いた合図（古いタブから続く合図も同じ）
+  await a.api("rstart", { m, op: b.id, q: 1 }); await b.api("rstart", { m, op: a.id, q: 1 });   // 送り直しの登録が遅れて届いた
+  assert.ok("w" in await c.sq());
+  const j = await a.sq();
+  assert.ok(j.m, "a は次の相手と組める " + JSON.stringify(j));
+  assert.equal((await c.sq()).m.code, j.m.code);
+  assert.ok("w" in await e.sq());
+  const k = await b.sq();
+  assert.ok(k.m, "b も次の相手と組める " + JSON.stringify(k));
+  assert.equal((await e.sq()).m.code, k.m.code);
+});
+
+test("サーバーが入れかわった後（メモリが空）も、途中抜けで決まった試合の合図・登録では対戦中にしない", async () => {
+  const f = await f0(), a = await f.user(), b = await f.user(), m = mid();
+  await ffDone(f, a, b, m);
+  await f.restart();
+  const c = await f.user();
+  f.tick(1); await a.hb(m, [3, 0]); await a.api("rstart", { m, op: b.id, q: 1 });
+  assert.ok("w" in await c.sq());
+  const j = await a.sq();
+  assert.ok(j.m, JSON.stringify(j));
+  assert.equal((await c.sq()).m.code, j.m.code);
+});
+
+test("サーバーが入れかわった後も、結果（rate）で決まった試合の合図では対戦中にしない", async () => {
+  const f = await f0(), a = await f.user(), b = await f.user(), m = mid();
+  await pair(a, b);
+  await b.api("rstart", { m, op: a.id, q: 1 }); await a.api("rstart", { m, op: b.id, q: 1 });
+  for (let i = 1; i <= 3; i++) { f.tick(4); await a.hb(m, [i, 0]); await b.hb(m, [0, i]); }
+  const ra = a.api("rate", { m, op: b.id, win: true });
+  await new Promise(r => setTimeout(r, 30));
+  await b.api("rate", { m, op: a.id, win: false }); await ra;
+  await f.restart();
+  const c = await f.user();
+  f.tick(1); await a.hb(m, [11, 3]);
+  assert.ok("w" in await c.sq());
+  const j = await a.sq();
+  assert.ok(j.m, JSON.stringify(j));
+});
+
+test("サーバーが入れかわった後も、続いている試合は合図で対戦中に戻る（決まっていない試合は今までどおり守る）", async () => {
+  const f = await f0(), a = await f.user(), b = await f.user(), m = mid();
+  await pair(a, b);
+  await b.api("rstart", { m, op: a.id, q: 1 }); await a.api("rstart", { m, op: b.id, q: 1 });
+  for (let i = 1; i <= 2; i++) { f.tick(4); await a.hb(m, [i, 0]); await b.hb(m, [0, i]); }
+  await f.restart();
+  const c = await f.user();
+  f.tick(4); await a.hb(m, [3, 0]);
+  assert.ok("w" in await c.sq());
+  const j = await a.sq();
+  assert.ok("w" in j && !j.m, "対戦中は組まない " + JSON.stringify(j));
 });
 
 const f0 = fixture;
