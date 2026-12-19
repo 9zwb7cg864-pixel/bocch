@@ -275,7 +275,7 @@ const TURNC = {};
 const FQ_MOVE_END = Date.parse("2026-12-25T00:00:00+09:00") / 1000;   // 分ける前（12/18）の申請・さそいを ss-v1-acct から引き取るのはこの時まで
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
-const SRV_VER = "12/19-rel1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/19-cgu2";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -365,6 +365,80 @@ function dflPlan(pr, L, done) {   // done：前に引いた時刻（それまで
 }
 // 持ち主がサーバーの中身を減らした・控えに戻した時は、端末ごとの top（送った中でいちばん進んだ中身）を消す（古い top のせいで、その後の進みが足されなくなるのを防ぐ）
 async function dlTopClear(st, id) { const m = await st.list({ prefix: "dl:" + id + ":", limit: 200 }); for (const [k, v] of m) if (v && v.top) { delete v.top; await st.put(k, v); } }
+// ---- 衣装ガチャの取り消し（持ち主の道具 ocgu、12/19）----
+// 押しまちがいで引いた1回を取り消す：その回で新しく入った衣装を外し、払ったジェムを戻す。かぶりで足されたコインも引く。
+// cgUndoPlan：何を外して何を戻すかを決めるだけ（書きこまない）。t＝アカウント、T＝引いた時刻、rec＝その回の結果の控え（cgrq）、le＝記録（lg）のその回、pre＝引く前に預かっていたプロフィール（無ければ null）
+function cgUndoPlan(t, T, rec, le, pre) {
+  const cosL = (t.glog || []).filter(g => g && g.kind === "cos"), hit = cosL.filter(g => g.t === T);
+  if (hit.length !== 1) return { err: "nopull", pulls: cosL.slice(-5) };
+  const g = hit[0];
+  if (g.u) return { err: "done" };   // もう取り消してある
+  if (g.tk) return { err: "tk" };   // 10連券で引いた回は扱わない（ジェムで引いた回だけ）
+  if (cosL.some(x => x.t > T && !x.u)) return { err: "later" };   // 後に引いた回がある：天井までの回数とかぶりの判定がずれるので、新しい回から順に取り消す
+  const got = rec && Array.isArray(rec.got) ? rec.got.filter(x => Array.isArray(x) && typeof x[0] === "string") : null;
+  const fresh = got ? [...new Set(got.filter(x => !x[2]).map(x => x[0]))] : le && Array.isArray(le.add) ? le.add.filter(x => typeof x === "string" && x.startsWith("cos:")).map(x => x.slice(4)) : null;
+  if (!fresh) return { err: "norec" };   // その回で何が出たかの控えが無い
+  const rm = fresh.filter(k => (t.cos || []).includes(k));   // サーバーの持ち物から外す衣装（その回で新しく入った物）
+  // 引く前から端末で持っていた衣装（コインで買った物。サーバーは知らない）は、端末の持ち物からは外さない。その分は端末がかぶりのコインを足しているので、コインを引く
+  const po = pre && pre.cos && pre.cos.own && typeof pre.cos.own === "object" ? pre.cos.own : null;
+  const keep = po ? rm.filter(k => po[k]) : [], rmP = rm.filter(k => !keep.includes(k));
+  const n = g.n === 10 ? 10 : 1, diff = le && Array.isArray(le.gem) ? (le.gem[0] | 0) - (le.gem[1] | 0) : 0;
+  const cost = diff > 0 && diff <= COSGA.c1 * 10 ? diff : COSGA.c1 * n;   // 払ったジェム（記録の増減。無ければ今の値段）
+  const coin = got ? got.reduce((s, x) => s + (x[2] || keep.includes(x[0]) ? COSGA.dupe[x[1]] || 0 : 0), 0) : 0;   // かぶりで足されたコイン
+  const cgp = got && !got.some(x => x[1] === "SR") ? Math.max(0, (t.cgp | 0) - n) : null;   // 天井までの回数：スーパーレアが出ていない回は、引いた数だけ戻す（出た回は、前の回数が分からないのでそのまま）
+  const gc = got ? got.reduce((s, x) => s + (COSGA.dupe[x[1]] || 0), 0) : 0;   // 保存の使える分に足してあった、かぶりのコインの分
+  return { t: T, n, ch: g.ch || "", got, rm, rmP, keep, cost, coin, cgp, gc, pre: po ? 1 : 0 };
+}
+// cgUndoApply：決めた内容で t を書きかえる（呼ぶ側が保存する）。返り値＝変わった所。pv＝上書き前のプロフィールの控え（プロフィールを変えた時だけ）
+function cgUndoApply(t, pl, now, nogem, why) {
+  const out = { gem: [t.gem | 0, t.gem | 0], cos: pl.rm, keep: pl.keep };
+  if (!nogem) { t.gem = (t.gem | 0) + pl.cost; out.gem[1] = t.gem; }
+  t.cos = (t.cos || []).filter(k => !pl.rm.includes(k));
+  if (pl.cgp != null) { out.cgp = [t.cgp | 0, pl.cgp]; t.cgp = pl.cgp; }
+  if (pl.gc && t.gd && t.gd.v === GD_V) t.gd.gc = Math.max(0, (+t.gd.gc || 0) - pl.gc);
+  const pr = lgProf(t.p);
+  if (pr) {
+    const C = pr.cos && typeof pr.cos === "object" ? pr.cos : null; let ch = false;
+    if (C && C.own && typeof C.own === "object") for (const k of pl.rmP) if (C.own[k]) { delete C.own[k]; ch = true; }
+    if (C && C.eq && typeof C.eq === "object") for (const c of Object.keys(C.eq)) if (pl.rmP.includes(C.eq[c])) { C.eq[c] = ""; ch = true; }   // 着ていたら外す
+    if (pl.coin) { const c0 = Math.max(0, pr.coin | 0), take = Math.min(c0, pl.coin); out.coin = [c0, c0 - take]; if (take) { pr.coin = c0 - take; ch = true; } }
+    if (ch) { out.pv = { p: saveFields(t.p), pt: t.pt, pd: t.pd || "", t: now }; t.p = Object.assign({}, t.p, { "ss-prof": JSON.stringify(pr) }); t.pt = now; t.pd = "srv"; }   // 本人が次に開いた時に読み込まれる
+  }
+  if (pl.rmP.length) { t.cosx = Object.assign({}, t.cosx || {}); for (const k of pl.rmP) t.cosx[k] = now; }   // 端末に残っている写しで戻らないように（cosxApply）
+  // かぶりのコインのうち、今は引けなかった分（預かりのコインが足りない。引いた後の保存がまだ届いていない端末では、コインは手元にだけある）は、後の保存で届いた時に引く（cgcApply）
+  out.owe = pl.coin - (out.coin ? out.coin[0] - out.coin[1] : 0); if (out.owe > 0) t.cgc = (t.cgc | 0) + out.owe;
+  const g = (t.glog || []).find(x => x && x.kind === "cos" && x.t === pl.t); if (g) g.u = now;   // 取り消した印（2回は取り消さない）
+  (t.adj = t.adj || []).push({ t: now, gem: nogem ? 0 : pl.cost, cgu: pl.t, cos: -pl.rm.length, coin: out.coin ? out.coin[1] - out.coin[0] : 0, owe: out.owe, why: String(why || "衣装ガチャの取り消し").slice(0, 60) }); t.adj = t.adj.slice(-20);
+  return out;
+}
+// 取り消した衣装（a.cosx＝{衣装: 取り消した時刻}）：端末の手元にはまだ残っているので、保存で届いた中身から外す（外すと返事が mg=1 になり、端末がサーバーの中身を読み込み直す）。
+// P＝これから預かる中身（{キー: 文字列}）、base＝その端末の土台（無ければ null）、bpt＝その端末が最後にサーバーとそろえた時刻。
+// 外すのは「取り消しより前からその端末にあった写し」だけ：土台にもある／土台が無い／取り消しの後にまだサーバーとそろえていない。
+// 取り消しの後にそろえた端末で、土台に無く手元にだけある物は、その後に手に入れ直した物（コインで買った等）なので残し、印を消す。サーバーでまた手に入れた物（ガチャ等）も印を消す。
+function cosxApply(a, P, base, bpt, now) {
+  const X = a.cosx; if (!X || typeof X !== "object" || !P) return false;
+  const pr = lgProf(P), C = pr && pr.cos && typeof pr.cos === "object" ? pr.cos : null, have = new Set(cosOf(a, now));
+  const bp = base ? lgProf(base) : null, bo = bp ? (bp.cos && bp.cos.own && typeof bp.cos.own === "object" ? bp.cos.own : {}) : null;
+  let ch = false;
+  for (const k of Object.keys(X)) {
+    if (have.has(k)) { delete X[k]; continue; }
+    if (!C || !C.own || typeof C.own !== "object" || !C.own[k]) continue;
+    if (bo && !bo[k] && (bpt | 0) >= (X[k] | 0)) { delete X[k]; continue; }
+    delete C.own[k]; ch = true;
+    if (C.eq && typeof C.eq === "object") for (const c of Object.keys(C.eq)) if (C.eq[c] === k) C.eq[c] = "";
+  }
+  if (!Object.keys(X).length) delete a.cosx;
+  if (ch) P["ss-prof"] = JSON.stringify(pr);
+  return ch;
+}
+// 取り消した回のかぶりのコインで、まだ引けていない分（a.cgc）を、保存で届いた中身のコインから引く（引けた分だけ a.cgc を減らす）
+function cgcApply(a, P) {
+  const d = a.cgc | 0; if (d <= 0) { if (a.cgc != null) delete a.cgc; return false; }
+  const pr = lgProf(P); if (!pr) return false;
+  const c = Math.max(0, pr.coin | 0), take = Math.min(c, d); if (!take) return false;
+  pr.coin = c - take; if (d > take) a.cgc = d - take; else delete a.cgc;
+  P["ss-prof"] = JSON.stringify(pr); return true;
+}
 // ---- ありえない増え方を止める（12/16「対策もして」：手元のデータを書きかえて、勝ち510万・Lv588 などを保存した人がいた）----
 // 保存1回で増えた分（サーバーの今の中身との差）を、アカウントごとの「使える分」までにする。使える分は時間でたまる（試合は1分に1つ。端末が何台でも同じ1人の分）。
 // 試合が使える分より多い時は、試合数を使える分までにし、勝ち・経験値・ランクのポイント・パスのポイント・コインの増えた分も同じ割合で減らす。
@@ -968,7 +1042,7 @@ async function bugList(st) { const a = [...(await slowList(st, { prefix: "bug:",
 // lg:<id> = { day, days:[日ごとの控えの日付], pw:上書き前の控えの通し番号, e:[{ t, a:受け口, ... }] }（直近 LG_MAX 件）
 // hd:<id>:<日付> = その日の最初の保存の直前の中身（LG_DAYS 日分）／ pw:<id>:<0〜4> = 別の端末・持ち主の操作で置きかわる直前の中身（5世代）
 const LG_MAX = 400, LG_DAYS = 7, LG_PW = 5;
-const LG_ACT = new Set(["lunchOpen", "credit", "vote2", "rfn", "me", "mclaim", "gauth", "aauth", "glink", "take", "save", "buy", "daily", "mission", "rank", "gacha", "cosga", "xclaim", "xshare", "bpc", "srack", "link", "iap", "adel", "olv", "ogear", "oadj", "obk", "odfl", "ogd", "oban"]);
+const LG_ACT = new Set(["lunchOpen", "credit", "vote2", "rfn", "me", "mclaim", "gauth", "aauth", "glink", "take", "save", "buy", "daily", "mission", "rank", "gacha", "cosga", "xclaim", "xshare", "bpc", "srack", "link", "iap", "adel", "olv", "ogear", "oadj", "obk", "odfl", "ogd", "oban", "ocgu"]);
 const lgProf = p => { try { const x = JSON.parse((p || {})["ss-prof"] || "null"); return x && typeof x === "object" ? x : null; } catch (e) { return null; } };
 const lgOwn = f => { const o = []; if (!f) return o; const ad = (k, x) => { if (x && x.own && typeof x.own === "object") for (const i of Object.keys(x.own)) o.push(k + ":" + i); }; ad("rk", f.rk); ad("ch", f.ch); if (f.gr && typeof f.gr === "object") for (const k of Object.keys(f.gr)) if (k !== "st") ad(k, f.gr[k]); return o; };
 const lgSum = p => { const f = lgProf(p); if (!f) return null; let fr = 0; try { const L = JSON.parse((p || {})["ss-friends"] || "[]"); fr = Array.isArray(L) ? L.length : 0; } catch (e) {} return { g: f.games | 0, w: f.wins | 0, lv: f.lv | 0, c: f.coin | 0, lp: f.lp | 0, bp: (f.bp && f.bp.p) | 0, own: lgOwn(f).length, fr }; };
@@ -1711,7 +1785,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const d0 = jstDay(now), d1 = jstDay(now - 86400), f = m => Object.entries(m || {}).map(([k, v]) => ({ k, ...v })).sort((x, y) => y.n - x.n);
     return J({ today: f(await st.get("sus:" + d0)), yday: f(await st.get("sus:" + d1)), ff: { today: (await st.get("ffs:" + d0)) || {}, yday: (await st.get("ffs:" + d1)) || {} }, sv: SRV_VER });
   }
-  if (action === "ofind" || action === "ocode" || action === "oadj" || action === "olv" || action === "odfl" || action === "ogd" || action === "oban" || action === "ogear" || action === "obk" || action === "olg" || action === "obps" || action === "odqfix" || action === "rpl" || action === "rpimg" || action === "rpst" || action === "svyl") {   // 持ち主：アカウントを名前で探す／そのアカウントの引き継ぎコードを作る（本人確認はDMで持ち主がする）
+  if (action === "ofind" || action === "ocode" || action === "oadj" || action === "olv" || action === "ocgu" || action === "odfl" || action === "ogd" || action === "oban" || action === "ogear" || action === "obk" || action === "olg" || action === "obps" || action === "odqfix" || action === "rpl" || action === "rpimg" || action === "rpst" || action === "svyl") {   // 持ち主：アカウントを名前で探す／そのアカウントの引き継ぎコードを作る（本人確認はDMで持ち主がする）
     const denied = await ownerError(b.code); if (denied) return denied;
     if (action === "oban") {   // 持ち主：アカウントを停止する { id, on: 1, why } ／ 解く { id, on: 0 }。停止の時はランキングからも外す
       const t = await st.get("a:" + String(b.id || "")); if (!t) return J({ err: "none" }, 404);
@@ -1826,6 +1900,29 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       (t.adj = t.adj || []).push({ t: now0, dfl: pl.ex, why: String(b.why || "2つのタブで増えすぎた分を引く").slice(0, 60) }); t.adj = t.adj.slice(-20);
       await st.put("a:" + t.id, t); await dlTopClear(st, t.id);
       return J({ ok: 1, id: t.id, nm: t.nm || "", n: pl.n, ex: pl.ex, before: pl.before, after: pl.after });
+    }
+    if (action === "ocgu") {   // 持ち主（12/19）：衣装ガチャの1回（押しまちがい）を取り消す { id, t: 引いた時刻（olg の glog の t）, dry: 1＝見積もりだけ, nogem: 1＝ジェムは戻さない（もう olv で戻した時）, why }
+      // その回で新しく入った衣装を外し、払ったジェムを戻す。取り消せるのは、ジェムで引いた・いちばん新しい衣装ガチャの回だけ。端末が次に開いた時に読み込まれる
+      // 使い方：olg の glog でその回の t を見る → dry:1 で見積もり（cos＝外す衣装、keep＝手元に残す衣装、cost＝戻すジェム、coin＝引くコイン）を確かめる → dry を外して実行。その後の olg の adj に記録が残る
+      const id = String(b.id || "").slice(0, 20), T = b.t | 0, t0 = await st.get("a:" + id); if (!t0) return J({ err: "none" }, 404);
+      let rec = null, rk = "", start;   // その回の結果の控え（cgrq:<id>:<番号>）を時刻で探す
+      for (let g = 0; g < 50 && !rec; g++) { const m = await st.list({ prefix: "cgrq:" + id + ":", startAfter: start, limit: 200 }); for (const [k, v] of m) { if (v && (v.t | 0) === T) { rec = v; rk = k; } start = k; } if (m.size < 200) break; }
+      const le = (((await st.get("lg:" + id)) || {}).e || []).find(e => e && e.a === "cosga" && e.t === T) || null;
+      const hd = await st.get("hd:" + id + ":" + jstDay(T)), pre = hd && hd.p && (hd.pt | 0) > 0 && (hd.pt | 0) < T ? lgProf(hd.p) : null;   // その日の控え。引く前に預かった中身（pt が引いた時刻より前）の時だけ使う。引いた後の保存の中身だと、引いた衣装を「前から持っていた」と見てしまう
+      const pl0 = cgUndoPlan(t0, T, rec, le, pre); if (pl0.err) return J(pl0, pl0.err === "nopull" || pl0.err === "norec" ? 404 : 409);
+      if (b.dry) return J({ ok: 1, dry: 1, id, nm: t0.nm || "", gem: t0.gem | 0, cost: pl0.cost, nogem: b.nogem ? 1 : 0, cos: pl0.rm, keep: pl0.keep, coin: pl0.coin, coinNow: Math.min(pl0.coin, Math.max(0, (lgProf(t0.p) || {}).coin | 0)), cgp: pl0.cgp == null ? null : [t0.cgp | 0, pl0.cgp], got: pl0.got, pre: pl0.pre, rec: rec ? 1 : 0 });
+      const r = await st.transaction(async tx => {   // 読み直してから書く（本人の保存やガチャと重なっても、片方の書きこみを消さない）
+        const t = await tx.get("a:" + id); if (!t) return { s: 404, j: { err: "none" } };
+        const pl = cgUndoPlan(t, T, rk ? await tx.get(rk) : null, le, pre); if (pl.err) return { s: 409, j: pl };
+        const out = cgUndoApply(t, pl, now, !!b.nogem, b.why);
+        if (out.pv) await tx.put("pv:" + id, out.pv);
+        if (rk) { const v = await tx.get(rk); if (v) { v.u = now; await tx.put(rk, v); } }   // 同じ番号の送り直しが来ても、もう渡さない
+        await tx.put("a:" + id, t);
+        return { out, t };
+      });
+      if (r.s) return J(r.j, r.s);
+      if (r.out.pv) await dlTopClear(st, id);
+      return J({ ok: 1, id, nm: r.t.nm || "", gem: r.out.gem, cos: r.out.cos, keep: r.out.keep, coin: r.out.coin || null, owe: r.out.owe, cgp: r.out.cgp || null });
     }
     if (action === "olv") {   // 持ち主：レベルを直す・ジェムを送る（データが消えた人への埋め合わせ）。本人が次に開いたときに読み込まれる
       const t = await st.get("a:" + String(b.id || "")); if (!t) return J({ err: "none" }, 404);
@@ -2525,6 +2622,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       if (p3) {
         Xmas.reconcileCoins(a, p3, p, base);
         try { await gdApply(st, a, p3, now); } catch (e) {}   // ありえない増え方を止める（12/16）
+        if (a.cosx || a.cgc) { try { cosxApply(a, p3, base, bpt, now); cgcApply(a, p3); } catch (e) {} }   // 持ち主が取り消した衣装ガチャ（12/19）：衣装を戻さない・かぶりのコインの残りを引く
         if (a.p && a.pd !== dv) await st.put("pv:" + a.id, { p: a.p, pt: a.pt, pd: a.pd || "", t: now });   // 別の端末の保存と合わせる時は、1つ前を残す（戻せるように）
         try { const pr = JSON.parse(p3["ss-prof"] || "{}"), fid = String(pr.fid || ""); if (/^\d{8}$/.test(fid) && a.fidx !== fid) { await st.put("fx:" + fid, a.id); a.fidx = fid; } } catch (e) {}
         a.p = p3; a.pt = now; a.pd = dv; await st.put("a:" + a.id, a);
@@ -2549,6 +2647,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     if (a.p?.["ss-prof"] && !p["ss-prof"]) p["ss-prof"] = a.p["ss-prof"];
     let mg = { p, older: 0 }; try { mg = ssMerge(a.p, p); if (JSON.stringify(mg.p).length > 32000) mg = { p, older: 0 }; } catch (e) { mg = { p, older: 0 }; }   // 根絶の第1段階：古い保存でも進みは減らさない
     try { if (mg.p === p) mg = { p: Object.assign({}, p), older: mg.older }; Xmas.reconcileCoins(a, mg.p, p, null); await gdApply(st, a, mg.p, now); } catch (e) {}   // ありえない増え方を止める（12/16）
+    if (a.cosx || a.cgc) { try { if (mg.p === p) mg = { p: Object.assign({}, p), older: mg.older }; cosxApply(a, mg.p, null, bpt, now); cgcApply(a, mg.p); } catch (e) {} }   // 持ち主が取り消した衣装ガチャ（12/19）。土台が無い保存では、手元に残っている写しをいつも外す
     if (mg.older) { try { const fk = "mgs:" + jstDay(now), f = (await st.get(fk)) || {}; f.older = (f.older | 0) + 1; await st.put(fk, f); } catch (e) {} }   // 古い保存が来て守った回数（日ごと）
     a.p = mg.p; a.pt = now; a.pd = dv; await st.put("a:" + a.id, a); const nz = v => { try { return JSON.stringify(JSON.parse(v)); } catch (e) { return v; } };   // 書き方のちがい（空白など）は同じとみなす
     return J({ ok: 1, pt: now, mg: Object.keys(mg.p).some(k => mg.p[k] !== p[k] && nz(mg.p[k]) !== nz(p[k])) ? 1 : 0 });   // pd：どの端末が保存したか（自分の保存を読み込み直さないため）
@@ -3215,7 +3314,7 @@ await dropReq(a.clq, t.id);
       const cur = await tx.get(accountKey);
       if (!signedIn(cur, hh)) return { s: 401, j: { err: "auth" } };
       if (cur.ban) return { s: 403, j: { err: "ban" } };
-      if (rk) { const done = await tx.get(rk); if (done) return { a: cur, got: done.got }; }
+      if (rk) { const done = await tx.get(rk); if (done) return done.u ? { s: 409, j: { err: "undone" } } : { a: cur, got: done.got }; }   // u：持ち主が取り消した回（ocgu）。送り直しが来ても渡さず、新しくも引かない
       if (useTk) { if (!Xmas.consumeCostumeTen(cur)) return { s: 402, j: { err: "tk" } }; }
       else { const cost = COSGA.c1 * n; if ((cur.gem | 0) < cost) return { s: 402, j: { err: "gem", need: cost - (cur.gem | 0) } }; cur.gem -= cost; }
       const rnd01 = () => crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296;
