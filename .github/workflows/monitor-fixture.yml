@@ -2,7 +2,7 @@ name: Isolated monitor check
 on:
   push:
     branches: ['codex/monitor-cloud-check-1219']
-    paths: ['monitor/**', '.github/workflows/monitor-fixture.yml']
+    paths: ['monitor/**', 'monitor-checks/**', '.github/workflows/monitor-fixture.yml']
 permissions:
   contents: read
 jobs:
@@ -13,11 +13,27 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: b53978d19efd2f4aeeeb30bd7bc9d2f0544890b4
+          path: fixture-reader
+          sparse-checkout: relay/report_read.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - run: |
           set -eo pipefail
           node --version
           node --test monitor/poll.test.mjs
           npm install --prefix monitor --ignore-scripts --no-save --no-fund --no-audit miniflare@5.20261216.0 esbuild@0.28.2
+          NODE_PATH="$PWD/monitor/node_modules" node monitor-checks/recovery.cjs 2>&1 | tee /tmp/recovery.log
+          grep -F '"event":"alert"' /tmp/recovery.log | grep -F '"failures":2'
+          grep -F '"event":"recovered"' /tmp/recovery.log | grep -F '"count":1'
+          grep -F '"reason":"overflow"' /tmp/recovery.log
+          grep -F 'PASS: outage, replay, recovery, overflow' /tmp/recovery.log
+      - name: Check a real five-minute interval
+        if: ${{ !endsWith(github.event.head_commit.message, '[quick]') }}
+        run: |
+          set -eo pipefail
           node monitor/cloud-test.cjs | tee /tmp/fixture-results.log
           grep -F 'PASS: three scheduled events, two fixture reads' /tmp/fixture-results.log
           grep -F '"event":"new"' /tmp/fixture-results.log | grep -F '"count":1'
