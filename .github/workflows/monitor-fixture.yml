@@ -1,0 +1,20 @@
+name: Isolated monitor check
+on:
+  push:
+    branches: ['codex/monitor-cloud-check-1219']
+    paths: ['monitor/**', '.github/workflows/monitor-fixture.yml']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: |
+          node --version
+          node --test monitor/poll.test.mjs
+          npm install --prefix monitor --ignore-scripts --no-save --no-fund --no-audit miniflare@5.20261216.0 esbuild@0.28.2
+          node monitor/cloud-test.cjs
