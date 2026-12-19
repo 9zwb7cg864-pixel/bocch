@@ -1,4 +1,4 @@
-import { reportReadKey } from "./report_read.mjs";
+import { reportReadKey, recentReports } from "./report_read.mjs";
 import {business, ingest} from "./business.js";
 import { titleIndex } from "./titles.js";
 import * as Xmas from "./xmas.js";
@@ -1575,6 +1575,10 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     if (status === 401) await new Promise(r => setTimeout(r, 300));
     if (status !== 200) return T("auth\n", status);
     const hr = Math.max(0.1, Math.min(72, +u.searchParams.get("h") || 1.1)), since = now - hr * 3600;
+    if (u.searchParams.get("view") === "recent") {
+      const data = await recentReports(st, now, hr, u.searchParams.get("text") === "1");
+      return new Response(JSON.stringify(data), { headers: { ...h, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } });
+    }
     const all = await bugList(st), nw = all.filter(r => r.t >= since);
     const fmt = r => { let i = {}; try { i = JSON.parse(r.inf || "{}"); } catch (e) {} return "- " + new Date(r.t * 1000 + 9 * 3600e3).toISOString().slice(5, 16).replace("T", " ") + " ［" + (r.nm || "名前なし") + "］ " + (i.pc ? "PC" : "スマホ") + "・" + (i.lang || "") + (r.img ? "・スクショあり" : "") + "\n  " + String(r.txt || "").replace(/\s+/g, " ").slice(0, 300); };
     return T("直近" + hr + "時間の新しい報告：" + nw.length + "件／まだ対応していない報告：" + all.filter(r => r.s !== "done").length + "件\n" + nw.map(fmt).join("\n") + "\n");
