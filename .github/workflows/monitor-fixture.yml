@@ -8,13 +8,17 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 9
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
       - run: |
+          set -eo pipefail
           node --version
           node --test monitor/poll.test.mjs
           npm install --prefix monitor --ignore-scripts --no-save --no-fund --no-audit miniflare@5.20261216.0 esbuild@0.28.2
-          node monitor/cloud-test.cjs
+          node monitor/cloud-test.cjs | tee /tmp/fixture-results.log
+          grep -F 'PASS: three scheduled events, two fixture reads' /tmp/fixture-results.log
+          grep -F '"event":"new"' /tmp/fixture-results.log | grep -F '"count":1'
+          grep -F '"event":"ok"' /tmp/fixture-results.log | grep -F '"count":0'
