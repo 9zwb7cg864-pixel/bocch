@@ -1903,6 +1903,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     }
     if (action === "ocgu") {   // 持ち主（12/19）：衣装ガチャの1回（押しまちがい）を取り消す { id, t: 引いた時刻（olg の glog の t）, dry: 1＝見積もりだけ, nogem: 1＝ジェムは戻さない（もう olv で戻した時）, why }
       // その回で新しく入った衣装を外し、払ったジェムを戻す。取り消せるのは、ジェムで引いた・いちばん新しい衣装ガチャの回だけ。端末が次に開いた時に読み込まれる
+      // 使い方：olg の glog でその回の t を見る → dry:1 で見積もり（cos＝外す衣装、keep＝手元に残す衣装、cost＝戻すジェム、coin＝引くコイン）を確かめる → dry を外して実行。その後の olg の adj に記録が残る
       const id = String(b.id || "").slice(0, 20), T = b.t | 0, t0 = await st.get("a:" + id); if (!t0) return J({ err: "none" }, 404);
       let rec = null, rk = "", start;   // その回の結果の控え（cgrq:<id>:<番号>）を時刻で探す
       for (let g = 0; g < 50 && !rec; g++) { const m = await st.list({ prefix: "cgrq:" + id + ":", startAfter: start, limit: 200 }); for (const [k, v] of m) { if (v && (v.t | 0) === T) { rec = v; rk = k; } start = k; } if (m.size < 200) break; }
