@@ -34,7 +34,7 @@ import { checkPass, digest } from "./security.js";
 // フレンドの受信箱（bocch-v1-in-…）だけは30日保存する（12時間だと、開かない人に申請が届かない）
 // since は all / 90s / 15m / 3h / UNIX秒。
 import { DurableObject } from "cloudflare:workers";
-import { ssAcct, isAppRequest, SS_PLINK, SS_SEA_PL, SEA_CC, isoNote, MAIL_OWNH } from "./ss_acct.js";
+import { ssAcct, ssTournamentAlarm, isAppRequest, SS_PLINK, SS_SEA_PL, SEA_CC, isoNote, MAIL_OWNH } from "./ss_acct.js";
 
 const KEEP_SEC = 12 * 3600;     // 保存期間
 const KEEP_IN = 30 * 86400;     // フレンドの受信箱の保存期間
@@ -1002,7 +1002,8 @@ export class Topic extends DurableObject {
   async alarm() {
     isoNote("alarm");
     const name = await this.ctx.storage.get("name");
-    if (!name || this.players(null) > 0) return;
+    if (!name) return ssTournamentAlarm(this.ctx.storage, Math.floor(Date.now() / 1000));
+    if (this.players(null) > 0) return;
     const live = this.env.TOPIC.get(this.env.TOPIC.idFromName("bocch-v1-live"));
     await live.fetch(new Request("https://relay/bocch-v1-live", { method: "POST", body: JSON.stringify({ t: "end", room: name.slice(9), why: "gone" }) }));
   }

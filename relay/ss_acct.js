@@ -1,3 +1,4 @@
+import { tournament, tournamentAlarm } from "./tournament.js";
 import {business, ingest} from "./business.js";
 import { titleIndex } from "./titles.js";
 import * as Xmas from "./xmas.js";
@@ -275,7 +276,7 @@ const TURNC = {};
 const FQ_MOVE_END = Date.parse("2026-12-25T00:00:00+09:00") / 1000;   // 分ける前（12/18）の申請・さそいを ss-v1-acct から引き取るのはこの時まで
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
-const SRV_VER = "12/19-rel1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/19-tn1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -1225,6 +1226,13 @@ export function isoNote(tag) {
 function isoSince(t0, t1) {   // t0 より後・t1 より前に始まったほかの処理の数（入れ物ごと）
   const o = {}; for (let k = 0; k < 8192 && k < ISO.i; k++) { const n = (ISO.i - 1 - k) & 8191, t = ISO.T[n]; if (t <= t0) break; if (t < t1) o[ISO.G[n]] = (o[ISO.G[n]] | 0) + 1; } return o;
 }
+const tnDeps = () => ({
+  profile: lgProf, beats: RHB, bad: ngBad, day: jstDay, base: RT0, season,
+  random: n => rnd(n, ID_A), hash: sha
+});
+export const ssTournamentAlarm = (st, now) => tournamentAlarm(st, now, tnDeps());
+const tnRoom = m => /^tn[a-z0-9]{9}$/.test(String(m || "").replace(/[^A-Za-z0-9]/g, ""));
+
 export async function ssAcct(obj, req, h, action, now) {
   const M = monOf(obj), t0 = Date.now(), me = ++M.RUNN; let ok = 0, err = "";
   try {   // 前の処理が始まってから2秒以上だれも始まらなかった時は、その間に走っていた処理を残す（サーバー全体が止まっていた手がかり）
@@ -1600,6 +1608,15 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   const txt = pre ? pre.t : await req.text();
   if (txt.length > (action === "save" ? 70000 : action === "rhput" || action === "pres_in" ? 1300000 : action === "rpt" ? 140000 : 40000)) return J({ err: "too large" }, 413);   // pres_in は最大3万人分（1人約20文字）   // rhput はバトル履歴（50試合を縮めたもの）   // 保存は土台（bs）も一緒に来るので大きめ
   let b; if (pre && pre.b !== undefined) b = pre.b; else try { b = JSON.parse(txt || "{}"); } catch (e) { return J({ err: "bad" }, 400); }
+  if (action === "otnlog" || (action === "tnstop" && b?.code)) {
+    const denied = await ownerError(b?.code);
+    if (denied) return denied;
+    return J(await tournament(st, action, b, null, true, now, tnDeps()));
+  }
+  // 大会の部屋は成績や報酬の経路に入れない。合図も本人確認必須。
+  if (tnRoom(b?.m) && (["rstart","rff","rate","lunchStart","lunchPlay","lunchEnd","xmstart","xmplay","xmfinish"].includes(action) ||
+      (action === "rhb" && (typeof b.sec !== "string" || !b.sec)))) return J({ err: "match" }, 400);
+  if (tnRoom(b?.code) && ["rate2","dqff"].includes(action)) return J({ err: "match" }, 400);
   if (action === "ping") return J({ ok: 1 });   // 試合が止まっている間、ゲームが「自分はつながっているか」を確かめる（とぎれた側を決めるため）。何も読み書きしない
   if (action === "xstats") {
     const status = await obj.passStatus(req);
@@ -2263,14 +2280,26 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     return J({ id: (await st.get("s:" + String(b.sub || ""))) || "" });
   }
 
+  const tn = ["tnmk","tnls","tnget","tnjoin","tnleave","tnready","tnres","tnfix","tnstop"].includes(action);
+  if (tn && (!b || typeof b !== "object")) return J({ err: "bad" }, 400);
+  const official = action === "tnmk" && !!b.off;
+  if (official) {
+    const denied = await ownerError(b.code);
+    if (denied) return denied;
+  }
   // ここから下は本人（id と sec が合う）だけ
   const hh = await sha(String(b.sec || ""));   // 鍵の計算を先にする（アカウントを読んだ後に待ちが入ると、その間に別の処理が書いたレートなどを古い中身で上書きしてしまう）
-  const accountKey = "a:" + String(b.id || "").slice(0, 20);
+  const accountKey = "a:" + String((tn && b.aid) || b.id || "").slice(0, 20);
   let a = await st.get(accountKey);
   // 外部の返事を待つ間に購入・連携解除・削除があり得る。保存前に本人確認もやり直す。
   const reloadAccount = async () => { a = await st.get(accountKey); return signedIn(a, hh); };
   // 旧アプリの adel は auth を削除成功として扱う。アカウントがない場合も端末のデータを残す。
   if (!signedIn(a, hh)) { await new Promise(r => setTimeout(r, 300)); return J({ err: action === "adel" ? "verify" : "auth" }, 401); }
+  if (tn) {
+    if (a.ban) return J({ err: "ban" }, 403);
+    const result = await tournament(st, action, b, a, official, now, { ...tnDeps(), valid: x => signedIn(x, hh) });
+    return J(result, result.err ? 409 : 200);
+  }
   if (a.ban && BAN_NO.has(action)) return J({ err: "ban" }, 403);   // 停止したアカウント（持ち主の oban）：保存・ランダム対戦のレート・ごほうびの受け取り・ガチャを受け付けない（読み込み・購入・アカウント削除はできる）
   const put = async () => { await st.put("a:" + a.id, a); return J(view(a, now, CC)); };
   const day = jstDay(now);
