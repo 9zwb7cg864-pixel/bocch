@@ -274,8 +274,9 @@ export { MAIL_OWNH };
 const TURNC = {};
 const FQ_MOVE_END = Date.parse("2026-12-25T00:00:00+09:00") / 1000;   // 分ける前（12/18）の申請・さそいを ss-v1-acct から引き取るのはこの時まで
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
+const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = await st.get("rd:" + m); } catch (e) {} } return dn || null; };   // 結果（rate）で決まった試合か（メモリ → ストレージ。rd: は消さないので古い試合も分かる）
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
-const SRV_VER = "12/19-rel1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/19-sq4";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -283,6 +284,13 @@ const ffWhy = y => { const s = String(y || ""); return /gap|stopped|nohb/.test(s
 const RHB = new Map();   // 対戦中の合図：試合の番号 → { アカウント: { t: 最後に届いた時刻, g: 途切れに気づいた時刻 } }（メモリだけ）
 const SQ_FAR_WAIT = 6;   // 国がちがう人と組むまでに待つ秒数
 const SQ = new Map(), SQM = new Map(), SQT = new Map();   // シングルスのランダムマッチの列：待っている人、決まった組み合わせ、待ち始めた時刻（メモリだけ）
+// 同じ人を2つの試合に組まない（12/19）：前は組まれた後も「組まれた」を覚えず、別のタブ・古い版の2本目の探す流れ・すぐの探し直しで、試合中の人がまた別の人と組まれていた。
+// SQB＝組まれた時刻（6秒は別の人と組まない。「やめる」だけでは解除しない）。SQP＝対戦中（試合の始めの登録・本人の鍵つきの合図の時刻。15秒は組まない。結果が決まったら消す）
+const SQB = new Map(), SQP = new Map(), SQE = new Map();   // SQE：結果が決まった試合（番号 → 時刻）。後から届く合図・始めの登録で「対戦中」の印を付け直さない（12/19）
+let SQEt = 0;
+const sqBusy = (id, now) => { const t = SQB.get(id); if (t && now - t < 6) return true; const p = SQP.get(id); return !!p && now - p.t <= 15; };
+const sqPlay = (id, m, now) => { if (SQP.size > 4000) { for (const [k, v] of SQP) if (now - v.t > 60) SQP.delete(k); } SQP.set(id, { m, t: now }); SQ.delete(id); SQT.delete(id); };
+const sqDone = (m, ids, now) => { for (const id of ids) { const p = SQP.get(id); if (p && p.m === m) SQP.delete(id); } if (now - SQEt > 60) { SQEt = now; for (const [k, t] of SQE) if (now - t > 3600) SQE.delete(k); } SQE.set(m, now); };
 const DQ = new Map(), DQM = new Map();   // ダブルスのランダムマッチ：待っている人と、決まった組み合わせ（メモリだけ）   // オンライン表示・預かりの有無（メモリだけ）
 const jstDay = now => new Date(now * 1000 + 9 * 3600e3).toISOString().slice(0, 10);
 // Xキャンペーンのコード（アカウントごとに決まる）
@@ -1629,11 +1637,15 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     // 本人確認（12/13）：前は合図にだれの鍵も付いていなくて、にせの合図（相手の番号で「画面を離れている」や、にせの点数）を送ると、負けている側が勝ちにできた。
     // 新しい版は鍵（sec）を付けて送る。鍵つきの合図が一度でも来た人については、鍵なしの合図は使わない。古い版（鍵なし）の合図は、その人が新しい版になるまでは受け取る
     const sec = typeof b.sec === "string" ? b.sec.slice(0, 80) : "", x0 = h[id];
-    if (sec && (!x0 || x0.au !== sec)) { const ac = await st.get("a:" + id), hh = await sha(sec); if (!ac || (ac.sh !== hh && !(ac.shs || []).includes(hh))) return J({ err: "auth" }, 401); }
+    if (sec && (!x0 || x0.au !== sec)) { const known = SQE.has(m) || RMD.has(m), [ac, fr, fd] = await Promise.all([st.get("a:" + id), known ? null : st.get("rf:" + m).catch(() => null), known ? null : st.get("rd:" + m).catch(() => null)]), hh = await sha(sec); if (!ac || (ac.sh !== hh && !(ac.shs || []).includes(hh))) return J({ err: "auth" }, 401);
+      if ((fr && (fr.w || fr.v)) || fd) SQE.set(m, now);   // もう決まった試合か（サーバーが入れかわってメモリが空でも、記録で分かる）。本人の鍵を確かめる時（その試合で最初の合図）だけ読む
+      // 「試合を始めた」登録（rstart）が届いていない側から、本人の鍵つきの合図が来た（12/19）：この人も本当にこの試合にいた証拠なので、登録の続き（b）を埋める。
+      // 前は、片方の rstart だけが（通信の失敗などで）届かないと、途中で相手が切れても申し出（rff）が「試合が無い」になり、9-0 で勝っていた側のレートが動かなかった
+      if (!x0 && !known && !fd) { try { const rk = "rf:" + m, rf = fr; if (rf && !rf.b && !rf.w && !rf.v && rf.op === id && rf.a !== id && now - rf.t <= 3600) { rf.b = id; rf.t = now; await st.put(rk, rf); } } catch (e) {} } }   // rf: は上で読んだもの（読み直さない）
     if (!sec && x0 && x0.au) return J({ ok: 1 });
     h._t = now; const x = h[id] || (Object.keys(h).length <= 4 ? (h[id] = { t: now, g: 0 }) : null);   // ダブルスは4人
-    if (x && sec) x.au = sec;
-    if (x) { if (now - x.t > 11) x.g = now; x.t = now; if (Array.isArray(b.s) && b.s.length === 2) { x.s = [Math.max(0, Math.min(99, b.s[0] | 0)), Math.max(0, Math.min(99, b.s[1] | 0))]; x.sv = b.sv ? 1 : 0; } const aw = +b.aw || 0; if (aw >= 8000) x.aw = { t: now, d: Math.min(600000, aw) }; if (b.q) x.q = 1; }   // q：あとでランクを引く仕組み（lqa）を知っている版   // aw：画面を離れている／画面が止まっている時間（ミリ秒）。8秒以上なら「いなかった」と記録する
+    if (x && sec) { x.au = sec; if (!RMD.has(m) && !SQE.has(m)) sqPlay(id, m, now); }   // 本人の鍵つきの合図＝対戦中（12/19。鍵なしは、ほかの人が送れるので使わない）
+    if (x) { if (now - x.t > 11) x.g = now; x.t = now; if (Array.isArray(b.s) && b.s.length === 2) { x.s = [Math.max(0, Math.min(99, b.s[0] | 0)), Math.max(0, Math.min(99, b.s[1] | 0))]; x.sv = b.sv ? 1 : 0; } const aw = +b.aw || 0; if (aw >= 8000) x.aw = { t: now, d: Math.min(600000, aw) }; if (b.q) x.q = 1; if (b.fin && sec) x.fin = now; }   // q：あとでランクを引く仕組み（lqa）を知っている版   // aw：画面を離れている／画面が止まっている時間（ミリ秒）。8秒以上なら「いなかった」と記録する
     // 点数が変わった時と、離れていたと分かった時だけ、ストレージにも残す（12/13）：前はメモリだけで、サーバーの入れかえ（公開のたび）で消え、
     // 片方だけ結果が届いた試合や、両方が「勝った」と送った試合のレートが決まらなかった。レートの決め方（rate）だけが使う。途中抜け（rff）は今までどおりメモリだけ
     // 12/18：前は1点ごと（両方の人の合図のたびに）書いていて、混む時間はこれがいちばん多い書き込みだった。書くのは、最初・離れていたと分かった時・どちらかが9点以上（終わり近く）、
@@ -2953,12 +2965,13 @@ await dropReq(a.clq, t.id);
     if ((b.v | 0) < 2) return J({ err: "old" }, 426);   // 対戦中の合図と点数を送らない古い版は、新しい版と当てない（古い版どうしは今までの方法で当たる）
     for (const [k, v] of SQM) if (now - v.t > 60) SQM.delete(k);
     for (const [k, v] of SQT) if (now - v.t > 40) SQT.delete(k);
-    const got = SQM.get(a.id); if (got) { SQM.delete(a.id); return J({ m: { code: got.code, host: got.host } }); }
+    const got = SQM.get(a.id); if (got) { SQM.delete(a.id); SQB.set(a.id, now); return J({ m: { code: got.code, host: got.host } }); }
+    if (sqBusy(a.id, now)) { SQ.delete(a.id); return J({ w: SQ.size }); }   // 組まれた直後・対戦中の人は、列に並べず組まない（探している画面のまま待つ）
     for (const [k, v] of SQ) if (now - v.t > 8) SQ.delete(k);
     const t0 = (SQT.get(a.id) || {}).t0 || now; SQT.set(a.id, { t0, t: now });
     const me = { id: a.id, rt: a.rt || RT0, t: now, t0, cc: CC }; SQ.set(a.id, me);
     const cand = [];
-    for (const v of SQ.values()) { if (v.id === a.id) continue; if (now - v.t > 5) continue;   // 5秒より前から問い合わせの無い人（1.8秒おきに来るはず）は、もういない見込み：組ませない（12/13。前は8秒残っていて、いない人と組まれると20秒待たされた）
+    for (const v of SQ.values()) { if (v.id === a.id || sqBusy(v.id, now)) continue; if (now - v.t > 5) continue;   // 5秒より前から問い合わせの無い人（1.8秒おきに来るはず）は、もういない見込み：組ませない（12/13。前は8秒残っていて、いない人と組まれると20秒待たされた）
       const w = Math.max(now - me.t0, now - v.t0), d = Math.abs(v.rt - me.rt); if (w < 12 && d > 120 + 80 * w) continue;
       const far = me.cc && v.cc && me.cc !== v.cc ? 1 : 0; if (far && w < SQ_FAR_WAIT) continue; cand.push([d, v, w, far]); }
     cand.sort((x, y) => x[3] - y[3] || x[0] - y[0]);
@@ -2966,6 +2979,8 @@ await dropReq(a.clq, t.id);
     if (best) {
       const o = best[1], code = "s" + rnd(9, ID_A).toLowerCase();
       SQ.delete(a.id); SQ.delete(o.id); SQT.delete(a.id); SQT.delete(o.id);
+      if (SQB.size > 4000) { for (const [k, t] of SQB) if (now - t > 60) SQB.delete(k); }
+      SQB.set(a.id, now); SQB.set(o.id, now);
       SQM.set(o.id, { code, host: 0, t: now });
       return J({ m: { code, host: 1 } });
     }
@@ -3286,16 +3301,27 @@ await dropReq(a.clq, t.id);
   if (action === "rstart") {
     const m = String(b.m || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 24), op = String(b.op || "").slice(0, 20);
     if (m.length < 8 || !op || op === a.id) return J({ err: "bad" }, 400);
+    if (await rdGet(st, m)) { SQE.set(m, now); return J({ ok: 1, done: 1 }); }   // もう結果で決まった試合（12/19）：登録を作り直さない（決まった後に片方だけで登録し直し、途中抜けの申し出で結果を変えられないように）。対戦中の印も付けない
     const k = "rf:" + m; let r = await st.get(k), ch = false;
     if (!r) { r = { a: a.id, op, t: now }; ch = true; }
     else if (r.a === op && r.op === a.id && !r.b) { r.b = a.id; r.t = now; ch = true; }
     if (b.q && (r.a === a.id || r.b === a.id) && !(r.q && r.q[a.id])) { r.q = r.q || {}; r.q[a.id] = 1; ch = true; }   // q：あとでランクを引く仕組み（lqa）を知っている版（合図が1回も届く前に抜けた時のため、ここでも覚える）
     if (ch) await st.put(k, r);
+    if ((r.a === a.id || r.b === a.id) && !r.w && !r.v && !RMD.has(m) && !SQE.has(m)) {
+      sqPlay(a.id, m, now);   // 結果（rate）で決まった試合は、上の rdGet（メモリ → 残した結果 rd:）で先に返している。サーバーが入れかわってメモリが空でも同じ
+    }   // 対戦が始まった：列から外し、この試合の間は別の人と組まない（12/19）
     return J({ ok: 1 });
   }
   if (action === "rff") {
     const m = String(b.m || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 24), k = "rf:" + m, r = await st.get(k);
-    if (!r || !r.b || (r.a !== a.id && r.b !== a.id) || now - r.t > 3600) return J({ err: "no" }, 404);
+    if (!r || now - r.t > 3600) return J({ err: "no" }, 404);
+    { const dn = await rdGet(st, m); if (dn) { if (dn.w !== a.id && dn.l !== a.id) return J({ err: "no" }, 404); return J({ ...view(a, now, CC), d: dn.w === a.id ? dn.d : -dn.d }); } }   // もう結果（rate）で決まった試合（12/19）：申し出で決め直さず、決まった結果を返す
+    if (!r.b) {   // 片方の「試合を始めた」登録が届いていない（12/19）：届いていない側の、本人の鍵つきの合図がこの試合に来ていれば、2人で試合をしていた証拠として登録を埋める
+      const h0 = RHB.get(m) || {}, miss = r.a === a.id ? r.op : r.op === a.id ? a.id : "", hv = miss ? h0[miss] : null;
+      if (!hv || !hv.au) return J({ err: "no" }, 404);
+      r.b = miss; await st.put(k, r);
+    }
+    if (r.a !== a.id && r.b !== a.id) return J({ err: "no" }, 404);
     if (r.v) return J({ ...view(a, now, CC), void: 1 });
     if (r.w) return J({ ...view(a, now, CC), d: r.w === a.id ? r.d : r.p === a.id ? 0 : -r.d, prot: r.p === a.id ? 1 : 0, cap: r.d ? 0 : 1, why: ffWhy(r.y) });
     // どちらが抜けたかは、申し出の早さではなく「サーバーへの合図（rhb、5秒おき）が途切れていたか」で決める。
@@ -3331,6 +3357,16 @@ await dropReq(a.clq, t.id);
     // 相手の合図が止まっていても、申し出た人も少し前まで止まっていた時（両方とも途切れた）は、すぐには決めない。16秒待っても相手が戻らなければ相手の負け、戻ってくれば点数で決める
     const stCut = stale(hb[oid]) && (!gap(hb[a.id]) || (!!r.c && r.c.id === a.id && now - r.c.t >= 16));
     const opCut = !done && (stCut || opAway || opGap || (!hb[oid] && hb[a.id] && r.c && r.c.id === a.id && now - r.c.t >= 16));   // 相手の合図が止まっている／16秒待っても相手の記録だけ無い（相手がもう結果を送っていれば、切ったとはみなさない）
+    // 合図が止まった側が、止まる前の合図でリードしていた／試合の終わりの合図（fin）を送っていた（12/19）：試合を最後まで終えて、結果（rate）がまだ届いていないだけかもしれない。
+    // 前はすぐ「止まった側の負け」に決めていて、11-6 で勝った画面の人が、結果が数秒遅れて届くと「抜けた判定」で負けになっていた。最初の申し出から15秒までは結果を待つ。
+    // 結果が届けば、上の「相手がもう結果を送っていた」の決め方になる。15秒たっても届かなければ、今までどおり止まった側の負け（わざと切って負けを消す手はふさいだまま）
+    if (opCut && !opAway && hb[oid] && (stale(hb[oid]) || opGap)) {
+      const ho = hb[oid], hs = Array.isArray(ho.s) ? ho.s : null, ahead = (!!ho.fin && now - ho.fin <= 60) || (!!hs && hs[0] > hs[1]);
+      if (ahead && (!r.c || r.c.id === a.id)) {
+        if (!r.c) { r.c = { id: a.id, t: now }; await st.put(k, r); await ffc("wait_lead"); }   // 何回待ったか（日ごと、1試合1回）
+        if (now - r.c.t < 15) return J({ wait: 1 });
+      }
+    }
     if (rq !== null) { if (!rq) { wid = oid; lid = a.id; } y = rq ? "done_win" : "done_lose"; await ffc(y); await st.delete("rm:" + m); }
     else if (!opCut && (meAway || meGap)) { wid = oid; lid = a.id; y = meAway ? "lose_away" : "lose_gap"; await ffc(y); }
     else if (!opCut) {
@@ -3339,7 +3375,7 @@ await dropReq(a.clq, t.id);
       // 両方の点数がある時は、点の合計が少ない方（＝切れる前の、両方が認めている所）。合計が同じで中身が違えば、試合を先に届けた側（ふつうは部屋を作った側＝点数の正）
       const va = sOf(a.id), vo = sOf(oid), ma = va ? { my: va.s[0], op: va.s[1], sv: va.sv } : null, mo = vo ? { my: vo.s[1], op: vo.s[0], sv: vo.sv ? 0 : 1 } : null;
       const sc = ma && mo ? (ma.my + ma.op < mo.my + mo.op ? ma : ma.my + ma.op > mo.my + mo.op ? mo : r.a === a.id ? ma : mo) : ma || mo;
-      if (!sc) { r.v = 1; await st.put(k, r); await ffc("void_noinfo"); return J({ ...view(a, now, CC), void: 1 }); }   // 点数がどこにも無い（まず起きない）
+      if (!sc) { r.v = 1; await st.put(k, r); sqDone(m, [r.a, r.b], now); await ffc("void_noinfo"); return J({ ...view(a, now, CC), void: 1 }); }   // 点数がどこにも無い（まず起きない）
       const aw = sc.my > sc.op || (sc.my === sc.op && sc.sv);
       if (!aw) { wid = oid; lid = a.id; } prot = 1;   // どちらが切ったか分からない時は、点数が下だった側もレートは減らさない（残った側を守る。他の対戦ゲームと同じ）
       y = sc.my === sc.op ? "score_serve" : "score"; await ffc(y);
@@ -3359,7 +3395,7 @@ await dropReq(a.clq, t.id);
     await cwWin(st, W_, now);
     { const lb = await lbGet(st, "lb:" + seaN(now)); for (const x of [a, o]) lb[x.id] = [x.rt, x.nm || "", x.ch || "", x.rw | 0, x.rl | 0]; lbTrim(lb); lbDirty(st); }
     await susNote(st, day, W_, L_, fpn + 1, now);
-    r.w = wid; r.d = d; if (prot) r.p = lid; r.y = y; r.e = now; await st.put(k, r);   // y・e：決まった道と時刻（あとから「なぜ負けになったか」を記録で答えられるように）
+    r.w = wid; r.d = d; if (prot) r.p = lid; r.y = y; r.e = now; await st.put(k, r); sqDone(m, [a.id, oid], now);   // y・e：決まった道と時刻（あとから「なぜ負けになったか」を記録で答えられるように）
     await st.put("a:" + o.id, o); await st.put("a:" + a.id, a);
     return J({ ...view(a, now, CC), d: wid === a.id ? d : prot ? 0 : -d, prot, why: ffWhy(y) });
   }
@@ -3447,6 +3483,7 @@ await dropReq(a.clq, t.id);
     await st.delete(mk);
     if (RMD.size > 4000) { for (const [k, v] of RMD) if (now - v.t > 900) RMD.delete(k); }
     RMD.set(m, { t: now, w: win ? a.id : op, l: win ? op : a.id, d });   // 決まった結果をしばらく覚えておく（先に送って待っていた側が、あとで聞き直した時に返す）
+    sqDone(m, [a.id, op], now);   // 結果が決まった：すぐ次の相手を探せる（12/19）
     try { await st.put("rd:" + m, { t: now, both: !!both, w: win ? a.id : op, l: win ? op : a.id, d }); await st.delete("hs:" + m); } catch (e) {}   // サーバーが入れかわっても返せるように、ストレージにも残す
     await st.put("a:" + o.id, o); await st.put("a:" + a.id, a);
     if (confirmed && (Xmas.active(now) || env.SS_TEST_NOW === "1")) {
