@@ -276,7 +276,7 @@ const FQ_MOVE_END = Date.parse("2026-12-25T00:00:00+09:00") / 1000;   // 分け�
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
 const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = await st.get("rd:" + m); } catch (e) {} } return dn || null; };   // 結果（rate）で決まった試合か（メモリ → ストレージ。rd: は消さないので古い試合も分かる）
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
-const SRV_VER = "12/20-sq5";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/20-st1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -1221,13 +1221,23 @@ const RTLOG = [];
 const monOf = obj => obj.ssMon || (obj.ssMon = { ACTS: new Map(), SLOW: [], RUN: new Map(), RUNN: 0, LASTT: 0, LASTA: "", LASTF: "", LFT: 0, tk: 0, tkMax: 0, tkI: 0 });
 // 止まりの見分け（12/18）：入れ物の中で0.25秒ごとに時計を見る。問い合わせが2秒以上来なかった間も時計が0.25秒ごとに進んでいれば「入れ物は動いていて、問い合わせが届いていない」、
 // 時計も止まっていれば「入れ物そのものが止まっていた」。60秒だれも来なければ止める（来たらまた始める）
+// サーバーが止まっていた時間の合計（12/20、ミリ秒・増えるだけ）：12/20 20:31〜20:33 に ss-v1-acct が数秒ずつ止まり（時計の間 最大5.3秒・問い合わせの空き 最大7.2秒）、
+// 端末は5秒おきに合図（rhb）を送っていたのに、届いた間が11〜12秒をこえて「合図がとぎれた／止まった」になり、通信の正常な人が切断負けになった（2-1 でリードしていた人も）。
+// 合図の間（now - x.t）から、その間にサーバーが止まっていた時間を引いて判定する。x.st＝その合図が届いた時の GT.S。
+// 数えるのは、時計（0.25秒ごと）が1秒以上止まった分だけ（同じ置き場の入れ物で1回だけ数える）。
+// 問い合わせが来なかっただけの間は数えない（時計が動いていれば、人が減った・端末の通信が切れた、とも区別できないため。Codex の指摘）
+// 止まりは端末からは起こせない（サーバーの中で測る）。ストレージの控え（hs:）には st が無いので、今までどおり引かない
+const GT = { S: 0, tk: 0, n: 0 };   // n＝動いている時計の数（どれも動いていない間は数えない）
+function gtTick(t) { if (!GT.n) return; const d = t - GT.tk; if (d <= 0) return; GT.tk = t; if (d >= 1000 && d < 600000) GT.S += d - 250; }
+export function stallNoteForTest(ms) { GT.S += ms; }
+const hbEl = (x, now) => now - x.t - (x.st != null && GT.S > x.st ? (GT.S - x.st) / 1000 : 0);   // 合図の間から、サーバーが止まっていた時間を引いたもの（秒）
 function monTick(M) {
   if (M.tkI) return;
-  M.tk = Date.now(); M.tkMax = 0;
+  M.tk = Date.now(); M.tkMax = 0; if (!GT.n) GT.tk = M.tk; GT.n++;
   M.tkI = setInterval(() => {
-    try { const t = Date.now(), d = t - M.tk; M.tk = t; if (d > M.tkMax) M.tkMax = d;
+    try { const t = Date.now(), d = t - M.tk; M.tk = t; if (d > M.tkMax) M.tkMax = d; gtTick(t);
       if (d >= 1500) { M.SLOW.push({ t: Math.floor(t / 1000), tick: d }); if (M.SLOW.length > 600) M.SLOW.splice(0, M.SLOW.length - 600); }
-      if (t - M.LASTT > 60000) { clearInterval(M.tkI); M.tkI = 0; } } catch (e) {}
+      if (t - M.LASTT > 60000) { clearInterval(M.tkI); M.tkI = 0; GT.n = Math.max(0, GT.n - 1); } } catch (e) {}
   }, 250);
 }
 // 同じメモリの置き場（isolate）で動いているほかの入れ物の処理（どの入れ物が何回）。止まった間にほかの入れ物が動いていたか、を見る手がかり（12/18）
@@ -1240,6 +1250,9 @@ function isoSince(t0, t1) {   // t0 より後・t1 より前に始まったほ�
 }
 export async function ssAcct(obj, req, h, action, now) {
   const M = monOf(obj), t0 = Date.now(), me = ++M.RUNN; let ok = 0, err = "";
+  try {   // 止まりの合計（GT.S）：時計がまだ止まりを数えていなくても（止まりの後、時計より先に問い合わせが動いた時）ここで数える
+    gtTick(t0);
+  } catch (e) {}
   try {   // 前の処理が始まってから2秒以上だれも始まらなかった時は、その間に走っていた処理を残す（サーバー全体が止まっていた手がかり）
     // tk＝止まった間の時計の最大の間（0.25秒前後なら入れ物は動いていた）、lf＝最後に処理が終わってから今までの時間
     if (M.LASTT && t0 - M.LASTT >= 2000) { M.SLOW.push({ t: Math.floor(t0 / 1000), gap: t0 - M.LASTT, run: [...M.RUN.values()].slice(0, 8), last: M.LASTA, fin: M.LASTF, oth: isoSince(M.LASTT, t0), tk: M.tkI ? Math.max(M.tkMax, t0 - M.tk) : -1, lf: M.LFT ? t0 - M.LFT : -1 }); if (M.SLOW.length > 600) M.SLOW.splice(0, M.SLOW.length - 600); }
@@ -1648,9 +1661,9 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       // 前は、片方の rstart だけが（通信の失敗などで）届かないと、途中で相手が切れても申し出（rff）が「試合が無い」になり、9-0 で勝っていた側のレートが動かなかった
       if (!x0 && !known && !fd) { try { const rk = "rf:" + m, rf = fr; if (rf && !rf.b && !rf.w && !rf.v && rf.op === id && rf.a !== id && now - rf.t <= 3600) { rf.b = id; rf.t = now; await st.put(rk, rf); } } catch (e) {} } }   // rf: は上で読んだもの（読み直さない）
     if (!sec && x0 && x0.au) return J({ ok: 1 });
-    h._t = now; const x = h[id] || (Object.keys(h).length <= 4 ? (h[id] = { t: now, g: 0 }) : null);   // ダブルスは4人
+    h._t = now; const x = h[id] || (Object.keys(h).length <= 4 ? (h[id] = { t: now, g: 0, st: GT.S }) : null);   // ダブルスは4人
     if (x && sec) { x.au = sec; if (!RMD.has(m) && !SQE.has(m)) sqPlay(id, m, now); }   // 本人の鍵つきの合図＝対戦中（12/19。鍵なしは、ほかの人が送れるので使わない）
-    if (x) { if (now - x.t > 11) x.g = now; x.t = now; if (Array.isArray(b.s) && b.s.length === 2) { x.s = [Math.max(0, Math.min(99, b.s[0] | 0)), Math.max(0, Math.min(99, b.s[1] | 0))]; x.sv = b.sv ? 1 : 0; } const aw = +b.aw || 0; if (aw >= 8000) x.aw = { t: now, d: Math.min(600000, aw) }; if (b.q) x.q = 1; if (b.fin && sec) x.fin = now; }   // q：あとでランクを引く仕組み（lqa）を知っている版   // aw：画面を離れている／画面が止まっている時間（ミリ秒）。8秒以上なら「いなかった」と記録する
+    if (x) { if (hbEl(x, now) > 11) x.g = now; x.t = now; x.st = GT.S; if (Array.isArray(b.s) && b.s.length === 2) { x.s = [Math.max(0, Math.min(99, b.s[0] | 0)), Math.max(0, Math.min(99, b.s[1] | 0))]; x.sv = b.sv ? 1 : 0; } const aw = +b.aw || 0; if (aw >= 8000) x.aw = { t: now, d: Math.min(600000, aw) }; if (b.q) x.q = 1; if (b.fin && sec) x.fin = now; }   // q：あとでランクを引く仕組み（lqa）を知っている版   // aw：画面を離れている／画面が止まっている時間（ミリ秒）。8秒以上なら「いなかった」と記録する
     // 点数が変わった時と、離れていたと分かった時だけ、ストレージにも残す（12/13）：前はメモリだけで、サーバーの入れかえ（公開のたび）で消え、
     // 片方だけ結果が届いた試合や、両方が「勝った」と送った試合のレートが決まらなかった。レートの決め方（rate）だけが使う。途中抜け（rff）は今までどおりメモリだけ
     // 12/18：前は1点ごと（両方の人の合図のたびに）書いていて、混む時間はこれがいちばん多い書き込みだった。書くのは、最初・離れていたと分かった時・どちらかが9点以上（終わり近く）、
@@ -3123,9 +3136,9 @@ await dropReq(a.clq, t.id);
     if (x.done) return J({ ...view(a, now, CC), done: 1, lv: x.lv ? 1 : 0, mate: x.lv && a.id === mate ? 1 : 0, d: (x.d || {})[a.id] | 0 });
     if (Object.keys(x.rp || {}).length) return J({ ...view(a, now, CC), void: 1 });   // もう結果が届き始めている試合は、ふつうの決め方に任せる
     const hb = RHB.get(rk) || {}, me = hb[a.id], hh = hb[host];
-    const meGap = !me || now - me.t > 12 || (me.g && now - me.g <= 25);   // 申し出た本人の合図が止まっていた＝本人の通信が切れていたのかもしれない
+    const meGap = !me || hbEl(me, now) > 12 || (me.g && now - me.g <= 25);   // 申し出た本人の合図が止まっていた＝本人の通信が切れていたのかもしれない
     x.lf = x.lf || { t: now, c: {} }; if (!meGap) x.lf.c[a.id] = now;
-    const cl = Object.keys(x.lf.c), hostStale = hh ? now - hh.t > 12 : null;
+    const cl = Object.keys(x.lf.c), hostStale = hh ? hbEl(hh, now) > 12 : null;
     const leave = !meGap && (hostStale === true || (hostStale === null && cl.includes(mate) && cl.some(i => x.B.includes(i)) && now - x.lf.t >= 12));
     if (!leave) { await st.put("dqx:" + rk, x); return J(now - x.lf.t >= 24 ? { ...view(a, now, CC), void: 1 } : { wait: 1 }); }
     const acc = {}; for (const i of [host, ...x.B]) { const o = i === a.id ? a : await st.get("a:" + i); if (o) { if (o !== a) season(o, now); acc[i] = o; } }
@@ -3331,12 +3344,12 @@ await dropReq(a.clq, t.id);
     if (r.w) return J({ ...view(a, now, CC), d: r.w === a.id ? r.d : r.p === a.id ? 0 : -r.d, prot: r.p === a.id ? 1 : 0, cap: r.d ? 0 : 1, why: ffWhy(r.y) });
     // どちらが抜けたかは、申し出の早さではなく「サーバーへの合図（rhb、5秒おき）が途切れていたか」で決める。
     // 回線を切った側は、その間サーバーにも合図を送れない。切られた側は送り続けている
-    const hb = RHB.get(m) || {}, stale = x => !!x && now - x.t > 12, oid = r.a === a.id ? r.b : r.a;   // 「切った」のは、いま合図が止まっている人だけ（過去の一瞬の途切れや、サーバーの入れかえで記録が消えたことでは決めない）
+    const hb = RHB.get(m) || {}, stale = x => !!x && hbEl(x, now) > 12, oid = r.a === a.id ? r.b : r.a;   // 「切った」のは、いま合図が止まっている人だけ（過去の一瞬の途切れや、サーバーの入れかえで記録が消えたことでは決めない）
     // 何が起きたかの集計（日ごと）：あとで「切っていないのに負け」が出ていないかを数字で確かめるため
     const ffc = async w => { try { const fk = "ffs:" + day, f = (await st.get(fk)) || {}; f[w] = (f[w] | 0) + 1; await st.put(fk, f); } catch (e) {} };
     // 申し出てきた人は、いまここにいる（申し出も合図として数える）。ただし、その前に合図が12秒より長く止まっていたら「途切れていた」と残す（12/13）：
     // 前は、画面を閉じて止まっていた側が戻ってすぐ申し出ると、止まっていたことが帳消しになり、点数が上なら抜けた側の勝ちになっていた
-    { const me = hb[a.id] || (hb[a.id] = { t: now, g: 0 }); if (now - me.t > 12) me.g = now; me.t = now; if (!RHB.has(m)) RHB.set(m, hb); }
+    { const me = hb[a.id] || (hb[a.id] = { t: now, g: 0, st: GT.S }); if (hbEl(me, now) > 12) me.g = now; me.t = now; me.st = GT.S; if (!RHB.has(m)) RHB.set(m, hb); }
     // 点数は「最初の申し出の時」のものを使う（12/13）：申し出の後も端末の試合が動いていて、サーブ権のある側が、動かない相手に1人で点を足せた。
     // その点数が合図で届き、「進んでいる方の点数」で決めていたので、切れた時に勝っていた側が負けになっていた。
     // r.s＝それぞれが申し出た時の点数（その人から見た [自分, 相手] とサーブ権）、r.h＝最初の申し出の時に合図に残っていた点数
