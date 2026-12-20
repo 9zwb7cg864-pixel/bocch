@@ -121,9 +121,18 @@ test("10点ごとに1箱。端数と未開封分を保ち、5箱の獲得枠だ�
   assert.equal((await b.state()).points, 1);
 });
 
+async function rankedPair(a, b) {
+  for (const u of [a, b]) {
+    await u.api("save", { p: profile(20, 5) });
+    await u.api("sq", { v: 2, bv: 1 });
+  }
+  assert.ok((await a.api("sq", { v: 2, bv: 1 })).m);
+}
+
 test("ランダムは両者の開始とレートの通常決着が必要。旧版の単独送信は従来通り", async () => {
   const { users: [a, b], start, end } = await fixture();
   const m = "matches12345";
+  await rankedPair(a, b);
   await a.api("rstart", { m, op: b.id });
   await b.api("rstart", { m, op: a.id });
   await start("rand", m);
@@ -145,6 +154,7 @@ test("ランダムは両者の開始とレートの通常決着が必要。旧�
 test("ランダムは相手が旧版（箱の開始・終了を送らない）でも、両方の結果がそろえば一度だけ加点", async () => {
   const { users: [a, b] } = await fixture();
   const m = "oldopp123456";
+  await rankedPair(a, b);
   await a.api("rstart", { m, op: b.id });
   await b.api("rstart", { m, op: a.id });
   const first = a.api("rate", { m, op: b.id, win: false });
