@@ -27,7 +27,8 @@ async function fixture() {
     return res.json();
   };
   const user = async cc => { const { id, sec } = await post("new", {}, cc); return { id, cc, sq: (data = {}) => post("sq", { id, sec, v: 2, ...data }, cc) }; };
-  return { user, tick: s => { now += s; }, leave: async (...us) => { for (const u of us) await u.sq({ x: 1 }); } };
+  const setRt = (u, rt) => { const a = rows.get("a:" + u.id); a.rt = rt; rows.set("a:" + u.id, a); };
+  return { user, setRt, tick: s => { now += s; }, leave: async (...us) => { for (const u of us) await u.sq({ x: 1 }); } };
 }
 
 test("同じ国の人どうしは、すぐ組まれる", async () => {
@@ -77,4 +78,25 @@ test("国が分からない人（印なし）は、今までどおりだれと�
   const f = await fixture(), a = await f.user(""), b = await f.user("TH");
   await a.sq();
   assert.ok((await b.sq()).m);
+});
+
+test("ランク戦：レートが1200離れた人とは、すぐには組まれない。待つほど広がり、25秒たてば誰とでも組まれる", async () => {
+  const f = await fixture(), a = await f.user("JP"), b = await f.user("JP");
+  f.setRt(a, 800); f.setRt(b, 2000);
+  assert.ok("w" in await a.sq());
+  assert.ok("w" in await b.sq());
+  for (let i = 0; i < 4; i++) { f.tick(5); assert.ok("w" in await a.sq(), "25秒までは組まれない"); assert.ok("w" in await b.sq()); }
+  f.tick(5); const j = await a.sq();
+  assert.ok(j.m, "25秒で組まれる");
+  assert.equal((await b.sq()).m.code, j.m.code);
+});
+
+test("ランク戦：レート差200なら、2秒待てば組まれる", async () => {
+  const f = await fixture(), a = await f.user("JP"), b = await f.user("JP");
+  f.setRt(a, 1000); f.setRt(b, 1200);
+  assert.ok("w" in await a.sq());
+  assert.ok("w" in await b.sq());
+  f.tick(2); const j = await a.sq();
+  assert.ok(j.m, "差200は2秒で組まれる");
+  assert.equal((await b.sq()).m.code, j.m.code);
 });
