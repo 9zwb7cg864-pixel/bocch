@@ -66,6 +66,7 @@ async function game(size = 2, versions = Array(size).fill(1)) {
   for (const id of ids) r.live[id] = { until: 60000 };
   async function check(expected, state = r) {
     const result = await settle(state);
+    for (const id of ids) assert.equal(result[id].m, state.m);
     assert.deepEqual(ids.map(id => result[id].d), expected);
     assert.deepEqual(await settle(state, { win: 1 - state.verdict.win }), result);
     assert.deepEqual(ids.map(id => rate(id) - 1000), expected);

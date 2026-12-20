@@ -101,10 +101,12 @@ test("止まった側がリードしていた時は、最初の申し出から15
   const j = await b.api("rff", { m, sc: [5, 8], sv: 0 });
   assert.ok(j.d < 0, "b の負け（a の結果どおり）: " + JSON.stringify({ d: j.d, wait: j.wait, why: j.why }));
   assert.equal(f.rows.get("rf:" + m).y, "done_lose");
-  await ra;
+  assert.equal(j.m, m, "途中抜けの確定結果にも試合番号が付く");
+  assert.equal((await ra).m, m, "先に届いた rate の返事にも試合番号が付く");
   assert.equal(await a.rt(), ra0 - j.d, "a は勝ちの分だけ上がる");
   assert.equal(await b.rt(), rb0 + j.d);
   const again = await a.api("rate", { m, op: b.id, win: true });
+  assert.equal(again.m, m, "聞き直しても同じ試合番号を返す");
   assert.equal(again.d, -j.d, "あとから聞き直した a には決まった勝ちが返る");
 });
 
@@ -276,7 +278,11 @@ for (const route of ["rate2", "rate2_single_win", "rate2_single_lose", "dq_leave
     const l = await f.user(), mate = await f.user(), w = await f.user(), other = await f.user();
     const A = [l.id, mate.id], B = [w.id, other.id];
     f.rows.set("dqx:" + code, { t: f.now(), A, B, done: 1, rp: {}, pt: [1, 1] });
-    const result = (u, win) => u.api("rate2", { code, n: 1, win });
+    const result = async (u, win) => {
+      const j = await u.api("rate2", { code, n: 1, win });
+      assert.equal(j.m, m, "再戦の番号には r1 が付く");
+      return j;
+    };
     const leave = u => u.api("dqff", { code, n: 1 });
     const dq = route.startsWith("dq_leave");
     const s = guard ? [11, 7] : [7, 11];
