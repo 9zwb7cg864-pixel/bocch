@@ -548,3 +548,74 @@ test("ダブルスの一方のチームだけが最終点を送ればチーム�
   bothEnd(r);
   await check([16,16,-16,-16]);
 });
+
+async function endGame(t) {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const g = await sockets(), [a, b] = g.connections;
+  for (let n = 1; n <= 19; n++) {
+    const x = Math.ceil(n / 2), y = Math.floor(n / 2);
+    await g.send(a, { n, s: [x, y], sv: n % 2 });
+    await g.send(b, { n, s: [y, x], sv: 1 - n % 2 });
+  }
+  assert.deepEqual(g.state().s, [10, 9]);
+  return g;
+}
+
+async function checkEnd(g, t, finish) {
+  t.mock.timers.tick(15000);
+  await alarm(g.wake());
+  await alarm(g.wake());
+  const record = g.rows.get("refMatch:" + g.m);
+  assert.equal(record.finish, finish);
+  assert.deepEqual(record.s, finish ? [11, 9] : [10, 9]);
+  assert.deepEqual(g.ids.map(g.rate), [1016, 984]);
+  const [winner, loser] = g.ids.map(id => g.rows.get("a:" + id));
+  assert.equal(winner.rw, 1);
+  assert.equal(loser.rl, 1);
+  assert.equal(loser.dcp, undefined);
+  assert.equal(record.result[loser.id].prot, false);
+}
+
+for (const lastN of [19, 29, undefined]) test("両方終了後の架空の次の点で勝ちも保護も取れない・終了番号 " + (lastN ?? "なし"), async t => {
+  const g = await endGame(t), [a, b] = g.connections;
+  await g.send(a, { end: 1, lastN: 19 });
+  await g.send(b, { end: 1, lastN });
+  t.mock.timers.tick(1000);
+  await g.send(b, { n: 20, s: [10, 10], sv: 1 });
+  assert.deepEqual(g.state().pending, {});
+  await checkEnd(g, t, false);
+});
+
+test("再接続・終了の再送で最初の終了番号を増やせない", async t => {
+  const g = await endGame(t), [a, b] = g.connections;
+  await g.send(a, { end: 1, lastN: 19 });
+  await g.send(b, { end: 1, lastN: 19 });
+  const again = await g.connect(g.users.find(u => u.id === g.ids[1]));
+  await g.send(again, { end: 1, lastN: 20 });
+  await g.send(again, { n: 20, s: [10, 10], sv: 1 });
+  assert.equal(g.state().endN[g.ids[1]], 19);
+  assert.equal(g.state().late, undefined);
+  await checkEnd(g, t, false);
+});
+
+for (const bothLate of [false, true]) test("終了前の正しい11点目が終了通知の後に届く・" + (bothLate ? "両方遅着" : "勝者だけ遅着"), async t => {
+  const g = await endGame(t), [a, b] = g.connections;
+  const last = { n: 20, s: [9, 11], sv: 0 };
+  if (!bothLate) await g.send(b, last);
+  await g.send(a, { end: 1, lastN: 20 });
+  await g.send(b, { end: 1, lastN: 20 });
+  t.mock.timers.tick(14000);
+  await g.send(a, { n: 20, s: [11, 9], sv: 1 });
+  if (bothLate) await g.send(b, last);
+  assert.equal(g.state().verdict.finish, true);
+  await checkEnd(g, t, true);
+});
+
+test("終了後の偽の点で終了前の相手の11点目を食い違いにできない", async t => {
+  const g = await endGame(t), [a, b] = g.connections;
+  await g.send(a, { n: 20, s: [11, 9], sv: 1 });
+  await g.send(a, { end: 1, lastN: 20 });
+  await g.send(b, { end: 1, lastN: 20 });
+  await g.send(b, { n: 20, s: [10, 10], sv: 1 });
+  await checkEnd(g, t, false);
+});

@@ -13,16 +13,32 @@ export function point(r, id, { n, s, sv }) {
   if (r.verdict || side < 0 || !Array.isArray(s) || s.length !== 2 ||
       !s.every(v => Number.isInteger(v) && v >= 0 && v <= 15) ||
       n !== s[0] + s[1] || n <= r.n || n > 29 || ![0, 1].includes(sv)) return;
-  const p = r.pending[n] ||= {};
-  p[id] = side ? [s[1], s[0]] : [...s];
+  const score = side ? [s[1], s[0]] : [...s];
+  if (r.ended[id] != null) {
+    // 最初の終了通知の上限は再送・再接続でも変えない。旧版には番号がない。
+    const limit = r.endN?.[id];
+    if (limit != null && n > limit) {
+      (r.overrun ||= {})[id] = true;
+      return;
+    }
+    // 上限は端末の申告なので、遅着分だけで相手を未送信扱いにしない。
+    // 終了前の票を上書きせず、全員の一致を確かめる時だけ使う。
+    if (r.pending[n]?.[id]) return;
+    const late = (r.late ||= {});
+    (late[n] ||= {})[id] ||= score;
+  } else {
+    (r.pending[n] ||= {})[id] = score;
+  }
   const ids = r.teams.flat();
   while (!r.verdict) {
-    const votes = r.pending[r.n + 1], next = votes?.[ids[0]];
+    const k = r.n + 1;
+    const votes = { ...r.late?.[k], ...r.pending[k] }, next = votes[ids[0]];
     if (!next || !ids.every(i => votes[i]?.[0] === next[0] && votes[i][1] === next[1]) ||
         next.some((v, i) => v < r.s[i])) break;
     r.sv = next[0] > r.s[0] ? 0 : 1;
     r.s = next;
     delete r.pending[++r.n];
+    if (r.late) delete r.late[r.n];
     if (won(...next) || won(next[1], next[0])) r.verdict = { win: r.sv, finish: true };
   }
 }
@@ -61,7 +77,11 @@ export function timeout(r, now) {
     r.verdict = { win, host: missing(ids[0]) && ids.length === 4 };
   } else if (gone[0] || ids.every(i => r.ended[i] && now >= r.ended[i] + grace) ||
              now >= r.start + 10800000) {
-    r.verdict = { win: lead ? +(lead < 0) : (r.sv ?? 0), ambiguous: true };
+    const win = lead ? +(lead < 0) : (r.sv ?? 0);
+    // 終了後に上限を超えた本人には、曖昧な切断の保護を付けない。
+    const overrun = r.teams[1 - win].filter(id => r.overrun?.[id] ||
+      Object.entries(r.late || {}).some(([n, votes]) => votes[id] && !r.pending[n]));
+    r.verdict = { win, ambiguous: true, overrun };
   }
   if (!r.verdict || !Object.keys(r.pending).length) return;
 
@@ -146,8 +166,13 @@ export async function receive(obj, ws, raw) {
   if (!r.verdict) {
     // 5秒間隔の生存確認。正常な close が届いた時はその時点から15秒。
     r.live[a.id] = { key: a.key, until: now + 20000 };
-    if (b.end) r.ended[a.id] ||= now;
-    if (b.n) point(r, a.id, b);
+    if (b.end) {
+      if (r.ended[a.id] == null) {
+        r.ended[a.id] = now;
+        if (Number.isInteger(b.lastN) && b.lastN >= 0 && b.lastN <= 29)
+          (r.endN ||= {})[a.id] = b.lastN;
+      }
+    } else if (b.n) point(r, a.id, b);
     timeout(r, now);
   }
   await save(st, r);
