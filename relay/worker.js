@@ -34,7 +34,8 @@ import { checkPass, digest } from "./security.js";
 // フレンドの受信箱（bocch-v1-in-…）だけは30日保存する（12時間だと、開かない人に申請が届かない）
 // since は all / 90s / 15m / 3h / UNIX秒。
 import { DurableObject } from "cloudflare:workers";
-import { ssAcct, isAppRequest, SS_PLINK, SS_SEA_PL, SEA_CC, isoNote, MAIL_OWNH } from "./ss_acct.js";
+import * as Ref from "./referee.js";
+import { refJoin, refSettle, ssAcct, isAppRequest, SS_PLINK, SS_SEA_PL, SEA_CC, isoNote, MAIL_OWNH } from "./ss_acct.js";
 
 const KEEP_SEC = 12 * 3600;     // 保存期間
 const KEEP_IN = 30 * 86400;     // フレンドの受信箱の保存期間
@@ -98,6 +99,10 @@ export default {
     // 前はアカウントの入れ物で返していて、混む時間に入れ物が数秒止まると、ちゃんとつながっている人の ping も0.9秒で切れ、
     // 「とぎれた側の失点」の判定で、止まりに当たった側が失点にされていた（どちらがとぎれたかの判定がサーバーの止まりに左右された）
     if (topic === "ss-v1-acct" && parts[1] === "ping") return new Response('{"ok":1}', { headers: { ...cors(req), "Content-Type": "application/json", "Cache-Control": "no-store" } });
+    if (topic === "ss-v1-ref") {
+      if (!Ref.matchPattern.test(parts[1])) return new Response(null, { status: 400 });
+      return env.TOPIC.get(env.TOPIC.idFromName("ss-v1-ref:" + parts[1])).fetch(req);
+    }
     const stub = env.TOPIC.get(env.TOPIC.idFromName(fr ? "ss-v1-fr" : topic));
     return stub.fetch(req);
   },
@@ -293,6 +298,7 @@ export class Topic extends DurableObject {
     const now = Math.floor(Date.now() / 1000);
     const h = cors(req);
     // 同じメモリの置き場で動く入れ物ごとの処理の数（ss-v1-acct の止まりの手がかり。中身は数だけ。12/18）
+    if (topic === "ss-v1-ref") return Ref.upgrade(this.ctx, req, action);
     isoNote(topic === "ss-v1-acct" && req.headers.get("X-Fr") === "1" ? "ss-v1-fr" : (/^[a-z]+-v1-[a-z]+/.exec(topic || "") || ["x:" + String(topic || "").slice(0, 6)])[0]);
 
     if (topic === "ss-v1-peer") {
@@ -999,7 +1005,11 @@ export class Topic extends DurableObject {
     const name = await this.ctx.storage.get("name");
     if (name) await this.ctx.storage.setAlarm(Date.now() + 60000);
   }
+  // Durable Object 間の RPC 専用。公開の fetch からは呼べない。
+  refJoin(m, id, sec) { return refJoin(this.ctx.storage, m, id, sec); }
+  refSettle(m, s, verdict) { return refSettle(this.ctx.storage, m, s, verdict, this.env); }
   async alarm() {
+    if (await this.ctx.storage.get("ref")) return Ref.alarm(this);
     isoNote("alarm");
     const name = await this.ctx.storage.get("name");
     if (!name || this.players(null) > 0) return;
@@ -1008,7 +1018,7 @@ export class Topic extends DurableObject {
   }
 
   // 受け取ったメッセージ（ping 以外）は使わない。送信は POST で行う
-  async webSocketMessage(ws, msg) { isoNote(this.isPeer ? "ws:peer" : "ws"); if (this.isPeer) { const a = ws.deserializeAttachment() || {}; if (a.p) this.peerMsg(ws, a, msg); } }
-  async webSocketClose(ws, code) { try { ws.close(code === 1005 ? 1000 : code, "bye"); } catch (e) {} if (this.isPeer) return; await this.gone(ws); }
-  async webSocketError(ws) { try { ws.close(1011, "error"); } catch (e) {} if (this.isPeer) return; await this.gone(ws); }
+  async webSocketMessage(ws, msg) { if (ws.deserializeAttachment()?.ref) return Ref.receive(this, ws, msg); isoNote(this.isPeer ? "ws:peer" : "ws"); if (this.isPeer) { const a = ws.deserializeAttachment() || {}; if (a.p) this.peerMsg(ws, a, msg); } }
+  async webSocketClose(ws, code) { try { ws.close(code === 1005 ? 1000 : code, "bye"); } catch (e) {} if (this.isPeer) return; const a = ws.deserializeAttachment(); if (a?.ref) return Ref.leave(this.ctx, a); await this.gone(ws); }
+  async webSocketError(ws) { try { ws.close(1011, "error"); } catch (e) {} if (this.isPeer) return; const a = ws.deserializeAttachment(); if (a?.ref) return Ref.leave(this.ctx, a); await this.gone(ws); }
 }

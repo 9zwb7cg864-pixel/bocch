@@ -1,0 +1,358 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import { ssAcct, refJoin, refSettle } from "./ss_acct.js";
+
+let seq = 0;
+async function fixture() {
+  const rows = new Map();
+  let tail = Promise.resolve(), now = Math.floor(Date.parse("2026-12-19T20:00:00+09:00") / 1000) + (seq++) * 7200;
+  const storage = {
+    async get(k) { return structuredClone(rows.get(k)); },
+    async put(k, v) { rows.set(k, structuredClone(v)); },
+    async delete(k) { rows.delete(k); },
+    async list() { return new Map(); },
+    transaction(fn) {
+      const p = tail.then(async () => {
+        const before = new Map(rows);
+        try { return await fn(storage); }
+        catch (e) { rows.clear(); for (const [k, v] of before) rows.set(k, v); throw e; }
+      });
+      tail = p.catch(() => {});
+      return p;
+    }
+  };
+  const post = async (action, data) => {
+    const req = new Request("https://local.invalid/", { method: "POST", body: JSON.stringify(data) });
+    const res = await ssAcct({ ctx: { storage }, env: {} }, req, {}, action, now);
+    const j = await res.json(); j._s = res.status; return j;
+  };
+  const user = async () => {
+    const { id, sec } = await post("new", {});
+    const api = (action, data) => post(action, { id, sec, ...data });
+    return { id, sec, api, hb: (m, s, extra = {}) => post("rhb", { m, id, sec, s, sv: 1, q: 1, ...extra }), rt: async () => (await api("me", {})).rt };
+  };
+  return { storage, user, rows, post, tick: s => { now += s; }, now: () => now };
+}
+
+import { start, point, timeout, alarm, receive, leave } from "./referee.js";
+
+async function game(size = 2, versions = Array(size).fill(1)) {
+  const f = await fixture(), users = [], queue = size === 4 ? "dq" : "sq";
+  let match;
+  for (const ref of versions) {
+    const u = await f.user();
+    users.push(u);
+    match = (await u.api(queue, { v: 2, ref })).m;
+  }
+  assert.ok(match);
+  const m = match.code;
+  for (const u of users.slice(0, -1)) {
+    const { m: got } = await u.api(queue, { v: 2, ref: versions[users.indexOf(u)] });
+    assert.equal(got?.code, m);
+    assert.equal(got.ref, match.ref);
+  }
+  const join = (u, key = m) => refJoin(f.storage, key, u.id, u.sec, f.now());
+  const settle = (r, v = r.verdict) => refSettle(f.storage, r.m, r.s, v, {}, f.now());
+  const teams = f.rows.get("refRoom:" + m)?.teams;
+  const rate = id => f.rows.get("a:" + id)[size === 4 ? "drt" : "rt"] ?? 1000;
+  if (!versions.every(Boolean)) {
+    assert.ok(!match.ref && !teams);
+    return { ...f, m, users, join, rate };
+  }
+  assert.equal(match.ref, 1);
+  for (const u of users) assert.deepEqual(await join(u), teams);
+  const r = start(m, teams, 0), ids = teams.flat();
+  for (const id of ids) r.live[id] = { until: 60000 };
+  async function check(expected, state = r) {
+    const result = await settle(state);
+    assert.deepEqual(ids.map(id => result[id].d), expected);
+    assert.deepEqual(await settle(state, { win: 1 - state.verdict.win }), result);
+    assert.deepEqual(ids.map(id => rate(id) - 1000), expected);
+    for (const id of ids) assert.equal(f.rows.has("refActive:" + id), false);
+  }
+  return { ...f, m, users, r, teams, ids, check, join, settle, rate };
+}
+
+function vote(r, id, a, b, n = a + b) {
+  const left = r.teams[0].includes(id);
+  point(r, id, { n, s: left ? [a, b] : [b, a], sv: +left });
+}
+function score(r, a, b) {
+  for (const id of r.teams.flat()) vote(r, id, a, b);
+}
+function play(r, path) {
+  let [a, b] = r.s;
+  for (const ch of path) { if (ch === "A") a++; else b++; score(r, a, b); }
+}
+
+for (const [name, path, win] of [
+  ["通常", "A".repeat(11), 0], ["逆側の勝ち", "B".repeat(11), 1],
+  ["デュース12対10", "AB".repeat(10) + "AA", 0],
+  ["上限14対15", "AB".repeat(14) + "B", 1]
+]) test(name + "・再送", async () => {
+  const { r, check } = await game();
+  play(r, path);
+  assert.equal(r.n, path.length);
+  assert.equal(r.verdict.win, win);
+  await check(win ? [-16, 16] : [16, -16]);
+});
+
+for (const i of [0, 1]) test("最後の点の直後に" + (i ? "敗者" : "勝者") + "が抜ける", async () => {
+  const { r, ids, check } = await game();
+  play(r, "A".repeat(11));
+  r.live[ids[i]].until = 15000;
+  timeout(r, 30000);
+  await check([16, -16]);
+});
+
+for (const seconds of [5, 14, 30]) test("片方が" + seconds + "秒切断", async () => {
+  const { r, ids, check } = await game();
+  play(r, "AA");
+  r.live[ids[1]].until = 15000;
+  timeout(r, seconds * 1000);
+  assert.equal(!!r.verdict, seconds >= 15);
+  if (!r.verdict) { r.live[ids[1]].until = 60000; play(r, "A".repeat(9)); }
+  await check([16, -16]);
+});
+
+test("リード側が30秒切断しても減点しない", async () => {
+  const { r, ids, check } = await game();
+  play(r, "AA"); r.live[ids[0]].until = 15000;
+  timeout(r, 30000);
+  await check([0, 16]);
+});
+
+for (const n of [0, 1, 2]) test("同時切断・本日の保護済み" + n + "回", async () => {
+  const { r, ids, check, rows, now } = await game();
+  const d = new Date((now() + 32400) * 1000).toISOString().slice(0, 10);
+  rows.get("a:" + ids[1]).dcp = { d, n };
+  play(r, "ABA"); timeout(r, 60000);
+  await check([16, n === 2 ? -16 : 0]);
+});
+
+test("同点で両方切断", async () => {
+  const { r, check } = await game();
+  play(r, "AB"); timeout(r, 60000);
+  await check([0, 0]);
+});
+
+test("虚偽・飛び番・古い点・異なる報告は確定しない", async () => {
+  const { r, ids, check } = await game();
+  vote(r, ids[0], 11, 0); vote(r, ids[1], 1, 0, 2);
+  vote(r, ids[0], 1, 0); vote(r, ids[1], 0, 1);
+  vote(r, "stranger", 1, 0);
+  assert.equal(r.n, 0);
+  vote(r, ids[1], 1, 0); vote(r, ids[1], 0, 1);
+  assert.deepEqual(r.s, [1, 0]);
+  play(r, "A".repeat(10)); await check([16, -16]);
+});
+
+test("2点目が先着し休眠復帰後に1点目が届く", async () => {
+  const { r, check } = await game();
+  score(r, 2, 0); assert.equal(r.n, 0);
+  const back = structuredClone(r);
+  score(back, 1, 0); assert.equal(back.n, 2);
+  play(back, "A".repeat(9)); await check([16, -16], back);
+});
+
+test("認証・別の部屋・重複入室・再戦・古い結果", async () => {
+  const { r, users, user, join, m, rows, teams, settle, check, rate, ids } = await game();
+  assert.equal(await join(await user()), null);
+  assert.equal(await join({ ...users[0], sec: "invalid" }), null);
+  assert.equal(await join(users[0], m + "r1"), null);
+  rows.set("refRoom:s123456789", rows.get("refRoom:" + m));
+  assert.equal(await join(users[0], "s123456789"), null);
+  assert.equal((await users[0].api("sq", { v: 2, ref: 1 })).w, 0);
+  for (const action of ["rstart", "rate", "rff"]) assert.equal((await users[0].api(action, { m, op: users[1].id, win: true })).err, "ref");
+  play(r, "A".repeat(11)); await check([16, -16]);
+  assert.deepEqual(await join(users[0], m + "r1"), teams);
+  const again = start(m + "r1", teams, 0);
+  play(again, "B".repeat(11)); await settle(again);
+  const rates = ids.map(rate); assert.ok(rates[0] < 1016 && rates[1] > 984);
+  await settle(r); assert.deepEqual(ids.map(rate), rates);
+});
+
+for (const versions of [[1,0], [0,1], [0,0]]) test("旧版を含む組み合わせ " + versions, async () => {
+  const { users: [a,b], m, join, rows, now, rate } = await game(2, versions);
+  assert.equal(await join(a), null);
+  rows.set("hs:" + m, { [b.id]: { s: [8,11] } });
+  rows.set("rm:" + m, { id: b.id, op: a.id, win: true, t: now() });
+  for (let i=0;i<2;i++) assert.equal((await a.api("rate", { m, op:b.id, win:false })).d, 0);
+  assert.deepEqual([rate(a.id),rate(b.id)], [1000,1000]);
+});
+
+for (const [name, gone, expected] of [
+  ["通常", [], [16,16,-16,-16]],
+  ["1人", [2], [16,16,-16,-16]],
+  ["同じ側の2人", [2,3], [16,16,-16,-16]],
+  ["両側の2人", [1,2], [16,16,0,0]],
+  ["ホスト", [0], [-16,0,16,16]],
+  ["リード中のホスト", [0], [0,0,16,16]]
+]) test("ダブルス・" + name, async () => {
+  const { r, ids, check, users, m } = await game(4);
+  for (const action of ["rate2","dqff"]) assert.equal((await users[0].api(action, { code:m, win:true })).err,"ref");
+  play(r, name === "ホスト" ? "BB" : "AA");
+  for (const i of gone) r.live[ids[i]].until = 15000;
+  if (gone.length) timeout(r, 30000); else play(r, "A".repeat(9));
+  await check(expected);
+});
+
+// 実際の WebSocket ハンドラを通す。再起動時に引き継ぐのは storage と添付情報だけ。
+async function sockets() {
+  const g = await game(), { m, join, users, settle, ids } = g;
+  let state, next;
+  const storage = {
+    async get() { return structuredClone(state); },
+    async put(k, v) { assert.equal(k, "ref"); state = structuredClone(v); },
+    async setAlarm(t) { next = t; },
+    async getAlarm() { return next; },
+    async deleteAlarm() { next = null; }
+  };
+  const connections = [];
+  const rpc = {
+    refJoin: (key, id, sec) => join({id,sec}, key),
+    refSettle: (m,s,verdict) => settle({m,s,verdict})
+  };
+  const wake = () => ({
+    ctx: { storage, getWebSockets: () => connections },
+    env: { TOPIC: { idFromName: x => x, get: x => { assert.equal(x,"ss-v1-acct"); return rpc; } } }
+  });
+  const send = (ws, b) => receive(wake(), ws, JSON.stringify({ m, ...b }));
+  const connect = async u => {
+    let a = { ref:m, key:crypto.randomUUID() };
+    const ws = {
+      readyState:1, out:[],
+      deserializeAttachment: () => structuredClone(a),
+      serializeAttachment: v => { a = structuredClone(v); },
+      send(t) { this.out.push(JSON.parse(t)); },
+      close() { this.readyState = 3; }
+    };
+    connections.push(ws);
+    await send(ws, { id:u.id, sec:u.sec });
+    return ws;
+  };
+  for (const id of ids) await connect(users.find(u => u.id === id));
+  const finish = async () => {
+    for (let n=1;n<=11;n++) {
+      await send(connections[0], {n,s:[n,0],sv:1});
+      await send(connections[1], {n,s:[0,n],sv:0});
+    }
+    assert.ok(state.verdict.finish && next);
+  };
+  return { ...g, wake, rpc, connections, send, connect, finish, next:()=>next, state:()=>state };
+}
+
+for (const mode of ["10秒停止","保存前エラー","保存後に応答消失"]) test("アカウント側の" + mode + "・復帰と再送", async t => {
+  t.mock.timers.enable({ apis:["Date"], now: Date.now() });
+  const g = await sockets();
+  await g.finish();
+  const settle = g.rpc.refSettle;
+  let release;
+  g.rpc.refSettle = async (...args) => {
+    if (mode === "10秒停止") {
+      await new Promise(resolve => { release = resolve; });
+      return settle(...args);
+    }
+    if (mode === "保存後に応答消失") await settle(...args);
+    throw Error("unavailable");
+  };
+  const attempt = alarm(g.wake());
+  if (mode === "10秒停止") {
+    await new Promise(resolve => setImmediate(resolve));
+    t.mock.timers.tick(10000);
+    assert.deepEqual(g.ids.map(g.rate), [1000,1000]);
+    await leave(g.wake().ctx, g.connections[0].deserializeAttachment());
+    release();
+  }
+  await attempt;
+  if (mode !== "10秒停止") {
+    assert.ok(g.next() > Date.now());
+    assert.equal(g.state().result, undefined);
+    t.mock.timers.tick(3000);
+  }
+  g.rpc.refSettle = settle;
+  await alarm(g.wake());
+  await alarm(g.wake());
+  assert.equal(g.next(), null);
+  assert.deepEqual(g.connections.map(ws=>ws.out.at(-1).d), [16,-16]);
+  assert.deepEqual(g.ids.map(g.rate), [1016,984]);
+});
+
+test("休眠後の再接続・古いソケットの切断・別番号の送信", async t => {
+  t.mock.timers.enable({apis:["Date"],now:Date.now()});
+  const g = await sockets(), [a,b] = g.connections;
+  await g.send(a, {m:g.m+"r1",n:1,s:[1,0],sv:1});
+  await g.send(b, {n:1,s:[0,1],sv:0});
+  assert.equal(g.state().n,0);
+  await leave(g.wake().ctx,a.deserializeAttachment());
+  t.mock.timers.tick(14000);
+  const again = await g.connect(g.users.find(u=>u.id===g.ids[0]));
+  await leave(g.wake().ctx,a.deserializeAttachment());
+  await g.send(a,{n:1,s:[1,0],sv:1});
+  assert.equal(g.state().n,0);
+  await g.send(again,{n:1,s:[1,0],sv:1});
+  assert.equal(g.state().n,1);
+  await leave(g.wake().ctx,b.deserializeAttachment());
+  t.mock.timers.tick(15000);
+  await alarm(g.wake());
+  assert.deepEqual(g.ids.map(g.rate),[1016,984]);
+});
+
+test("4人のうち1人の点が違うと全員一致した所まで", async () => {
+  const { r,ids,check } = await game(4);
+  play(r,"AB");
+  for (const id of ids.slice(0,3)) vote(r,id,2,1);
+  vote(r,ids[3],1,2);
+  assert.deepEqual(r.s,[1,1]);
+  timeout(r,60000);
+  await check([0,0,0,0]);
+});
+
+test("旧版ダブルスのホストがリード中に切断", async () => {
+  const { users, m, rate, tick } = await game(4,[1,1,1,0]);
+  await users[0].hb(m,[5,2]); tick(14);
+  await users[2].hb(m,[2,5]);
+  for (let i=0;i<2;i++) await users[2].api("dqff",{code:m});
+  assert.deepEqual(users.map(u=>rate(u.id)),[1000,1000,1016,1016]);
+});
+
+test("旧版で両者一致の最終点を逆の申告で覆さない", async () => {
+  const { users:[a,b], m, rows, rate, now } = await game(2,[0,0]);
+  await a.hb(m,[11,8]); await b.hb(m,[8,11]);
+  rows.set("rm:" + m,{ id:b.id, op:a.id, win:true, t:now() });
+  for (let i=0;i<2;i++) assert.equal((await a.api("rate",{m,op:b.id,win:false})).d,16);
+  assert.deepEqual([rate(a.id),rate(b.id)],[1016,984]);
+});
+
+test("審判の入室がそろわない時は減点せず予約を解放", async () => {
+  const { r, ids, check } = await game();
+  delete r.live[ids[0]];
+  timeout(r,60000);
+  await check([0,0]);
+});
+
+test("4人が一致した勝ち点は逆の切断判定でも保護", async () => {
+  const { r, check } = await game(4);
+  play(r,"A".repeat(11));
+  r.verdict = { win:1, host:true };
+  await check([16,16,-16,-16]);
+});
+
+test("両方の切断通知にずれがあっても最初の通知だけで決めない", async () => {
+  const { r, ids, check } = await game();
+  play(r,"AA");
+  r.live[ids[0]] = { closed:true, until:15000 };
+  r.live[ids[1]] = { closed:true, until:15100 };
+  timeout(r,15000);
+  assert.equal(r.verdict,undefined);
+  timeout(r,15100);
+  await check([16,0]);
+});
+
+test("旧版の単独申告もリードを保護し、同じ番号は再集計しない", async () => {
+  const { users:[a], m, rate } = await game(2,[0,1]);
+  await a.hb(m,[7,4]);
+  for (const win of [false,true]) assert.equal((await a.api("rate",{m,solo:1,win})).d,0);
+  assert.equal(rate(a.id),1000);
+});
