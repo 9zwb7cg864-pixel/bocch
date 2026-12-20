@@ -104,3 +104,32 @@ test("次の日は新しい一覧で、また受け取れる", async () => {
   claimD(p, "win", 80); const j = await A.save(p);
   assert.equal(F.prof(acc.id).coin, c0 + 80); assert.ok(!j.mdup);
 });
+
+test("同じ保存でコインを使っていても、二度目の受け取りの分は引く（レビューの指摘）", async () => {
+  const { F, acc, A, Bd, pa, pb } = await twoDevices();
+  const c0 = F.prof(acc.id).coin;
+  claimD(pa, "win", 80); await A.save(pa);
+  claimD(pb, "win", 80); pb.coin -= 100; const j = await Bd.save(pb);   // iPad：同じミッションを受け取って、100コイン使った
+  assert.equal(F.prof(acc.id).coin, c0 + 80 - 100);
+  assert.deepEqual(j.mdup, { d: ["win"], w: [] });
+});
+
+test("サーバーの日付から外れた日の一覧では受け取れない（覚えた日を追い出す道をふさぐ・レビューの指摘）", async () => {
+  const { F, acc, A, Bd, pa, pb } = await twoDevices();
+  claimD(pa, "win", 80); await A.save(pa);
+  let p = A.load();
+  for (const d of ["2027-1-11", "2027-1-12", "2027-1-13", "2027-1-14"]) { p.ms = { d, list: [{ id: "win", p: 1, c: 0 }] }; claimD(p, "win", 80); await A.save(p); p = A.load(); }
+  const c1 = F.prof(acc.id).coin;
+  assert.equal(c1, pa.coin + 80, "次の日（1/11）までは受け付け、1/12 から先の一覧の受け取りは足されない");
+  claimD(pb, "win", 80); const j = await Bd.save(pb);   // 1/10 の win をもう一度
+  assert.equal(F.prof(acc.id).coin, c1);
+  assert.deepEqual(j.mdup, { d: ["win"], w: [] });
+});
+
+test("日付の変わり目：前の日の一覧で受け取った保存が0時すぎに届いても足される", async () => {
+  const { F, acc, A, pa } = await twoDevices();
+  const c0 = F.prof(acc.id).coin;
+  F.now = Date.parse("2027-01-11T00:00:30+09:00") / 1000;
+  claimD(pa, "win", 80); const j = await A.save(pa);
+  assert.equal(F.prof(acc.id).coin, c0 + 80); assert.ok(!j.mdup);
+});

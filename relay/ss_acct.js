@@ -277,7 +277,7 @@ const TURNC = {};
 const FQ_MOVE_END = Date.parse("2026-12-25T00:00:00+09:00") / 1000;   // 分ける前（12/18）の申請・さそいを ss-v1-acct から引き取るのはこの時まで
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
-const SRV_VER = "12/20-mc1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/20-mc2";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -512,14 +512,23 @@ const mcId = v => typeof v === "string" && /^[a-z0-9]{1,12}$/.test(v) ? v : null
 function mcGet(rec, k) { const e = Array.isArray(rec) ? rec.find(x => Array.isArray(x) && x[0] === k) : null; return new Set(e && Array.isArray(e[1]) ? e[1].filter(mcId) : []); }
 function mcPut(rec, k, set, keep) { const R = (Array.isArray(rec) ? rec : []).filter(x => Array.isArray(x) && x[0] !== k); if (set.size) R.push([k, [...set].slice(0, 20)]); return R.slice(-keep); }
 // a＝アカウント（a.p はまだ前のサーバーの中身）、pOut＝保存する予定の中身 {キー: 文字列}、lP・bP＝届いた保存とその土台（土台が無い時は null）
-function mcFix(a, pOut, lP, bP) {
+// 受け付ける日（週）：サーバーの時計（日本時間）で前・今・次の日（週）だけ（日付の変わり目と、端末の時計の少しのずれの分）
+const mcDs = t => { const d = new Date(t * 1000 + 9 * 3600e3); return d.getUTCFullYear() + "-" + (d.getUTCMonth() + 1) + "-" + d.getUTCDate(); };   // ゲームの jstDs と同じ形
+const mcWs = t => { const d = new Date(t * 1000 + 9 * 3600e3), w = (d.getUTCDay() + 6) % 7; return mcDs(t - w * 86400); };   // ゲームの weekKey（その週の月曜）
+function mcOk(key, k, now) { const st = key === "ms" ? 86400 : 7 * 86400, f = key === "ms" ? mcDs : mcWs; return [now - st, now, now + st].some(t => f(t) === k); }
+function mcFix(a, pOut, lP, bP, now) {
   const P_ = v => { try { const x = JSON.parse(v || "null"); return x && typeof x === "object" && !Array.isArray(x) ? x : null; } catch (e) { return null; } };
   const R = P_(pOut && pOut["ss-prof"]); if (!R) return null;
   const S = P_(a.p && a.p["ss-prof"]) || {}, L = P_(lP && lP["ss-prof"]), B = bP ? P_(bP["ss-prof"]) : null;
   const obj = v => v && typeof v === "object" && !Array.isArray(v) ? v : null;
   let dupC = 0, dupX = 0, dupP = 0, dupN = 0, chg = false; const hit = { d: [], w: [] };
-  for (const [key, dk, recK, keep] of [["ms", "d", "mcl", 4], ["wk", "w", "wcl", 3]]) {
+  for (const [key, dk, recK, keep] of [["ms", "d", "mcl", 4], ["wk", "w", "wcl", 4]]) {
     const r = obj(R[key]), k = r && mcKey(r[dk]); if (!k || !Array.isArray(r.list)) continue;
+    if (!mcOk(key, k, now)) {   // サーバーの日付から外れた日（週）の一覧：覚えていた日を追い出して受け取り直す道になるので、新しく受け取った分は足さず、覚えもしない
+      if (B && L) { const l = obj(L[key]), b = obj(B[key]); if (l && l[dk] === k && Array.isArray(l.list)) for (const m of l.list) if (m && m.c && mcId(m.id) && !(b && b[dk] === k && Array.isArray(b.list) && b.list.some(x => x && x.id === m.id && x.c))) {
+        if (key === "ms") { if (Object.hasOwn(MC_R, m.id)) { dupC += MC_R[m.id]; dupX += MC_R[m.id]; dupN++; hit.d.push(m.id); } } else { dupC += MC_WC; dupP += MC_WP; hit.w.push(m.id); } } }
+      continue;
+    }
     const had = mcGet(a[recK], k);   // サーバーが覚えている、受け取りずみ
     const s = obj(S[key]); if (s && s[dk] === k && Array.isArray(s.list)) for (const m of s.list) if (m && m.c && mcId(m.id)) had.add(m.id);   // 前のサーバーの中身にあった印（この仕組みの前に受け取った分）
     const l = obj(L && L[key]), b = obj(B && B[key]);
@@ -529,15 +538,17 @@ function mcFix(a, pOut, lP, bP) {
       if (key === "ms") { if (!Object.hasOwn(MC_R, id)) continue; dupC += MC_R[id]; dupX += MC_R[id]; dupN++; hit.d.push(id); }
       else { dupC += MC_WC; dupP += MC_WP; hit.w.push(id); }
     }
-    const now = new Set(had); for (const m of r.list) if (m && m.c && mcId(m.id)) now.add(m.id);
-    for (const m of r.list) if (m && typeof m === "object" && mcId(m.id) && now.has(m.id) && !m.c) { m.c = 1; chg = true; }   // 覚えている印を付け直す
-    a[recK] = mcPut(a[recK], k, now, keep);
+    const got = new Set(had); for (const m of r.list) if (m && m.c && mcId(m.id)) got.add(m.id);
+    for (const m of r.list) if (m && typeof m === "object" && mcId(m.id) && got.has(m.id) && !m.c) { m.c = 1; chg = true; }   // 覚えている印を付け直す
+    a[recK] = mcPut(a[recK], k, got, keep);
   }
-  if (dupC || dupX || dupP || dupN) {   // 二度目の受け取りの分を引く（この保存でサーバーの中身から増えた分まで）
-    if (dupC) R.coin = Math.max(0, Math.round(+R.coin || 0) - Math.min(dupC, Math.max(0, (+R.coin || 0) - (+S.coin || 0))));
-    if (dupX) { const t = xpTot(R.lv || 1, R.xp), d = Math.min(dupX, Math.max(0, t - xpTot(S.lv || 1, S.xp))); if (d > 0) { const [lv, xp] = xpLv(t - d); R.lv = lv; R.xp = xp; } }
-    if (dupN && R.msN != null) R.msN = Math.max(0, (R.msN | 0) - Math.min(dupN, Math.max(0, (R.msN | 0) - (S.msN | 0))));
-    const rb = obj(R.bp), sb = obj(S.bp); if (dupP && rb) rb.p = Math.max(0, (rb.p | 0) - Math.min(dupP, Math.max(0, (rb.p | 0) - (sb && sb.s === rb.s ? sb.p | 0 : 0))));
+  if (B && L && (dupC || dupX || dupP || dupN)) {   // 二度目の受け取りの分を除いて、足し合わせ（prof3）をやり直す。同じ保存でコインを使っていても、使った分はそのまま引く（純増までで止めない）
+    const back = (L.games | 0) < (B.games | 0) || xpTot(L.lv || 1, L.xp) < xpTot(B.lv || 1, B.xp), lx = !!(S.lxNo && L.lxNo !== B.lxNo);   // prof3 と同じ条件（lx＝サーバーの残高・経験値にそろえた保存）
+    if (dupC && !lx) { let d = (+L.coin || 0) - (+B.coin || 0) - dupC; if (back) d = Math.max(0, d); R.coin = Math.min(+R.coin || 0, Math.max(0, Math.round((+S.coin || 0) + d))); }
+    if (dupX && !lx) { const t = xpTot(S.lv || 1, S.xp) + Math.max(0, xpTot(L.lv || 1, L.xp) - xpTot(B.lv || 1, B.xp) - dupX); if (t < xpTot(R.lv || 1, R.xp)) { const [lv, xp] = xpLv(t); R.lv = lv; R.xp = xp; } }
+    if (dupN && R.msN != null) R.msN = Math.min(R.msN | 0, (S.msN | 0) + Math.max(0, (L.msN | 0) - (B.msN | 0) - dupN));
+    const rb = obj(R.bp), sb = obj(S.bp), lb = obj(L.bp), bb = obj(B.bp);
+    if (dupP && rb && sb && lb && sb.s === rb.s && lb.s === rb.s) rb.p = Math.min(rb.p | 0, (sb.p | 0) + Math.max(0, (lb.p | 0) - (bb && bb.s === rb.s ? bb.p | 0 : 0) - dupP));
     chg = true;
   }
   if (chg) pOut["ss-prof"] = JSON.stringify(R);
@@ -2659,7 +2670,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     if (base) {
       let p3 = null; try { p3 = ssMerge3(a.p, p, base, (+b.fm | 0) >= 2, a.srGift); if (JSON.stringify(p3).length > 32000) p3 = null; } catch (e) { p3 = null; }
       if (p3) {
-        let mc = null; try { mc = mcFix(a, p3, p, base); } catch (e) { mc = null; }   // ミッションの受け取りをサーバーが覚える・二度目の受け取りの分を引く（12/20）
+        let mc = null; try { mc = mcFix(a, p3, p, base, now); } catch (e) { mc = null; }   // ミッションの受け取りをサーバーが覚える・二度目の受け取りの分を引く（12/20）
         Xmas.reconcileCoins(a, p3, p, base);
         let cut = null; try { cut = await gdApply(st, a, p3, now); } catch (e) { await gdFail(st, a, now); return J({ err: "bad" }, 400); }   // ありえない増え方を止める（12/16）。確かめの途中で止まった時は、確かめていない中身を保存しない（12/19。前はそのまま保存していた）
         if (a.p && a.pd !== dv) await st.put("pv:" + a.id, { p: a.p, pt: a.pt, pd: a.pd || "", t: now });   // 別の端末の保存と合わせる時は、1つ前を残す（戻せるように）
@@ -2685,7 +2696,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     try { const pr = JSON.parse(p["ss-prof"] || "{}"), fid = String(pr.fid || ""); if (/^\d{8}$/.test(fid) && a.fidx !== fid) { await st.put("fx:" + fid, a.id); a.fidx = fid; } } catch (e) {}   // フレンドIDからプロフィールを開けるように
     if (a.p?.["ss-prof"] && !p["ss-prof"]) p["ss-prof"] = a.p["ss-prof"];
     let mg = { p, older: 0 }; try { mg = ssMerge(a.p, p); if (JSON.stringify(mg.p).length > 32000) mg = { p, older: 0 }; } catch (e) { mg = { p, older: 0 }; }   // 根絶の第1段階：古い保存でも進みは減らさない
-    let cut = null; try { if (mg.p === p) mg = { p: Object.assign({}, p), older: mg.older }; try { mcFix(a, mg.p, p, null); } catch (e) {} Xmas.reconcileCoins(a, mg.p, p, null); cut = await gdApply(st, a, mg.p, now); } catch (e) { await gdFail(st, a, now); return J({ err: "bad" }, 400); }   // ありえない増え方を止める（12/16）。途中で止まった時は保存しない（12/19）
+    let cut = null; try { if (mg.p === p) mg = { p: Object.assign({}, p), older: mg.older }; try { mcFix(a, mg.p, p, null, now); } catch (e) {} Xmas.reconcileCoins(a, mg.p, p, null); cut = await gdApply(st, a, mg.p, now); } catch (e) { await gdFail(st, a, now); return J({ err: "bad" }, 400); }   // ありえない増え方を止める（12/16）。途中で止まった時は保存しない（12/19）
     if (mg.older) { try { const fk = "mgs:" + jstDay(now), f = (await st.get(fk)) || {}; f.older = (f.older | 0) + 1; await st.put(fk, f); } catch (e) {} }   // 古い保存が来て守った回数（日ごと）
     a.p = mg.p; a.pt = now; a.pd = dv; await st.put("a:" + a.id, a); const nz = v => { try { return JSON.stringify(JSON.parse(v)); } catch (e) { return v; } };   // 書き方のちがい（空白など）は同じとみなす
     return J(Object.assign({ ok: 1, pt: now, mg: Object.keys(mg.p).some(k => mg.p[k] !== p[k] && nz(mg.p[k]) !== nz(p[k])) ? 1 : 0 }, cut ? { cut } : {}));   // pd：どの端末が保存したか（自分の保存を読み込み直さないため）
