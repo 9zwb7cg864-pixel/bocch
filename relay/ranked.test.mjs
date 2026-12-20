@@ -346,6 +346,7 @@ test("旧版の単独報告も勝敗で1回ずつ。再送は消費しない", a
   for (let i = 0; i < 2; i++) {
     const j = await a.api("rate", { m: m + "x", solo: 1, win: false });
     assert.equal(j.d, 0);
+    assert.equal(j.pg, 1);   // 初回も再送も、保護で守った負けの印を返す
     assert.deepEqual(j.prot, { s: 4, d: 5 });
   }
   const j = await a.api("rate", { m: m + "y", solo: 1, win: true });
