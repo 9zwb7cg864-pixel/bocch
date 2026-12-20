@@ -59,10 +59,11 @@ async function run(stall) {
   return { y: rf && rf.y, j, da: (await a.rt()) - ra0, db: (await b.rt()) - rb0 };
 }
 
-test("比べ：サーバーが止まっていなければ、13秒の空きは今までどおり「とぎれた側」の負け", async () => {
+test("比べ：サーバーが止まっていなければ、13秒の空きはとぎれと判定し、リード側は±0", async () => {
   const r = await run(0);
   assert.equal(r.y, "win_gap", JSON.stringify(r));
-  assert.ok(r.da < 0 && r.db > 0);
+  assert.equal(r.da, 0);
+  assert.ok(r.db > 0);
 });
 
 test("13秒の空きのうち8秒がサーバーの止まりなら、とぎれたことにしない（リードしていた a は負けない）", async () => {
