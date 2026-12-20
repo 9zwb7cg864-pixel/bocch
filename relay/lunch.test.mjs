@@ -124,9 +124,9 @@ test("10点ごとに1箱。端数と未開封分を保ち、5箱の獲得枠だ�
 async function rankedPair(a, b) {
   for (const u of [a, b]) {
     await u.api("save", { p: profile(20, 5) });
-    await u.api("sq", { v: 2 });
+    await u.api("sq", { v: 2, bv: 1 });
   }
-  assert.ok((await a.api("sq", { v: 2 })).m);
+  assert.ok((await a.api("sq", { v: 2, bv: 1 })).m);
 }
 
 test("ランダムは両者の開始とレートの通常決着が必要。旧版の単独送信は従来通り", async () => {

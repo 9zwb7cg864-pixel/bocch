@@ -54,7 +54,7 @@ function fixture(t) {
 
 async function singles(f, casual) {
   const a = await f.user(), b = await f.user();
-  const q = casual ? { v: 2, cs: 1 } : { v: 2 };
+  const q = casual ? { v: 2, bv: 1, cs: 1 } : { v: 2, bv: 1 };
   assert.equal((await a.api("sq", q)).w, 1);
   const { code } = (await b.api("sq", q)).m;
   assert.equal((await a.api("sq", q)).m.code, code);
@@ -66,7 +66,7 @@ async function singles(f, casual) {
 async function doubles(f, casual, players = []) {
   const seats = [];
   for (let i = players.length; i < 4; i++) players.push(await f.user());
-  const q = i => players[i].api("dq", { gn: 2, g: "team" + (i >> 1), ...(casual ? { cs: 1 } : {}) });
+  const q = i => players[i].api("dq", { gn: 2, bv: 1, g: "team" + (i >> 1), ...(casual ? { cs: 1 } : {}) });
   for (const i of [0, 1, 2]) assert.equal((await q(i)).w, i + 1);
   let code;
   for (const i of [3, 0, 1, 2]) {
@@ -97,12 +97,14 @@ for (const queue of ["sq", "dq"]) {
   test(queue + " は保存済みレベル5から。待ち時間が長くても別の列と組まない", async t => {
     const f = fixture(t), low = await f.user(4), high = await f.user();
     assert.deepEqual(await low.api(queue, { v: 2, bv: 1, lv: 99 }), { err: "lv" });
-    assert.ok("w" in await low.api(queue, { v: 2, lv: 99 }));   // カジュアルを知らない古い版（bv を送らない）は断らない
+    f.minBv(0);
+    assert.ok("w" in await low.api(queue, { v: 2, lv: 99 }));   // カジュアルを知らない古い版（bv を送らない）は断らない（SQ_MIN_BV=0 の間）
+    f.minBv(1);
     await low.api(queue, { x: 1 });
     const others = queue === "dq" ? [await f.user(), await f.user()] : [];
     for (let i = 0; i < 5; i++) {
-      assert.equal((await low.api(queue, { v: 2, cs: 1 })).w, 1);
-      for (const u of [high, ...others]) assert.ok((await u.api(queue, { v: 2 })).w);
+      assert.equal((await low.api(queue, { v: 2, bv: 1, cs: 1 })).w, 1);
+      for (const u of [high, ...others]) assert.ok((await u.api(queue, { v: 2, bv: 1 })).w);
       f.tick(4);
     }
     for (const u of [low, high, ...others]) await u.api(queue, { x: 1 });
@@ -201,7 +203,7 @@ test("同じ2人がカジュアルで組み直しても前のランク戦の切�
   const f = fixture(t), { a, b, m } = await singles(f, false);
   await b.api("rhb", { m, s: [2, 3] });
   f.tick(20);
-  for (const u of [a, b, a]) await u.api("sq", { v: 2, cs: 1 });
+  for (const u of [a, b, a]) await u.api("sq", { v: 2, bv: 1, cs: 1 });
   await a.api("rhb", { m, s: [3, 2] });
   assert.equal((await a.api("rff", { m, cs: 1 })).d, 16);
   assert.equal((await b.api("rate", { m, op: a.id, win: false, cs: 1 })).d, -16);

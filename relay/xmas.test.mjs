@@ -203,9 +203,9 @@ test("ランダムのシングルス。両者の開始と決着の一致が必�
   const m = crypto.randomUUID().slice(0,8);
   for (const player of [u, v]) {
     await player.update({ p: { "ss-prof": JSON.stringify({ lv: 5 }) } });
-    await player.api("sq", { v: 2 });
+    await player.api("sq", { v: 2, bv: 1 });
   }
-  assert.ok((await u.api("sq", { v: 2 })).m);
+  assert.ok((await u.api("sq", { v: 2, bv: 1 })).m);
   const pair = async (id,t,starts) => {
     const a = { m:id, op:v.id }, b = { m:id, op:u.id };
     if (starts) { await u.api("rstart", a,t); await v.api("rstart",b,t); }

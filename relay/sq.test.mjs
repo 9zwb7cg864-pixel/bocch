@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { ssAcct } from "./ss_acct.js";
 
-async function fixture() {
+async function fixture(env = {}) {
   const rows = new Map();
   let tail = Promise.resolve(), now = Math.floor(Date.parse("2026-12-19T12:00:00+09:00") / 1000);
   const storage = {
@@ -23,13 +23,13 @@ async function fixture() {
   };
   const post = async (action, data, cc) => {
     const req = new Request("https://local.invalid/", { method: "POST", body: JSON.stringify(data), headers: cc ? { "X-CC": cc } : {} });
-    const res = await ssAcct({ ctx: { storage }, env: {} }, req, {}, action, now);
+    const res = await ssAcct({ ctx: { storage }, env }, req, {}, action, now);
     return res.json();
   };
   const user = async cc => {
     const { id, sec } = await post("new", {}, cc);
     rows.get("a:" + id).p = { "ss-prof": JSON.stringify({ lv: 5 }) };
-    return { id, sec, cc, sq: (data = {}) => post("sq", { id, sec, v: 2, ...data }, cc) };
+    return { id, sec, cc, sq: (data = {}) => post("sq", { id, sec, v: 2, bv: 1, ...data }, cc) };
   };
   return { user, post, tick: s => { now += s; }, leave: async (...us) => { for (const u of us) await u.sq({ x: 1 }); } };
 }
@@ -84,35 +84,35 @@ test("国が分からない人（印なし）は、今までどおりだれと�
 });
 
 test("調整の版（bv）がちがう人どうしは組まれない。同じ版どうしは組まれる", async () => {
-  const f = await fixture(), a = await f.user("JP"), b = await f.user("JP"), c = await f.user("JP");
+  const f = await fixture({ SS_TEST_NOW: "1", SS_TEST_MIN_BV: "0" }), a = await f.user("JP"), b = await f.user("JP"), c = await f.user("JP");
   assert.ok("w" in await a.sq({ bv: 1 }));
-  assert.ok("w" in await b.sq());           // 古い版（bv を送らない）
+  assert.ok("w" in await b.sq({ bv: 0 }));  // 古い版（bv を送らない）
   const j = await c.sq({ bv: 1 });
   assert.equal(j.m.host, 1);
   assert.equal((await a.sq({ bv: 1 })).m.code, j.m.code);
   f.tick(13);                                // 12秒待って誰とでも、になっても版はまたがない
-  assert.ok("w" in await b.sq());
+  assert.ok("w" in await b.sq({ bv: 0 }));
   await f.leave(a, b, c);
 });
 
-test("古い版どうしは今まで通り組まれる", async () => {
-  const f = await fixture(), a = await f.user("JP"), b = await f.user("JP");
-  assert.ok("w" in await a.sq());
-  assert.equal((await b.sq()).m.host, 1);
+test("古い版どうしは今まで通り組まれる（SQ_MIN_BV=0 の間）", async () => {
+  const f = await fixture({ SS_TEST_NOW: "1", SS_TEST_MIN_BV: "0" }), a = await f.user("JP"), b = await f.user("JP");
+  assert.ok("w" in await a.sq({ bv: 0 }));
+  assert.equal((await b.sq({ bv: 0 })).m.host, 1);
   await f.leave(a, b);
 });
 
 test("組まれた後に、同じアカウントで別の版から受け取りに来ても渡さない", async () => {
-  const f = await fixture(), a = await f.user("JP"), b = await f.user("JP");
-  assert.ok("w" in await a.sq());
-  assert.equal((await b.sq()).m.host, 1);
+  const f = await fixture({ SS_TEST_NOW: "1", SS_TEST_MIN_BV: "0" }), a = await f.user("JP"), b = await f.user("JP");
+  assert.ok("w" in await a.sq({ bv: 0 }));
+  assert.equal((await b.sq({ bv: 0 })).m.host, 1);
   const j = await a.sq({ bv: 1 });
   assert.ok(!j.m);
   await f.leave(a, b);
 });
 
 test("ダブルス：版がちがう2人組は待たせずに err ver を返す。同じ版の4人は組まれる", async () => {
-  const f = await fixture(), us = [];
+  const f = await fixture({ SS_TEST_NOW: "1", SS_TEST_MIN_BV: "0" }), us = [];
   for (let i = 0; i < 6; i++) us.push(await f.user("JP"));
   const dq = (u, d) => u.sq.call ? f.post("dq", { id: u.id, sec: u.sec, ...d }) : null;
   const [a, b, c, d, e, g] = us;
