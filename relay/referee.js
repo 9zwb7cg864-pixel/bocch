@@ -63,7 +63,20 @@ export function timeout(r, now) {
              now >= r.start + 10800000) {
     r.verdict = { win: lead ? +(lead < 0) : (r.sv ?? 0), ambiguous: true };
   }
-  if (r.verdict && Object.keys(r.pending).length) r.verdict = { dispute: disputed(r) };
+  if (!r.verdict || !Object.keys(r.pending).length) return;
+
+  const dispute = disputed(r);
+  r.verdict = { dispute };
+  if (dispute.conflict.length) return;
+
+  // 未確定の得点そのものは採用しない。公式点の直後の1点を正しく送った
+  // チームが一方だけなら、未送信側を離脱扱いにする。飛び番だけでは決めない。
+  const votes = r.pending[r.n + 1];
+  if (!votes) return;
+  const sent = r.teams.map(team => team.every(id => votes[id]?.every((v, i) => v >= r.s[i])));
+  if (sent[0] === sent[1]) return;
+  r.verdict.win = sent[0] ? 0 : 1;
+  r.verdict.host = ids.length === 4 && !votes[ids[0]];
 }
 
 // 最後の入室と10秒後の問い合わせを同じ審判で直列化。全員入室後は戻せない。

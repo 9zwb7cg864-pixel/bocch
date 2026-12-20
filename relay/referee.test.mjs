@@ -380,10 +380,14 @@ for (const who of [0,1]) test((who ? "負け側" : "リード側") + "が5対3�
   else for (let a=6;a<=11;a++) vote(r,ids[0],a,3);
   bothEnd(r);
   assert.deepEqual(r.s,[5,3]);
-  await check([0,0]);
+  await check(who ? [16,-16] : [0,16]);
   const x = rows.get("refMatch:" + m);
   assert.deepEqual(x.dispute.missing,[ids[who]]);
-  assert.ok(ids.every(id=>!x.result[id].win && x.result[id].prot));
+  assert.equal(x.finish,false);
+  assert.equal(x.result[ids[who]].win,false);
+  assert.equal(x.result[ids[who]].prot,who===0);
+  assert.equal(rows.get("a:"+ids[1-who]).rw,1);
+  assert.equal(rows.get("a:"+ids[who]).rl|0,who);
   assert.equal([...rows].find(([k])=>k.startsWith("ffs:"))[1].ref_stopped,1);
 });
 
@@ -394,6 +398,10 @@ test("一度食い違ったまま終了しても凍結したリードで勝ち�
   bothEnd(r);
   await check([0,0]);
   assert.deepEqual(rows.get("refMatch:"+m).dispute.conflict,ids);
+  for (const id of ids) {
+    const a = rows.get("a:"+id);
+    assert.equal((a.rw|0)+(a.rl|0),0);
+  }
   assert.equal([...rows].find(([k])=>k.startsWith("ffs:"))[1].ref_conflict,1);
 });
 
@@ -467,11 +475,76 @@ test("ダブルスの未入室は同じ番号のrate2だけを許可",async()=>{
   assert.deepEqual(ids.map(rate),[1016,1016,984,984]);
 });
 
-test("途中で点の送信を止めたまま相手が切れても加点しない",async()=>{
+test("送信を止めたリード側は保護し、送ってから切れた相手は加点する",async()=>{
   const {r,ids,check}=await game();
   play(r,"AA");
   vote(r,ids[1],2,1);
   r.live[ids[1]].until=15000;
   timeout(r,30000);
+  await check([0,16]);
+});
+
+for (const closeFirst of [false, true]) test(closeFirst
+  ? "9対10で敗者が即座に閉じ、切断通知の後に勝者の11点目が到着"
+  : "9対10で敗者が最後の点を送らず、勝者の11点目の後に閉じる", async t => {
+  t.mock.timers.enable({apis:["Date"],now:Date.now()});
+  const g = await sockets(), [loser,winner] = g.connections;
+  let a=0,b=0;
+  for (const side of "AB".repeat(9)+"B") {
+    if (side==="A") a++; else b++;
+    await g.send(loser,{n:a+b,s:[a,b],sv:+(side==="A")});
+    await g.send(winner,{n:a+b,s:[b,a],sv:+(side==="B")});
+  }
+  const close = () => leave(g.wake().ctx,loser.deserializeAttachment());
+  if (closeFirst) await close();
+  await g.send(winner,{n:20,s:[11,9],sv:1});
+  if (!closeFirst) await close();
+  await g.send(winner,{end:1});
+  assert.equal(g.state().verdict,undefined);
+  t.mock.timers.tick(15000);
+  await alarm(g.wake());
+  await alarm(g.wake());
+  const x=g.rows.get("refMatch:"+g.m);
+  assert.deepEqual(x.s,[9,10]);
+  assert.equal(x.finish,false);
+  assert.deepEqual(x.dispute.missing,[g.ids[0]]);
+  assert.deepEqual(g.ids.map(g.rate),[984,1016]);
+  assert.equal(g.rows.get("a:"+g.ids[0]).rl,1);
+  assert.equal(g.rows.get("a:"+g.ids[1]).rw,1);
+  assert.equal(winner.out.at(-1).d,16);
+});
+
+test("未送信と得点の不一致が両方残れば不一致を優先",async()=>{
+  const {r,ids,check}=await game();
+  play(r,"AAB");
+  vote(r,ids[0],3,1);
+  vote(r,ids[1],2,2);
+  vote(r,ids[0],4,1);
+  bothEnd(r);
   await check([0,0]);
+});
+
+test("飛び番の11点目だけでは未送信勝ちにならない",async()=>{
+  const {r,ids,check}=await game();
+  play(r,"AB");
+  vote(r,ids[0],11,1);
+  bothEnd(r);
+  await check([0,0]);
+});
+
+test("同点で次の1点を送らない側は通常の負け。保護回数は消費しない",async()=>{
+  const {r,ids,check,rows}=await game();
+  play(r,"AB".repeat(10));
+  vote(r,ids[0],11,10);
+  bothEnd(r);
+  await check([16,-16]);
+  assert.equal(rows.get("a:"+ids[1]).dcp,undefined);
+});
+
+test("ダブルスの一方のチームだけが最終点を送ればチーム単位で決着",async()=>{
+  const {r,teams,check}=await game(4);
+  play(r,"AB".repeat(9)+"A");
+  for(const id of teams[0]) vote(r,id,11,9);
+  bothEnd(r);
+  await check([16,16,-16,-16]);
 });
