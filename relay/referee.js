@@ -5,7 +5,7 @@ const grace = 15000;
 const account = env => env.TOPIC.get(env.TOPIC.idFromName("ss-v1-acct"));
 
 export function start(m, teams, now) {
-  return { m, teams, start: now, s: [0, 0], n: 0, pending: {}, live: {}, ended: {} };
+  return { m, teams, start: now, s: [0, 0], sv: 0, n: 0, pending: {}, live: {}, ended: {} };
 }
 
 export function point(r, id, { n, s, sv }) {
@@ -27,11 +27,27 @@ export function point(r, id, { n, s, sv }) {
   }
 }
 
+// 一致点を越えた報告が残る場合、止まった点を勝利の根拠にしない。
+// 食い違いだけではどちらが正しいか不明なので、不一致と未送信を分けて残す。
+function disputed(r) {
+  const ids = r.teams.flat(), missing = new Set(), conflict = new Set();
+  for (const votes of Object.values(r.pending)) {
+    const sent = ids.filter(i => votes[i]);
+    for (const id of ids) if (!votes[id]) missing.add(id);
+    if (sent.some(i => votes[i][0] !== votes[sent[0]][0])) {
+      for (const id of sent) conflict.add(id);
+    }
+  }
+  return { missing: [...missing], conflict: [...conflict], from: r.n + 1 };
+}
+
+const joined = r => r.teams.flat().every(i => r.live[i]);
+
 export function timeout(r, now) {
   if (r.verdict) return;
   const ids = r.teams.flat();
   if (!ids.every(i => r.live[i])) {
-    if (now >= r.start + 60000) r.verdict = { void: true };
+    if (now >= r.start + 60000) r.verdict = { legacy: true };
     return;
   }
   const missing = i => now >= r.live[i].until;
@@ -45,8 +61,20 @@ export function timeout(r, now) {
     r.verdict = { win, host: missing(ids[0]) && ids.length === 4 };
   } else if (gone[0] || ids.every(i => r.ended[i] && now >= r.ended[i] + grace) ||
              now >= r.start + 10800000) {
-    r.verdict = lead ? { win: +(lead < 0), ambiguous: true } : { void: true };
+    r.verdict = { win: lead ? +(lead < 0) : (r.sv ?? 0), ambiguous: true };
   }
+  if (r.verdict && Object.keys(r.pending).length) r.verdict = { dispute: disputed(r) };
+}
+
+// 最後の入室と10秒後の問い合わせを同じ審判で直列化。全員入室後は戻せない。
+export async function fallback(ctx, m, teams) {
+  const st = ctx.storage;
+  const r = await st.get("ref") || start(m, teams, Date.now());
+  if (r.verdict) return !!r.verdict.legacy;
+  if (joined(r)) return false;
+  r.verdict = { legacy: true };
+  await save(st, r);
+  return true;
 }
 
 export function upgrade(ctx, req, m) {
@@ -99,7 +127,8 @@ export async function receive(obj, ws, raw) {
   const r = await st.get("ref") || (join && start(m, teams, now));
   if (!r || r.m !== m || (!join && r.live[a.id]?.key !== a.key)) return;
   if (r.result) return send(ws, r.result[a.id]);
-  if (r.verdict) return send(ws, { ready: true, n: r.n });
+  if (r.verdict) return send(ws, r.verdict.legacy ? { waiting: true } : { ready: true, n: r.n });
+  const waiting = !joined(r);
   timeout(r, now);
   if (!r.verdict) {
     // 5秒間隔の生存確認。正常な close が届いた時はその時点から15秒。
@@ -109,7 +138,12 @@ export async function receive(obj, ws, raw) {
     timeout(r, now);
   }
   await save(st, r);
-  send(ws, { ready: true, n: r.n });
+  if (!joined(r)) return send(ws, { waiting: true });
+  // 全員が入った時点で、先に待っていた側にも送信開始を知らせる。
+  for (const peer of waiting ? obj.ctx.getWebSockets("ref") : [ws]) {
+    const info = peer.deserializeAttachment();
+    if (r.live[info.id]?.key === info.key) send(peer, { ready: true, n: r.n });
+  }
 }
 
 export async function leave(ctx, a) {

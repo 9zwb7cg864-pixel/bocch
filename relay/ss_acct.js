@@ -1686,7 +1686,11 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   if (action === "rhb") {   // 対戦中の合図（5秒おき）。届いた間隔が11秒を超えたら「途切れた」と記録する
     const m = String(b.m || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 24), id = String(b.id || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 20);
     if (m.length < 8 || !id) return J({ err: "bad" }, 400);
-    if (matchPattern.test(m) && await st.get("refRoom:" + m.slice(0, 10))) return J({ err: "ref" }, 409);
+    if (matchPattern.test(m)) {
+      const room = await st.get("refRoom:" + m.slice(0, 10));
+      if (room && (!room.teams.flat().includes(id) || typeof b.sec !== "string" || !b.sec ||
+          !(await st.get("refMatch:" + m))?.legacy)) return J({ err: "ref" }, 409);
+    }
     let h = RHB.get(m); if (!h) { if (RHB.size > 4000) { for (const [k, v] of RHB) if (now - (v._t || 0) > 600) RHB.delete(k); } h = {}; RHB.set(m, h); }
     // 本人確認（12/13）：前は合図にだれの鍵も付いていなくて、にせの合図（相手の番号で「画面を離れている」や、にせの点数）を送ると、負けている側が勝ちにできた。
     // 新しい版は鍵（sec）を付けて送る。鍵つきの合図が一度でも来た人については、鍵なしの合図は使わない。古い版（鍵なし）の合図は、その人が新しい版になるまでは受け取る
@@ -3015,11 +3019,33 @@ await dropReq(a.clq, t.id);
     const active = await st.get("refActive:" + a.id);
     if (active && now - active.t <= 10900) return J({ w: 0 });
   }
+  if (action === "refFallback") {
+    const m = b.m;
+    if (typeof m !== "string" || !matchPattern.test(m)) return J({ err: "bad" }, 400);
+    const room = await st.get("refRoom:" + m.slice(0, 10));
+    if (!room?.teams.flat().includes(a.id) || a.ban) return J({ err: "ref" }, 403);
+    if (now - room.t < 10) return J({ wait: 1 });
+    const prior = await st.get("refMatch:" + m);
+    if (prior?.result) return J(prior.legacy ? prior.result[a.id] : { legacy: false });
+    const teams = await refJoin(st, m, a.id, b.sec, now);
+    if (!teams) return J({ err: "ref" }, 409);
+    const ref = env.TOPIC.get(env.TOPIC.idFromName("ss-v1-ref:" + m));
+    if (!await ref.refFallback(m, teams)) return J({ legacy: false });
+    const result = await refSettle(st, m, [0, 0], { legacy: true }, env, now);
+    return J(result[a.id]);
+  }
   if (["rstart", "rff", "rate", "rate2", "dqff"].includes(action)) {
-    const code = (action === "rate2" || action === "dqff"
-      ? String(b.code).replace(/[^a-z0-9]/g, "")
-      : String(b.m).replace(/[^A-Za-z0-9]/g, "")).slice(0, 10);
-    if (/^[sq][a-z0-9]{9}$/.test(code) && await st.get("refRoom:" + code)) return J({ err: "ref" }, 409);
+    const dbl = action === "rate2" || action === "dqff";
+    const rn = Math.max(0, Math.min(30, b.n | 0));
+    const m = dbl ? String(b.code || "").replace(/[^a-z0-9]/g, "").slice(0, 12) + (rn ? "r" + rn : "")
+      : String(b.m || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 24);
+    const code = m.slice(0, 10);
+    const room = /^[sq][a-z0-9]{9}$/.test(code) && await st.get("refRoom:" + code);
+    if (room) {
+      const ids = room.teams.flat();
+      if (!(await st.get("refMatch:" + m))?.legacy || !ids.includes(a.id) || dbl !== (ids.length === 4) ||
+          (!dbl && action !== "rff" && (b.solo || b.op !== ids.find(i => i !== a.id)))) return J({ err: "ref" }, 409);
+    }
   }
   if (action === "sq") {
     if (b.x) { SQ.delete(a.id); SQM.delete(a.id); return J({ ok: 1 }); }
@@ -3526,7 +3552,7 @@ await dropReq(a.clq, t.id);
     if (m.length < 8 || !op || op === a.id) return J({ err: "bad" }, 400);
     const rfx = await st.get("rf:" + m);
     if (rfx && (rfx.w || rfx.v)) return J({ ...view(a, now, CC), ...(rfx.p === a.id ? { d: 0, prot: 1, why: ffWhy(rfx.y) } : rfx.w ? { d: rfx.w === a.id ? rfx.d : -rfx.d } : {}) });   // 途中抜けでもう決着した試合は、二重に数えない（決まった結果は返す）
-    { let dn = RMD.get(m); if (!dn && m.length >= 8) { try { dn = await st.get("rd:" + m); } catch (e) {} } if (dn && now - dn.t < 900) return J({ ...view(a, now, CC), ...rateResult(dn, a.id) }); }   // もう決まった試合：決まった結果をそのまま返す（二重に数えない）。サーバーが入れかわっても、ストレージに残した結果で返す
+    { let dn = RMD.get(m); if (!dn && m.length >= 8) { try { dn = await st.get("rd:" + m); } catch (e) {} } if (dn) return J({ ...view(a, now, CC), ...rateResult(dn, a.id) }); }   // もう決まった試合：決まった結果をそのまま返す（二重に数えない）。サーバーが入れかわっても、ストレージに残した結果で返す
     const mk = "rm:" + m, r = await st.get(mk);
     if (!r || now - r.t > 900) {
       await st.put(mk, { id: a.id, op, win, reported: typeof b.win === "boolean", t: now }); await st.put("a:" + a.id, a);
@@ -3652,18 +3678,22 @@ await dropReq(a.clq, t.id);
 
 // 組み合わせは sq/dq だけが発行する。再戦は直前の試合の清算後に限る。
 export async function refJoin(st, m, id, sec, now = Math.floor(Date.now() / 1000)) {
-  if (!matchPattern.test(m) || typeof id !== "string" || typeof sec !== "string" || !sec) return null;
+  if (typeof m !== "string" || !matchPattern.test(m) || typeof id !== "string" || typeof sec !== "string" || !sec) return null;
   const hash = await sha(sec);
   return st.transaction(async tx => {
     const a = await tx.get("a:" + id), code = m.slice(0, 10), room = await tx.get("refRoom:" + code);
     if (!signedIn(a, hash) || a.ban || !room?.teams.flat().includes(id)) return null;
     const key = "refMatch:" + m;
-    if (await tx.get(key)) return room.teams;
+    const existing = await tx.get(key);
+    if (existing) return existing.legacy ? null : room.teams;
     const n = Number(m.slice(11));
     if (now - room.t > (n ? 10800 : 120)) return null;
     if (n) {
-      const prev = await tx.get("refMatch:" + code + (n === 1 ? "" : "r" + (n - 1)));
-      if (!prev?.result || !prev.finish) return null;
+      const last = code + (n === 1 ? "" : "r" + (n - 1));
+      const prev = await tx.get("refMatch:" + last);
+      if (prev?.legacy) {
+        if (code[0] === "q" ? !(await tx.get("dqx:" + last))?.done : !await tx.get("rd:" + last)) return null;
+      } else if (!prev?.result) return null;
     }
     for (const uid of room.teams.flat()) {
       const p = await tx.get("refActive:" + uid);
@@ -3693,7 +3723,20 @@ export async function refSettle(st, m, s, verdict, env, now = Math.floor(Date.no
       if (a) { season(a, now); acc[id] = a; }
       if ((await tx.get("refActive:" + id))?.m === m) await tx.delete("refActive:" + id);
     }
-    const valid = W.length && ids.every(i => acc[i]);
+    if (!finish && verdict.legacy) {
+      for (const id of ids) result[id] = { m, legacy: true, op: dbl ? "" : ids.find(i => i !== id) };
+      const out = { t: x.t, legacy: true, result };
+      await tx.put(key, out);
+      return out;
+    }
+    const dispute = !finish && verdict.dispute;
+    if (dispute) {
+      const fk = "ffs:" + day, f = (await tx.get(fk)) || {};
+      f.ref_stopped = (f.ref_stopped | 0) + 1;
+      if (dispute.conflict.length) f.ref_conflict = (f.ref_conflict | 0) + 1;
+      await tx.put(fk, f);
+    }
+    const valid = !dispute && W.length && ids.every(i => acc[i]);
     const tr = T => T.reduce((v, i) => v + (acc[i][rt] ?? RT0), 0) / T.length;
     const d = valid ? Math.max(1, Math.round(RK * (1 - 1 / (1 + 10 ** ((tr(host ? [L[0]] : L) - tr(W)) / 400))))) : 0;
     const lb = dbl ? (await tx.get("lbd:" + seaN(now))) || {} : {};
@@ -3733,7 +3776,7 @@ export async function refSettle(st, m, s, verdict, env, now = Math.floor(Date.no
       await susNote(tx, day, acc[W[0]], acc[L[0]], count, now);
       await tx.put("rd:" + m, { t: now, both: finish, w: W[0], l: L[0], d });
     }
-    const out = { t: x.t, end: now, s, finish: !!valid && finish, result };
+    const out = { t: x.t, end: now, s, ...(dispute ? { dispute } : {}), finish: !!valid && finish, result };
     await tx.put(key, out);
     return { ...out, lb };
   });

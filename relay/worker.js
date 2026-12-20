@@ -1006,6 +1006,7 @@ export class Topic extends DurableObject {
     if (name) await this.ctx.storage.setAlarm(Date.now() + 60000);
   }
   // Durable Object 間の RPC 専用。公開の fetch からは呼べない。
+  refFallback(m, teams) { return Ref.fallback(this.ctx, m, teams); }
   refJoin(m, id, sec) { return refJoin(this.ctx.storage, m, id, sec); }
   refSettle(m, s, verdict) { return refSettle(this.ctx.storage, m, s, verdict, this.env); }
   async alarm() {
