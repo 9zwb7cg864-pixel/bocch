@@ -377,13 +377,15 @@ test("最初の合図にだけ残るリードを守る。同点のサーブ判�
 const evidence = [
   ["本人だけがリードを申告", [10, 0], [11, 3], false],
   ["相手もリードを確認", [7, 5], [5, 7], true],
-  ["切断後に相手が1点加算", [7, 6], [7, 7], true],
-  ["切断後に相手が2点加算", [7, 6], [8, 7], true],
+  ["相手の点数に1点差", [7, 6], [7, 7], "leave"],
+  ["相手の点数に2点差", [7, 6], [8, 7], "leave"],
+  ["勝ち側10対9・負け側9対8", [9, 8], [10, 9], "leave"],
   ["切断後に相手が3点加算", [7, 6], [9, 7], false],
   ["差が2点でも本人の得点が不一致", [8, 6], [8, 7], false],
 ];
 for (const route of ["rate", "rff", "solo", "rate2", "dq_leave"]) {
-  for (const [label, mine, theirs, protect] of evidence) test(route + " " + label, async () => {
+  for (const [label, mine, theirs, expected] of evidence) test(route + " " + label, async () => {
+    const protect = expected === "leave" ? route === "rff" || route === "dq_leave" : expected;
     const f = await fixture(), l = await f.user(), w = await f.user(), m = mid().slice(0, 10);
     const doubles = route === "rate2" || route === "dq_leave";
     if (doubles) {
@@ -451,4 +453,25 @@ test("rff 最初の申し出時に勝ち側の点数が控えだけに残って�
   await alone(f, w, m, [11, 8], 16);
   assert.equal((await w.api("rff", { m })).d, 16);
   checkLoss(f, l, await l.api("rff", { m }), true);
+});
+
+for (const first of [10, 11]) test("dq_leave 初回の勝ち側 " + first + "対9 で2点差の例外を判定する", async () => {
+  const f = await fixture(), code = mid().slice(0, 10);
+  const l = await f.user(), mate = await f.user(), w = await f.user(), other = await f.user();
+  f.rows.set("dqx:" + code, { t: f.now(), A: [l.id, mate.id], B: [w.id, other.id], rp: {} });
+  await l.hb(code, [9, 8]); await w.hb(code, [first, 9]);
+  assert.equal((await w.api("dqff", { code })).wait, 1);
+  await alone(f, w, code, [first === 10 ? 11 : 10, 9], 13);
+  assert.equal((await w.api("dqff", { code })).done, 1);
+  checkLoss(f, l, await l.api("rate2", { code, win: false }), first === 10, true);
+});
+
+for (const same of [true, false]) test((same ? "rate_same" : "rate") + " 先に途中抜けの申し出があっても2点差を許さない", async () => {
+  const f = await fixture(), l = await f.user(), w = await f.user(), m = mid();
+  await pair(f, l, w, m);
+  await l.hb(m, [9, 8]); await w.hb(m, [10, 9]);
+  assert.equal((await w.api("rff", { m })).wait, 1);
+  if (same) await l.hb(m, [9, 8], { aw: 9000 });
+  f.rows.set("rm:" + m, { id: w.id, op: l.id, win: !same, t: f.now() });
+  checkLoss(f, l, await l.api("rate", { m, op: w.id, win: false }), false);
 });

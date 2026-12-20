@@ -276,7 +276,7 @@ const FQ_MOVE_END = Date.parse("2026-12-25T00:00:00+09:00") / 1000;   // 分け�
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
 const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = await st.get("rd:" + m); } catch (e) {} } return dn || null; };   // 結果（rate）で決まった試合か（メモリ → ストレージ。rd: は消さないので古い試合も分かる）
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
-const SRV_VER = "12/20-wg2";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/20-wg3";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -294,20 +294,24 @@ const sqDone = (m, ids, now) => { for (const id of ids) { const p = SQP.get(id);
 const DQ = new Map(), DQM = new Map();   // ダブルスのランダムマッチ：待っている人と、決まった組み合わせ（メモリだけ）   // オンライン表示・預かりの有無（メモリだけ）
 // 減点を止めるには勝ち側の鍵つきの点数が必要。途中抜けの申し出があれば
 // その時点の合図と控えに固定し、後から届いた点数や勝ち側の sc は使わない。
-async function leadGuard(st, day, m, losers, winners, route, rf) {
+async function leadGuard(st, day, m, losers, winners, route, rf, leaveSnapshot) {
   if (!winners.length) return false;
   const hb = rf?.h ?? RHB.get(m);
   const missing = [...winners, ...losers].some(id => !hb?.[id]?.s);
   const hs = rf?.h ? rf.hBackup : missing ? await st.get("hs:" + m) : null;
   const record = id => hb?.[id]?.s ? hb[id] : hs?.[id];
   const lead = winners.some(id => {
-    const w = record(id);
+    const current = record(id);
+    if (current?.verified && current.s?.[1] > current.s?.[0]) return true;
+    // 途中抜けの初回の合図だけで差を確認。通常の結果に申し出の記録が残っていても許さない。
+    if (!leaveSnapshot?.h) return false;
+    const first = i => leaveSnapshot.h[i] ?? leaveSnapshot.hBackup?.[i];
+    const w = first(id);
     if (!w?.verified || !Array.isArray(w.s)) return false;
     const [winnerPts, loserPts] = w.s;
     if (loserPts > winnerPts) return true;
-    // 切断後の加点は最大2点まで。負け側の得点そのものは両端末の一致が必要。
     return losers.some(other => {
-      const sc = rf?.s?.[other]?.s ?? record(other)?.s;
+      const sc = first(other)?.s;
       return Array.isArray(sc) && sc[0] === loserPts && sc[0] > sc[1] && winnerPts - sc[1] <= 2;
     });
   });
@@ -3168,7 +3172,22 @@ await dropReq(a.clq, t.id);
     if (Object.keys(x.rp || {}).length) return J({ ...view(a, now, CC), void: 1 });   // もう結果が届き始めている試合は、ふつうの決め方に任せる
     const hb = RHB.get(rk) || {}, me = hb[a.id], hh = hb[host];
     const meGap = !me || hbEl(me, now) > 12 || (me.g && now - me.g <= 25);   // 申し出た本人の合図が止まっていた＝本人の通信が切れていたのかもしれない
-    x.lf = x.lf || { t: now, c: {} }; if (!meGap) x.lf.c[a.id] = now;
+    if (!x.lf) {
+      const ids = [...x.A, ...x.B], h = {};
+      for (const id of ids) {
+        const v = hb[id];
+        if (v?.s) h[id] = { s: [...v.s], verified: !!v.verified };
+      }
+      if (ids.some(id => !h[id])) {
+        const backup = await st.get("hs:" + rk);
+        for (const id of ids) {
+          const v = backup?.[id];
+          if (!h[id] && v?.s) h[id] = { s: v.s, verified: !!v.verified };
+        }
+      }
+      x.lf = { t: now, c: {}, h };
+    }
+    if (!meGap) x.lf.c[a.id] = now;
     const cl = Object.keys(x.lf.c), hostStale = hh ? hbEl(hh, now) > 12 : null;
     const leave = !meGap && (hostStale === true || (hostStale === null && cl.includes(mate) && cl.some(i => x.B.includes(i)) && now - x.lf.t >= 12));
     if (!leave) { await st.put("dqx:" + rk, x); return J(now - x.lf.t >= 24 ? { ...view(a, now, CC), void: 1 } : { wait: 1 }); }
@@ -3177,7 +3196,7 @@ await dropReq(a.clq, t.id);
     const d = Math.max(1, Math.round(RK * (1 - 1 / (1 + Math.pow(10, (tr([host]) - tr(x.B)) / 400)))));
     x.d = {}; const lk = "lbd:" + seaN(now), lb = (await st.get(lk)) || {};
     for (const i of x.B) { const o = acc[i]; if (!o) continue; o.drt = (o.drt || RT0) + d; peak(o); o.drw = (o.drw | 0) + 1; x.d[i] = d; await cwWin(st, o, now); }
-    if (await leadGuard(st, day, rk, x.A, x.B, "dq_leave")) { x.g = 1; x.p = [host]; x.d[host] = 0; }
+    if (await leadGuard(st, day, rk, x.A, x.B, "dq_leave", null, x.lf)) { x.g = 1; x.p = [host]; x.d[host] = 0; }
     else { const o = acc[host]; if (o) { const b0 = o.drt || RT0; o.drt = Math.max(0, b0 - d); o.drl = (o.drl | 0) + 1; x.d[host] = o.drt - b0; if (hh && hh.q) lqAdd(o, rk, now); } }   // 実際に減った分を残す
     x.d[mate] = 0;
     for (const o of Object.values(acc)) { lb[o.id] = [o.drt ?? RT0, o.nm || "", o.ch || "", o.drw | 0, o.drl | 0]; await st.put("a:" + o.id, o); }
@@ -3449,7 +3468,7 @@ await dropReq(a.clq, t.id);
     const fpk = "rw:" + day + ":" + wid + ">" + lid, fpn = (await st.get(fpk)) | 0;
     await st.put(fpk, fpn + 1);
     const W_ = wid === a.id ? a : o, L_ = wid === a.id ? o : a, rw = W_.rt || RT0, rl = L_.rt || RT0;
-    if (await leadGuard(st, day, m, [lid], [wid], y, r)) {
+    if (await leadGuard(st, day, m, [lid], [wid], y, r, r)) {
       prot = 1; r.g = 1;
     } else if (prot) {   // 「分からない」でレートを守るのは、1人1日2回まで（わざと試合の通信だけ切る人を止める。3回目からは点数が下の側の負け）
       const pn = L_.dcp && L_.dcp.d === day ? L_.dcp.n | 0 : 0;
