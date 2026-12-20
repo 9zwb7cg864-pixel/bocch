@@ -1,6 +1,6 @@
 // node --test ffwait.test.mjs。1対1のランダム対戦の途中抜け（rff）：
 // ①片方の「試合を始めた」登録（rstart）が届かなくても、その人の鍵つきの合図が来ていれば申し出で決まる
-// ②合図が止まった側がリードしていた／終わりの合図（fin）を送っていた時は、その人の結果を15秒まで待つ（待っても来なければ今までどおり止まった側の負け）
+// ②合図が止まった側がリードしていた／終わりの合図（fin）を送っていた時は、その人の結果を15秒まで待つ（待っても来なければ相手に加点し、リード側の減点は止める）
 // 実際の受け口（ssAcct）を通す。
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -108,7 +108,7 @@ test("止まった側がリードしていた時は、最初の申し出から15
   assert.equal(again.d, -j.d, "あとから聞き直した a には決まった勝ちが返る");
 });
 
-test("止まった側がリードしていても、15秒たって結果が来なければ今までどおり止まった側の負け", async () => {
+test("止まった側がリードしていても、15秒たって結果が来なければ相手に加点する", async () => {
   const f = await fixture(), a = await f.user(), b = await f.user(), m = mid();
   await a.api("rstart", { m, op: b.id, q: 1 }); await b.api("rstart", { m, op: a.id, q: 1 });
   for (let i = 1; i <= 4; i++) { f.tick(5); await a.hb(m, [i, 0]); await b.hb(m, [0, i]); }
@@ -173,4 +173,201 @@ test("結果（rate）で決まった試合は、負けた側が登録を送り�
   assert.equal(j.d, rb.d, "決まった結果（b の負け）を返す " + JSON.stringify({ d: j.d, err: j.err, wait: j.wait }));
   assert.equal(f.rows.get("rf:" + m).w, undefined, "決め直さない");
   assert.equal(await a.rt(), ra1); assert.equal(await b.rt(), rb1);
+});
+
+// 以下、l は判定上の負け側、w は加点側。日ごとの「分からない」保護を使い切った状態でも確かめる。
+const dayOf = f => new Date((f.now() + 9 * 3600) * 1000).toISOString().slice(0, 10);
+const account = (f, u) => f.rows.get("a:" + u.id);
+function checkLoss(f, l, j, guard, doubles = false) {
+  const a = account(f, l), prefix = doubles ? "d" : "";
+  assert.equal(j.d, guard ? 0 : -16);
+  assert.equal(a[prefix + "rt"] || 1000, 1000 + j.d);
+  assert.equal(a[prefix + "rl"] | 0, guard ? 0 : 1);
+  assert.equal(a[prefix + "rw"] | 0, 0);
+  if (guard) {
+    assert.equal(j.prot, 1);
+    assert.ok(j.why);
+    assert.equal(a.lq?.length || 0, 0);
+  }
+}
+function checkCount(f, route, guard) {
+  const stats = f.rows.get("ffs:" + dayOf(f)) || {};
+  assert.equal(stats["guard_" + route] | 0, guard ? 1 : 0);
+}
+async function pair(f, l, w, m) {
+  await l.api("rstart", { m, op: w.id, q: 1 });
+  await w.api("rstart", { m, op: l.id, q: 1 });
+}
+const routes = ["win_stopped", "win_gap", "win_away", "win_nohb", "lose_gap", "lose_away",
+  "done_lose", "done_win", "score", "rate_single_lose", "rate_single_win", "rate_same_away", "rate_same_score", "rate"];
+for (const route of routes) for (const guard of [true, false]) {
+  test(route + (guard ? " リード側は±0" : " 劣勢なら減点") + "、再送は一度だけ", async () => {
+    const f = await fixture(), l = await f.user(), w = await f.user(), m = mid();
+    await pair(f, l, w, m);
+    const s = guard ? [8, 4] : [4, 8], rev = [...s].reverse();
+    account(f, l).dcp = { d: dayOf(f), n: 2 };
+    const report = (u, win) => f.rows.set("rm:" + m, { id: u.id, op: u === w ? l.id : w.id, win, t: f.now() });
+    const loss = () => l.api("rate", { m, op: w.id, win: false });
+    const gain = () => w.api("rate", { m, op: l.id, win: true });
+    const ff = () => w.api("rff", { m, sc: rev });
+    const self = () => l.api("rff", { m });
+    let j;
+    if (route.startsWith("rate")) {
+      await l.hb(m, route === "rate_single_win" || route === "rate_same_score" ? [4, 8] : s,
+        route === "rate_same_away" ? { aw: 9000 } : {});
+      // 同じ申告で両者が互いのリードを示すと無効。先に届いた申し出にだけリードが残る場合を作る。
+      await w.hb(m, rev);
+      if (route === "rate_same_score") {
+        f.rows.get("rf:" + m).s = { [l.id]: { s } };
+        await w.hb(m, [8, 4]);
+      }
+      if (route.startsWith("rate_single")) {
+        const win = route.endsWith("win");
+        report(win ? w : l, win); f.tick(21);
+        j = await (win ? gain() : loss());
+      } else {
+        report(w, !route.startsWith("rate_same"));
+        j = await loss();
+      }
+      assert.equal(f.rows.get("rd:" + m)?.g | 0, +guard);
+    } else if (route === "win_nohb") {
+      f.rows.set("hs:" + m, { [l.id]: { s, t: f.now() } });
+      await w.hb(m, [8, 4]);
+      assert.equal((await w.api("rff", { m })).wait, 1);
+      await alone(f, w, m, [8, 4], 16); j = await ff();
+    } else if (route === "score") {
+      await w.hb(m, [5, 4]); await l.hb(m, s);
+      assert.equal((await w.api("rff", { m, sc: [5, 4] })).wait, 1);
+      for (let i = 0; i < 4; i++) { f.tick(4); await w.hb(m, [9, 4]); await l.hb(m, [4, 9]); }
+      j = await ff();
+    } else if (route.startsWith("done")) {
+      // done_lose の本人の申し出は同点。相手の合図にだけ最後の点が残る。
+      await w.hb(m, rev); await l.hb(m, route === "done_lose" ? [4, 4] : s);
+      if (route === "done_lose") { report(w, true); j = await self(); }
+      else { report(l, false); j = await ff(); }
+    } else {
+      await l.hb(m, s, route.endsWith("away") ? { aw: 9000 } : {});
+      await w.hb(m, rev);
+      if (route.endsWith("gap") || route === "win_stopped") await alone(f, w, m, rev, 13);
+      if (route.endsWith("gap")) await l.hb(m, s);
+      const call = route.startsWith("lose") ? self : ff;
+      j = await call();
+      if (j.wait) {
+        for (let i = 0; i < 5; i++) { f.tick(3); await w.hb(m, rev); if (route === "win_gap") await l.hb(m, s); }
+        j = await call();
+      }
+    }
+    assert.equal(j.d, route.startsWith("lose") || ["done_lose", "rate", "rate_single_lose", "rate_same_away", "rate_same_score"].includes(route) ? (guard ? 0 : -16) : 16);
+    const rf = f.rows.get("rf:" + m);
+    if (!route.startsWith("rate")) assert.equal(rf.y, route);
+    assert.equal(rf?.g | 0, +guard);
+    if (guard || !route.startsWith("rate")) checkLoss(f, l, await self(), guard);
+    checkLoss(f, l, await loss(), guard);
+    assert.equal((await gain()).d, 16);
+    assert.equal(account(f, w).rw, 1);
+    assert.equal(account(f, l).dcp.n, 2);
+    checkCount(f, route, guard);
+  });
+}
+
+for (const route of ["rate2", "rate2_single_win", "rate2_single_lose", "dq_leave", "dq_leave_nohb"]) {
+  for (const guard of [true, false]) test(route + (guard ? " チームのリードを保護" : " 劣勢なら減点") + "、再送も確認", async () => {
+    const f = await fixture(), code = mid().slice(0, 10), m = code + "r1";
+    const l = await f.user(), mate = await f.user(), w = await f.user(), other = await f.user();
+    const A = [l.id, mate.id], B = [w.id, other.id];
+    f.rows.set("dqx:" + code, { t: f.now(), A, B, done: 1, rp: {}, pt: [1, 1] });
+    const result = (u, win) => u.api("rate2", { code, n: 1, win });
+    const leave = u => u.api("dqff", { code, n: 1 });
+    const dq = route.startsWith("dq_leave");
+    const s = guard ? [11, 7] : [7, 11];
+    if (route === "dq_leave_nohb") {
+      await mate.hb(m, s);
+      assert.equal((await leave(mate)).wait, 1);
+      f.tick(13); await w.hb(m, [11, 7]);
+      assert.equal((await leave(w)).done, 1);
+    } else if (dq) {
+      await l.hb(m, [7, 11]); await alone(f, w, m, [...s].reverse(), 13);
+      assert.equal((await leave(w)).done, 1);
+    } else {
+      await l.hb(m, [7, 11]); await w.hb(m, route === "rate2_single_win" ? [...s].reverse() : [11, 7]);
+      if (route !== "rate2_single_win") f.rows.get("hs:" + m)[mate.id] = { s, t: f.now() };
+      const win = route === "rate2_single_win";
+      assert.equal((await result(win ? w : l, win)).wait, 1);
+      if (route !== "rate2") f.tick(21);
+      if (route === "rate2_single_lose") checkLoss(f, l, await result(l, false), guard, true);
+      else assert.equal((await result(w, true)).d, 16);
+      const pairs = [...f.rows].find(([k]) => k.startsWith("lbp:"))[1];
+      assert.equal(pairs[A.sort().join("+")]?.[6] || 0, guard ? 0 : 1);
+    }
+    checkLoss(f, l, await result(l, false), guard, true);
+    if (dq) {
+      assert.equal((await leave(mate)).d, 0);
+      assert.equal(account(f, mate).drl | 0, 0);
+      assert.equal(account(f, l).lq?.length || 0, !guard && route === "dq_leave" ? 1 : 0);
+    } else checkLoss(f, mate, await result(mate, false), guard, true);
+    assert.equal(f.rows.get("dqx:" + m).g | 0, +guard);
+    for (const u of [w, other]) {
+      assert.equal((await result(u, true)).d, 16);
+      assert.equal(account(f, u).drw, 1);
+    }
+    checkCount(f, dq ? "dq_leave" : route, guard);
+  });
+}
+
+test("最後の1点の直後に切断。10-10は減点し、11-9は同日3回とも保護する", async () => {
+  const f = await fixture(), l = await f.user(), w = await f.user();
+  for (const guard of [true, true, true, false]) {
+    const m = mid(), s = guard ? [11, 9] : [10, 10];
+    await pair(f, l, w, m);
+    await l.hb(m, [10, 9]); await w.hb(m, [9, 10]);
+    f.tick(1); await l.hb(m, s, { fin: 1 });
+    await alone(f, w, m, [...s].reverse(), 13);
+    assert.equal((await w.api("rff", { m })).wait, 1);
+    await alone(f, w, m, [...s].reverse(), 16);
+    assert.ok((await w.api("rff", { m })).d > 0);
+    const j = await l.api("rff", { m });
+    assert.equal(j.prot, +guard);
+    assert.equal(guard ? j.d === 0 : j.d < 0, true);
+  }
+  assert.equal(account(f, l).rl, 1);
+  assert.equal(account(f, l).dcp, undefined);
+  assert.equal(f.rows.get("ffs:" + dayOf(f)).guard_win_stopped, 3);
+});
+
+test("rate の最初の負け申告が待っている間に相手の結果が届いても±0", async () => {
+  const f = await fixture(), l = await f.user(), w = await f.user(), m = mid();
+  await pair(f, l, w, m);
+  await l.hb(m, [11, 5]); await w.hb(m, [5, 11]);
+  const pending = l.api("rate", { m, op: w.id, win: false });
+  await new Promise(resolve => setTimeout(resolve, 30));
+  assert.equal((await w.api("rate", { m, op: l.id, win: true })).d, 16);
+  checkLoss(f, l, await pending, true);
+  checkCount(f, "rate", true);
+});
+
+test("古い版との solo でもリード時は再送を含めて±0", async () => {
+  const f = await fixture(), l = await f.user(), m = mid();
+  await l.hb(m, [5, 3]);
+  for (let i = 0; i < 2; i++) checkLoss(f, l, await l.api("rate", { m, solo: 1, win: false }), true);
+  checkCount(f, "rate_solo", true);
+});
+
+test("申し出にだけ残るリードを守る。同点のサーブ判定は従来の1日2回だけ", async () => {
+  const f = await fixture(), l = await f.user(), w = await f.user();
+  for (let i = 0; i < 4; i++) {
+    const m = mid();
+    await pair(f, l, w, m);
+    await l.hb(m, [10, 10], { sv: 0 }); await w.hb(m, [10, 10]);
+    const call = () => w.api("rff", { m, sc: i ? [10, 10] : [9, 11], sv: 1 });
+    assert.equal((await call()).wait, 1);
+    for (let t = 0; t < 4; t++) { f.tick(4); await l.hb(m, [10, 10], { sv: 0 }); await w.hb(m, [10, 10]); }
+    assert.ok((await call()).d > 0);
+    const j = await l.api("rff", { m });
+    assert.equal(j.prot, i < 3 ? 1 : 0);
+    assert.equal(account(f, l).dcp?.n || 0, Math.min(i, 2));
+  }
+  const stats = f.rows.get("ffs:" + dayOf(f));
+  assert.equal(stats.guard_score_serve, 1);
+  assert.equal(stats.protect, 2);
+  assert.equal(stats.protect_over, 1);
 });
