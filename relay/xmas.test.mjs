@@ -281,3 +281,109 @@ test("同じ品を2端末で同時購入しても決済と販売数は1件", asy
   assert.equal(a.gem, 616);
   assert.deepEqual((await f.stats()).sales, { gt14: 1 });
 });
+
+// 先に届いた申告を保存し、二人目の受け口で決着させる。
+async function pendingSingles() {
+  const f = await fixture(), w = await f.user(), l = await f.user();
+  const m = crypto.randomUUID().replaceAll("-", "").slice(0, 12);
+  await w.api("rstart", { m, op: l.id }, START);
+  await l.api("rstart", { m, op: w.id }, START);
+  await f.st.put("rm:" + m, { id: w.id, op: l.id, win: true, reported: true, t: START + 30 });
+  const finish = () => l.api("rate", { m, op: w.id, nm: "player", win: false }, START + 31);
+  return { ...f, w, l, m, finish };
+}
+
+test("決着と雪と箱は一取引、両者の保存は各一回。再送で再加点しない", async () => {
+  const { st, w, l, m, finish, post, code } = await pendingSingles();
+  await w.update({ xm26: { days: [], flakes: 7, coins: 0 }, p: snap({ coin: 5 }) });
+  const transaction = st.transaction, writes = [];
+  let count = 0;
+  st.transaction = fn => transaction(tx => {
+    count++;
+    return fn({ ...tx, put(k, v) { writes.push(k); return tx.put(k, v); } });
+  });
+  assert.equal((await finish()).d, -16);
+  assert.equal((await finish()).d, -16);
+  assert.equal(count, 1);
+  assert.deepEqual(writes.filter(k => k.startsWith("a:")).sort(), ["a:" + w.id, "a:" + l.id].sort());
+  const a = await w.read(), b = await l.read();
+  assert.deepEqual([a.rt, a.rw, b.rt, b.rl, b.nm], [1016, 1, 984, 1, "player"]);
+  assert.deepEqual([a.xm26.flakes, b.xm26.flakes, prof(a).coin], [10, 1, 305]);
+  assert.equal((await st.get("lunch:" + w.id)).points, 2);
+  assert.equal((await st.get("lunch:" + l.id)).points, 1);
+  assert.equal((await st.get("rd:" + m)).w, w.id);
+  const { phases } = await post("orl", { code });
+  for (const name of ["rate.tx", "rate.sample", "rate.xmas", "rate.lunch", "rate.accounts.put"]) {
+    assert.equal(phases.totals[name].n, 1);
+    assert.equal(phases.totals[name].active, 0);
+  }
+  assert.ok(phases.totals["rate.io.put"].n >= 2);
+  for (const value of [w.id, l.id, m, code]) assert.ok(!JSON.stringify(phases).includes(value));
+});
+
+test("決着の保存が失敗しても確定や報酬を残さず、同じ試合を再試行できる", async () => {
+  const { st, w, l, m, finish } = await pendingSingles();
+  const transaction = st.transaction;
+  st.transaction = fn => transaction(async tx => { await fn(tx); throw Error("rollback"); });
+  await assert.rejects(finish(), /rollback/);
+  for (const k of ["rd:" + m, "xm26:done:" + m, "lunch:" + w.id, "lunchMatch:" + m]) assert.equal(await st.get(k), undefined);
+  assert.ok(await st.get("rf:" + m));
+  assert.ok(await st.get("rm:" + m));
+  st.transaction = transaction;
+  assert.equal((await finish()).d, -16);
+  assert.equal((await w.read()).rw, 1);
+  assert.equal((await l.read()).rl, 1);
+});
+
+test("箱の途中で例外が起きても片方だけの加点を残さず、雪と勝敗は一回", async () => {
+  const { st, w, l, finish } = await pendingSingles();
+  const transaction = st.transaction;
+  st.transaction = fn => transaction(tx => fn({ ...tx, async put(k, v) {
+    if (k === "lunch:" + l.id) throw Error("box");
+    await tx.put(k, v);
+  }}));
+  assert.equal((await finish()).d, -16);
+  assert.equal((await w.read()).xm26.flakes, 3);
+  assert.equal((await l.read()).rl, 1);
+  assert.equal(await st.get("lunch:" + w.id), undefined);
+});
+
+test("持ち主の検索は小分けにしても従来と同じ件数・続き位置を返す", async () => {
+  const { st, post, code } = await fixture();
+  for (const [action, prefix, size, total] of [["ofind", "a:", 25, 2000], ["omt", "rf:", 100, 5000]]) {
+    let n = 0;
+    st.list = async opts => {
+      assert.equal(opts.limit, size);
+      assert.equal(opts.prefix, prefix);
+      assert.equal(opts.startAfter, n ? prefix + n : undefined);
+      const rows = new Map();
+      for (let i = 0; i < size && n <= total; i++) {
+        const id = ++n === total ? "target" : "other";
+        rows.set(prefix + n, { id, nm: id, t: 50 });
+      }
+      return rows;
+    };
+    const args = { code, q: "target", scan: "rf", id: "target" };
+    const first = await post(action, args);
+    assert.equal(first.n, total);
+    assert.equal(first.next, prefix + total);
+    assert.equal(first.hit.length, 1);
+    const second = await post(action, { ...args, start: first.next });
+    assert.equal(second.n, 1);
+    assert.equal(second.next, "");
+  }
+});
+
+test("二重到着でも一度だけ。順位表は更新時のみ並べ直す", async () => {
+  const { w, l, finish, post, code } = await pendingSingles();
+  const board = () => w.api("lb", {}, START + 32);
+  assert.equal((await board()).n, 0);
+  assert.equal((await board()).n, 0);
+  const replies = await Promise.all([finish(), finish()]);
+  assert.deepEqual(replies.map(r => r.d), [-16, -16]);
+  assert.equal((await w.read()).rw, 1);
+  assert.equal((await l.read()).rl, 1);
+  assert.deepEqual((await board()).top.map(x => x.rt), [1016, 984]);
+  assert.equal((await board()).my, 1);
+  assert.equal((await post("orl", { code })).phases.totals["lb.sort.js"].n, 2);
+});

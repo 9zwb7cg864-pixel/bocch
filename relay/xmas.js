@@ -112,12 +112,13 @@ export async function daily(tx, a, now, env) {
 
 // 参加者全員の報告を突き合わせた決着だけ。レートの短期キャッシュが消えても再付与しない。
 // 試合番号・全員の報酬・到達人数を一度に確定。端末の申告した個数や報酬は使わない。
-async function finish(tx, m, winners, losers, now, env) {
+// シングルスは同じ取引で読み直した両者を渡し、呼び出し元で最後に一度だけ保存する。
+export async function finish(tx, m, winners, losers, now, env, accounts) {
   const key = "xm26:done:" + m, ids = [...winners, ...losers];
   if (new Set(ids).size !== ids.length || await tx.get(key)) return;
   let counts;
   for (const id of ids) {
-    const a = await tx.get("a:" + id);
+    const a = accounts ? accounts.get(id) : await tx.get("a:" + id);
     if (!a || a.ban || !active(clock(a, now, env))) continue;
     const x = state(a), before = x.flakes;
     x.flakes += winners.includes(id) ? 3 : 1;
@@ -127,7 +128,7 @@ async function finish(tx, m, winners, losers, now, env) {
       counts ||= await stats(tx);
       inc(counts.steps, step);
     }
-    await tx.put("a:" + id, a);
+    if (!accounts) await tx.put("a:" + id, a);
   }
   if (counts) await tx.put(STATS, counts);
   await tx.put(key, now);
