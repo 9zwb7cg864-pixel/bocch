@@ -68,34 +68,48 @@ export function timeout(r, now) {
   }
   const missing = i => now >= r.live[i].until;
   const gone = r.teams.map(t => t.some(missing));
-  const lead = Math.sign(r.s[0] - r.s[1]);
+  const pending = Object.keys(r.pending).length > 0;
   // 同時に回線が落ちても close の到着時刻、最後の生存確認にはずれがある。
   // 反対側の猶予も満了するか、接続が確認できるまで片側の負けにしない。
   if (gone[0] !== gone[1]) {
     if (now < r.start + 10800000 && r.teams[+gone[0]].some(i => r.live[i].closed || r.live[i].until < now + 5000)) return;
     const win = +gone[0];
-    r.verdict = { win, host: missing(ids[0]) && ids.length === 4 };
+    if (!pending) {
+      r.verdict = { win, host: missing(ids[0]) && ids.length === 4 };
+      return;
+    }
   } else if (gone[0] || ids.every(i => r.ended[i] && now >= r.ended[i] + grace) ||
              now >= r.start + 10800000) {
-    const win = lead ? +(lead < 0) : (r.sv ?? 0);
-    // 終了後に上限を超えた本人には、曖昧な切断の保護を付けない。
-    const overrun = r.teams[1 - win].filter(id => r.overrun?.[id] ||
-      Object.entries(r.late || {}).some(([n, votes]) => votes[id] && !r.pending[n]));
-    r.verdict = { win, ambiguous: true, overrun };
-  }
-  if (!r.verdict || !Object.keys(r.pending).length) return;
+    if (!pending) {
+      const lead = Math.sign(r.s[0] - r.s[1]);
+      const win = lead ? +(lead < 0) : (r.sv ?? 0);
+      // 終了後に上限を超えた本人には、曖昧な切断の保護を付けない。
+      const overrun = r.teams[1 - win].filter(id => r.overrun?.[id] ||
+        Object.values(r.late || {}).some(votes => votes[id]));
+      r.verdict = { win, ambiguous: true, overrun };
+      return;
+    }
+  } else return;
 
   const dispute = disputed(r);
   r.verdict = { dispute };
   if (dispute.conflict.length) return;
 
   // 未確定の得点そのものは採用しない。公式点の直後の1点を正しく送った
-  // チームが一方だけなら、未送信側を離脱扱いにする。飛び番だけでは決めない。
+  // チームが一方だけでも、未送信者が接続中か終了通知済みなら決められない。
   const votes = r.pending[r.n + 1];
   if (!votes) return;
   const sent = r.teams.map(team => team.every(id => votes[id]?.every((v, i) => v >= r.s[i])));
   if (sent[0] === sent[1]) return;
-  r.verdict.win = sent[0] ? 0 : 1;
+  const win = sent[0] ? 0 : 1;
+  const next = votes[r.teams[win][0]];
+  for (const id of r.teams[1 - win]) {
+    if (votes[id] || (missing(id) && r.ended[id] == null)) continue;
+    // 終了前の決勝点に対して終了後に別の点を送った人は、無投票ではない。
+    const late = r.late?.[r.n + 1]?.[id];
+    if (!late || late[0] === next[0] || !won(next[win], next[1 - win])) return;
+  }
+  r.verdict.win = win;
   r.verdict.host = ids.length === 4 && !votes[ids[0]];
 }
 

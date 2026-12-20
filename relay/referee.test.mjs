@@ -380,14 +380,16 @@ for (const who of [0,1]) test((who ? "負け側" : "リード側") + "が5対3�
   else for (let a=6;a<=11;a++) vote(r,ids[0],a,3);
   bothEnd(r);
   assert.deepEqual(r.s,[5,3]);
-  await check(who ? [16,-16] : [0,16]);
+  await check([0,0]);
   const x = rows.get("refMatch:" + m);
   assert.deepEqual(x.dispute.missing,[ids[who]]);
   assert.equal(x.finish,false);
-  assert.equal(x.result[ids[who]].win,false);
-  assert.equal(x.result[ids[who]].prot,who===0);
-  assert.equal(rows.get("a:"+ids[1-who]).rw,1);
-  assert.equal(rows.get("a:"+ids[who]).rl|0,who);
+  for (const id of ids) {
+    assert.equal(x.result[id].win,false);
+    assert.equal(x.result[id].prot,true);
+    const a=rows.get("a:"+id);
+    assert.equal((a.rw|0)+(a.rl|0),0);
+  }
   assert.equal([...rows].find(([k])=>k.startsWith("ffs:"))[1].ref_stopped,1);
 });
 
@@ -475,13 +477,13 @@ test("ダブルスの未入室は同じ番号のrate2だけを許可",async()=>{
   assert.deepEqual(ids.map(rate),[1016,1016,984,984]);
 });
 
-test("送信を止めたリード側は保護し、送ってから切れた相手は加点する",async()=>{
+test("送信した側だけが切れても未送信側が接続中なら両者に勝ちを付けない",async()=>{
   const {r,ids,check}=await game();
   play(r,"AA");
   vote(r,ids[1],2,1);
   r.live[ids[1]].until=15000;
   timeout(r,30000);
-  await check([0,16]);
+  await check([0,0]);
 });
 
 for (const closeFirst of [false, true]) test(closeFirst
@@ -532,21 +534,87 @@ test("飛び番の11点目だけでは未送信勝ちにならない",async()=>{
   await check([0,0]);
 });
 
-test("同点で次の1点を送らない側は通常の負け。保護回数は消費しない",async()=>{
+test("同点で次の1点を送らず途絶えた側は通常の負け。保護回数は消費しない",async()=>{
   const {r,ids,check,rows}=await game();
   play(r,"AB".repeat(10));
   vote(r,ids[0],11,10);
-  bothEnd(r);
+  r.live[ids[1]].until=15000;
+  timeout(r,30000);
   await check([16,-16]);
   assert.equal(rows.get("a:"+ids[1]).dcp,undefined);
 });
 
-test("ダブルスの一方のチームだけが最終点を送ればチーム単位で決着",async()=>{
+test("ダブルスの最終点を送らず途絶えたチームは負け",async()=>{
   const {r,teams,check}=await game(4);
   play(r,"AB".repeat(9)+"A");
   for(const id of teams[0]) vote(r,id,11,9);
-  bothEnd(r);
+  for(const id of teams[1]) r.live[id].until=15000;
+  timeout(r,30000);
   await check([16,16,-16,-16]);
+});
+
+const dayOf = g => new Date((g.now()+32400)*1000).toISOString().slice(0,10);
+
+test("終了直前の単独票で逆転できない。終了通知済みなら後で切れても勝ちなし",async()=>{
+  const g=await game(), {r,ids,check}=g;
+  play(r,"AB".repeat(9)+"A");
+  vote(r,ids[1],10,10);
+  r.ended[ids[0]]=1000;
+  r.ended[ids[1]]=2000;
+  r.live[ids[0]]={until:16000,closed:true};
+  timeout(r,17000);
+  assert.equal(r.verdict.ambiguous,undefined);
+  await check([0,0]);
+});
+
+test("未送信のリード側が終了通知なしで切断。相手は加点し、日別の不一致に数えない",async()=>{
+  const g=await game(), {r,ids,rows,check}=g;
+  play(r,"AA");
+  vote(r,ids[1],2,1);
+  r.live[ids[0]]={until:15000,closed:true};
+  timeout(r,30000);
+  await check([0,16]);
+  assert.equal(rows.get("a:"+ids[1]).rw,1);
+  for(const id of ids) assert.ok(!rows.has("refDispute:"+dayOf(g)+":"+id));
+});
+
+test("相手を変えて片側票と不一致を日別に合算。3回目以降は負け、再送は一度、翌日はリセット",async()=>{
+  const g=await game(), {rows,ids:[id],settle}=g;
+  for(let i=1;i<=5;i++) {
+    if(i===5) g.tick(86400);
+    const day=dayOf(g), other=(await g.user()).id, m="s12345678"+i;
+    const teams=[[id],[other]], r=start(m,teams,0);
+    rows.set("refRoom:"+m,{teams,t:g.now()});
+    rows.set("refMatch:"+m,{t:g.now()});
+    for(const k of [id,other]) r.live[k]={until:60000};
+    play(r,"AAB");
+    vote(r,id,3,1);
+    if(i%2) vote(r,other,2,2);
+    bothEnd(r);
+    const [out,again]=await Promise.all([settle(r),settle(r)]);
+    assert.deepEqual(out,again);
+    const count=i===5?1:i;
+    assert.equal(rows.get("refDispute:"+day+":"+id),count);
+    assert.equal(rows.get("refDispute:"+day+":"+other),1);
+    const f=rows.get("ffs:"+day);
+    assert.equal(f.ref_dispute,count);
+    assert.equal(f.ref_dispute_loss|0,Math.max(0,count-2));
+    if(count>=3) {
+      assert.ok(out[id].d<0 && out[other].d>0);
+      assert.equal(rows.get("a:"+other).rw,1);
+      assert.equal(rows.get("a:"+id).rl,count-2);
+    } else assert.deepEqual([out[id].d,out[other].d],[0,0]);
+  }
+});
+
+for(const both of [false,true]) test("ダブルスで"+(both?"両側が3回目なら双方勝ちなし":"片側の1人が3回目ならチーム負け"),async()=>{
+  const g=await game(4), {r,ids,rows,check}=g;
+  const prefix="refDispute:"+dayOf(g)+":";
+  for(const i of both?[0,3]:[3]) rows.set(prefix+ids[i],2);
+  for(const id of r.teams[0]) vote(r,id,1,0);
+  bothEnd(r);
+  await check(both?[0,0,0,0]:[16,16,-16,-16]);
+  assert.deepEqual(ids.map(id=>rows.get(prefix+id)),[both?3:1,1,1,3]);
 });
 
 async function endGame(t) {

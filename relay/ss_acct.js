@@ -277,7 +277,7 @@ const FQ_MOVE_END = Date.parse("2026-12-25T00:00:00+09:00") / 1000;   // 分け�
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
 const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = await st.get("rd:" + m); } catch (e) {} } return dn || null; };   // 結果（rate）で決まった試合か（メモリ → ストレージ。rd: は消さないので古い試合も分かる）
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
-const SRV_VER = "12/20-ref4";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/20-ref5";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -3711,13 +3711,11 @@ export async function refSettle(st, m, s, verdict, env, now = Math.floor(Date.no
   const teams = room.teams, ids = teams.flat(), dbl = ids.length === 4;
   const rt = dbl ? "drt" : "rt", rw = dbl ? "drw" : "rw", rl = dbl ? "drl" : "rl";
   const finish = won(...s) || won(s[1], s[0]);
-  const win = finish ? +(s[1] > s[0]) : verdict.win;
-  const W = teams[win] || [], L = teams[1 - win] || [];
   const key = "refMatch:" + m;
   const record = await st.transaction(async tx => {
     const x = await tx.get(key);
     if (!x || x.result) return x;
-    const acc = {}, result = {}, host = !finish && verdict.host && dbl && win === 1;
+    const acc = {}, result = {};
     for (const id of ids) {
       const a = await tx.get("a:" + id);
       if (a) { season(a, now); acc[id] = a; }
@@ -3730,19 +3728,40 @@ export async function refSettle(st, m, s, verdict, env, now = Math.floor(Date.no
       return out;
     }
     const dispute = !finish && verdict.dispute;
+    let win = finish ? +(s[1] > s[0]) : verdict.win;
+    const unresolved = dispute && (dispute.conflict.length || win == null);
+    if (unresolved) win = undefined;
     if (dispute) {
       const fk = "ffs:" + day, f = (await tx.get(fk)) || {};
       f.ref_stopped = (f.ref_stopped | 0) + 1;
       if (dispute.conflict.length) f.ref_conflict = (f.ref_conflict | 0) + 1;
+      if (unresolved) {
+        // 明らかな離脱は数えない。試合結果と同じ取引で各参加者を一度だけ数える。
+        f.ref_dispute = (f.ref_dispute | 0) + 1;
+        const repeated = new Set();
+        for (const id of ids) {
+          const k = "refDispute:" + day + ":" + id;
+          const count = ((await tx.get(k)) | 0) + 1;
+          await tx.put(k, count);
+          if (count >= 3) repeated.add(id);
+        }
+        const penalty = teams.map(team => team.some(id => repeated.has(id)));
+        if (penalty[0] !== penalty[1]) {
+          win = penalty[0] ? 1 : 0;
+          f.ref_dispute_loss = (f.ref_dispute_loss | 0) + 1;
+        }
+      }
       await tx.put(fk, f);
     }
-    const valid = !dispute?.conflict?.length && W.length && ids.every(i => acc[i]);
+    const W = teams[win] || [], L = teams[1 - win] || [];
+    const host = !finish && verdict.host && dbl && win === 1;
+    const valid = W.length && ids.every(i => acc[i]);
     const tr = T => T.reduce((v, i) => v + (acc[i][rt] ?? RT0), 0) / T.length;
     const d = valid ? Math.max(1, Math.round(RK * (1 - 1 / (1 + 10 ** ((tr(host ? [L[0]] : L) - tr(W)) / 400))))) : 0;
     const lb = dbl ? (await tx.get("lbd:" + seaN(now))) || {} : {};
     for (const id of ids) {
       const a = acc[id], before = a?.[rt] ?? RT0, winner = W.includes(id);
-      let protect = !valid || (host && id === L[1]) || (!winner && s[1 - win] > s[win]);
+      let protect = !valid || (host && id === L[1]) || (!unresolved && !winner && s[1 - win] > s[win]);
       if (!protect && !winner && verdict.ambiguous && !verdict.overrun?.includes(id)) {
         const n = a.dcp?.d === day ? a.dcp.n : 0;
         if (n < 2) { a.dcp = { d: day, n: n + 1 }; protect = true; }
