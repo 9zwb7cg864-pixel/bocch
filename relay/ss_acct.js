@@ -3255,7 +3255,7 @@ await dropReq(a.clq, t.id);
     for (const [k, v] of SQM) if (now - v.t > 60) SQM.delete(k);
     for (const [k, v] of SQT) if (now - v.t > 40) SQT.delete(k);
     const sbv = Math.max(0, Math.min(99, b.bv | 0));   // ゲームの調整の版（12/19〜。送らない古い版は 0）
-    const got = SQM.get(a.id); if (got) { SQM.delete(a.id); if ((got.bv | 0) === sbv) { SQB.set(a.id, now); return J({ m: { code: got.code, host: got.host, ref: got.ref } }); } }   // 組まれた時と版がちがう（同じアカウントで別の版を開いた）なら渡さない。相手は6秒で「いない」と分かる
+    const got = SQM.get(a.id); if (got && (got.bv | 0) === sbv) { SQM.delete(a.id); SQB.set(a.id, now); return J({ m: { code: got.code, host: got.host, ref: got.ref } }); }   // 組まれた時と版がちがう（同じアカウントで別の版を開いた）なら渡さず、消しもしない（組まれた版の側が受け取れるように）
     if (sqBusy(a.id, now)) { SQ.delete(a.id); return J({ w: SQ.size }); }   // 組まれた直後・対戦中の人は、列に並べず組まない（探している画面のまま待つ）
     for (const [k, v] of SQ) if (now - v.t > 8) SQ.delete(k);
     const t0 = (SQT.get(a.id) || {}).t0 || now; SQT.set(a.id, { t0, t: now });
@@ -3286,7 +3286,7 @@ await dropReq(a.clq, t.id);
     if (b.q) { const qc = String(b.q).replace(/[^a-z0-9]/g, "").slice(0, 12); let n = 0, old = 0; for (const v of DQM.values()) if (v.code === qc) { n++; if (now - v.t >= 6) old++; } return J(old ? { gone: old } : n ? { wait: 1 } : { ok: 1 }); }
     for (const [k, v] of DQM) if (now - v.t > 90) DQM.delete(k);
     const bv = Math.max(0, Math.min(99, b.bv | 0));   // ゲームの調整の版（12/19〜。送らない古い版は 0）。ちがう版どうしは同じ試合に入れない
-    const got = DQM.get(a.id); if (got) { DQM.delete(a.id); if ((got.bv | 0) === bv) { const { bv: _b, ...m } = got; return J({ m }); } }   // 組まれた時と版がちがうなら渡さない
+    const got = DQM.get(a.id); if (got && (got.bv | 0) === bv) { DQM.delete(a.id); const { bv: _b, ...m } = got; return J({ m }); }   // 組まれた時と版がちがうなら渡さず、消しもしない
     for (const [k, v] of DQ) if (now - v.t > 8) DQ.delete(k);
     const prev = DQ.get(a.id);
     DQ.set(a.id, { id: a.id, ref: b.ref === 1, g, gn, bv, rt: a.drt || RT0, nm: nmq, t: now, t0: prev && prev.g === g ? prev.t0 : now });

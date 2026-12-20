@@ -104,6 +104,7 @@ test("組まれた後に、同じアカウントで別の版から受け取り�
   assert.equal((await b.sq()).m.host, 1);
   const j = await a.sq({ bv: 1 });
   assert.ok(!j.m);
+  assert.ok((await a.sq()).m, "組まれた版（古い版）の側は、あとから受け取れる");
   await f.leave(a, b);
 });
 
