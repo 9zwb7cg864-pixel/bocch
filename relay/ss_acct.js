@@ -186,7 +186,7 @@ function ngBad(s){const n=ngNorm(s),m=n.replace(/つ/g,""),W=ngBad.W||(ngBad.W=N
  for(const t of [n,m]){let u=t;for(const o of O)u=u.split(t===m?o.replace(/つ/g,""):o).join("_");for(const w of W)if(u.includes(t===m?w.replace(/つ/g,""):w))return true;}return false;}
 function ngSafe(s,d){return ngBad(s)?(d||"ソーセージ"):s;}
 // ゲームの版。開いたままの人に「新しい版があります」を出したいとき、ゲーム（fr.js の SSV）を同じ数に上げて公開したあとで、ここを上げる
-const SS_VER = 2;
+const SS_VER = 3;
 // iPhone アプリ向け。アプリの中のゲームは入れた時の版のままなので、ここで「更新してください」を出させる。
 //  APP_VER＝App Store に出ている版（ゲームの SSV）。アプリの SSV がこれより小さいと「App Storeで更新してください」の帯が出る。
 //           App Store に新しい版が出てから進める（審査中に進めると、まだ更新できない人に案内が出る）。
@@ -194,7 +194,7 @@ const SS_VER = 2;
 //           それより前のアプリはオンライン対戦の入口だけ止まる。ひろとさんの決まり（12/16）：新しい版が出たら、更新しないと遊べない
 //           → ふだんは APP_VER と同じ数（下の行のまま）。新しい版を App Store に出して、ページで更新できるのを確かめてから APP_VER を進める。
 //  APP_URL＝App Store のページ。
-const APP_VER = 7, APP_MIN = APP_VER, APP_URL = "https://apps.apple.com/jp/app/id6845876443";
+const APP_VER = 8, APP_MIN = APP_VER, APP_URL = "https://apps.apple.com/jp/app/id6845876443";
 const T1_LST = "sysm_t1top";   // 試験版に誘う上位10人の一覧の置き場
 // 運営の決まったメール（合言葉なしで出す分）。lst があるものは、出した瞬間の対象者を1回だけ数えて、その人たちにだけ届ける
 const SYSM = [
@@ -275,7 +275,7 @@ const TURNC = {};
 const FQ_MOVE_END = Date.parse("2026-12-25T00:00:00+09:00") / 1000;   // 分ける前（12/18）の申請・さそいを ss-v1-acct から引き取るのはこの時まで
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
-const SRV_VER = "12/20-ranked5";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/20-rel106";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -617,7 +617,7 @@ async function cwClaim(st, a, now) {
 const PROTECT_FROM = 0, PROTECT_N = 5;
 /* 12/20：ランダム対戦（sq・dq）に入れる調整の版（bv）の下限。0＝古い版も入れる。1.0.6 を公開する時に 1 にして、調整前の古い版（bv を送らない）はランダム対戦に入れない。
    古い版のアプリは APP_VER を上げると止まり、開きっぱなしのウェブ版は SS_VER を上げると「新しい版があります」が出る */
-const SQ_MIN_BV = 0;
+const SQ_MIN_BV = 1;
 function protectionLeft(a, from, now) {
   if (!(from > 0 && now > from)) return { s: 0, d: 0 };
   const used = a.rateGuard?.from === from ? a.rateGuard : null;
