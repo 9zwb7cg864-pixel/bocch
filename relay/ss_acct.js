@@ -277,7 +277,7 @@ const TURNC = {};
 const FQ_MOVE_END = Date.parse("2026-12-25T00:00:00+09:00") / 1000;   // 分ける前（12/18）の申請・さそいを ss-v1-acct から引き取るのはこの時まで
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
-const SRV_VER = "12/20-mc2";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/20-lb2";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -990,8 +990,13 @@ async function lunchStart(tx, id, b, now) {
   if (last && now - last.t < 5) return { err: "wait" };
   if (last && last.m !== m) {
     // 次の試合を始めたら、成立しなかった試合の途中経過は不要。
-    const old = "lunchMatch:" + last.m;
-    if (!(await tx.get(old))?.done) await tx.delete(old);
+    // ただし最後まで遊んで結果を送った人がいる試合は残す（12/20：全員の結果がそろう前に次の試合へ進むと、前の試合の箱が数えられなかった）。
+    // 自分が結果を送っていれば、待たずにここで自分の分を数える。
+    const old = "lunchMatch:" + last.m, ox = await tx.get(old);
+    if (ox && !ox.done) {
+      if (Object.values(ox.players || {}).some(p => p.end)) await lunchSelf(tx, last.m, ox, id, now, true);
+      else await tx.delete(old);
+    }
   }
   x.players[seat] = { id, t: now };
   await tx.put(active, { m, t: now });
@@ -1006,6 +1011,7 @@ async function lunchResult(tx, id, b, now, mid) {
   if (typeof m !== "string" || !/^[a-z0-9]{10,24}$/.test(m) || ![0, 1, 2, 3].includes(seat)) return { err: "match" };
   const key = "lunchMatch:" + m, x = await tx.get(key);
   if (x?.done) return !mid && x.awards?.[id] != null ? { added: x.awards[id] } : { err: "closed" };
+  if (!mid && x?.aw?.[id] != null) return { added: x.aw[id] };
   const p = x?.players[seat];
   if (!p || p.id !== id || now - x.start > 3600 || !lunchScore(sc)) return { err: "match" };
   const hi = Math.max(...sc), lo = Math.min(...sc), live = hi < 15 && (hi < 11 || hi - lo <= 1);
@@ -1021,10 +1027,51 @@ async function lunchResult(tx, id, b, now, mid) {
   const winner = (seat & 1) ^ (b.win ? 0 : 1);
   const end = [sc[seat & 1], sc[1 - (seat & 1)], winner, +!!b.broken].join("/");
   if (x.end && x.end !== end) {
-    await tx.put(key, { done: true }); return { err: "mismatch" };
+    await tx.put(key, { done: true, awards: x.aw || {} }); return { err: "mismatch" };
   }
-  if (!p.end) { p.end = now; x.end = end; x.winner = winner; await tx.put(key, x); }
-  return lunchAward(tx, m, x, id, now);
+  if (!p.end) { p.end = now; p.win = !!b.win; x.end = end; x.winner = winner; await tx.put(key, x); }
+  const r = await lunchAward(tx, m, x, id, now);
+  if (!r.wait && !["rate", "inactive"].includes(r.err)) return r;
+  // 12/20（持ち主の判断）：相手の報告が欠けた・確認が間に合わない時も、自分の結果が届いていれば少し待ってから自分の分を数える。
+  // 箱は1日5箱までなので甘めにする。レートの判定は変えない。
+  const s = await lunchSelf(tx, m, x, id, now, false);
+  return s || r;
+}
+// 自分の結果だけで数える。条件：全員の開始登録（ランダム・ダブルスはレートの試合の記録でもよい）、途中と最後の点数、
+// 結果を送ってから LUNCH_GRACE 秒（force＝次の試合を始めた時は待たない）。抜けた・切断で決まった・勝敗が食い違う試合は数えない。
+const LUNCH_GRACE = 8;
+async function lunchSelf(tx, m, x, id, now, force) {
+  const seat = lunchSeats(x.mask).find(i => x.players[i]?.id === id);
+  if (seat == null) return null;
+  const p = x.players[seat], key = "lunchMatch:" + m;
+  if (x.aw?.[id] != null) return { added: x.aw[id] };
+  if (!p.end || !p.mid || typeof p.win !== "boolean" || (!force && now - p.end < LUNCH_GRACE)) return null;
+  let joined = lunchSeats(x.mask).every(i => x.players[i]);
+  if (x.mode === "rand") {
+    const f = await tx.get("rf:" + m), r = await tx.get("rd:" + m);
+    if (f && (f.w || f.v)) return null;   // 途中抜けの申し出で決まった試合
+    if (f?.b && (f.a === id || f.b === id)) joined = true;
+    if (r && r.t >= x.start && (p.win ? r.w : r.l) !== id) return null;   // レートの結果と勝敗が逆
+  } else if (x.mode === "dq") {
+    const r = await tx.get("dqx:" + m);
+    if (r && (r.bad || r.lv)) return null;
+    if (r && [...(r.A || []), ...(r.B || [])].includes(id) && (seat & 1 ? r.B : r.A)?.[seat >> 1] === id) joined = true;
+    if (r?.done && r.d && r.d[id] != null && (r.d[id] > 0) !== p.win) return null;
+  }
+  if (!joined) return null;
+  const a = await tx.get("a:" + id);
+  if (!a || a.ban) return null;
+  const k = "lunch:" + id, l = (await tx.get(k)) || { points: 0, earned: 0, opened: 0, rev: 0 }, day = jstDay(now);
+  if (l.day !== day) { l.day = day; l.today = 0; }
+  const add = l.today >= 5 ? 0 : p.win ? 2 : 1;
+  if (add) {
+    l.points += add; l.rev++;
+    if (l.points >= 10) { l.points -= 10; l.today++; l.earned++; }
+    await tx.put(k, l);
+  }
+  x.aw = { ...(x.aw || {}), [id]: add };
+  await tx.put(key, x);
+  return { added: add };
 }
 // 結果報告が先に全員分届いたときは、レート確定時に処理。画面を閉じても再送に頼らない。
 async function lunchRated(st, m, id, now, wl) {
@@ -1040,10 +1087,10 @@ async function lunchRated(st, m, id, now, wl) {
 }
 // wl = [勝った人, 負けた人]。加点の決まりは lunchAward と同じ（勝ち2・負け1、10で1箱、1日5箱まで）。
 async function lunchAwardRated(tx, m, wl, now) {
-  const awards = {}, day = jstDay(now);
+  const awards = { ...((await tx.get("lunchMatch:" + m))?.aw || {}) }, day = jstDay(now);
   for (let i = 0; i < 2; i++) {
     const uid = wl[i], a = uid && await tx.get("a:" + uid);
-    if (!a || a.ban) continue;
+    if (!a || a.ban || awards[uid] != null) continue;
     const k = "lunch:" + uid, l = (await tx.get(k)) || { points: 0, earned: 0, opened: 0, rev: 0 };
     if (l.day !== day) { l.day = day; l.today = 0; }
     awards[uid] = l.today >= 5 ? 0 : i === 0 ? 2 : 1;
@@ -1073,9 +1120,10 @@ async function lunchAward(tx, m, x, id, now) {
     const a = await tx.get("a:" + uid);
     if (!a || a.ban || (await tx.get("lunchPlay:" + uid))?.m !== m) return { err: "inactive" };
   }
-  const awards = {}, day = jstDay(now);
+  const awards = { ...(x.aw || {}) }, day = jstDay(now);
   for (const i of seats) {
     const uid = x.players[i].id, k = "lunch:" + uid;
+    if (awards[uid] != null) continue;   // 先に自分の結果だけで数えた人
     const l = (await tx.get(k)) || { points: 0, earned: 0, opened: 0, rev: 0 };
     if (l.day !== day) { l.day = day; l.today = 0; }
     awards[uid] = l.today >= 5 ? 0 : (i & 1) === winner ? 2 : 1;
