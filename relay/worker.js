@@ -215,12 +215,12 @@ export class Topic extends DurableObject {
   // ランダムマッチの待ち合わせ枠（r0〜r5）：待つのは最長30秒なので、取ってから60秒たった枠は試合中。
   // 試合中の通信に仲介は要らないので、枠を空けて次の人が使えるようにする（空けないと、試合中の人で6枠が埋まって誰もマッチしなくなる）
   // さらに、相手が見つかった（部屋を作った側が返事＝ANSWERを出した）枠は、合図のやり取りが済む8秒後に空ける。60秒待つと1分に6試合しか成立しない
-  slotDone(ws, nowMs) { const a = ws.deserializeAttachment() || {}; return /^tsuyoi-badminton-r\d{1,2}$/.test(a.p || "") && (nowMs - (a.c || a.t || 0) > 60000 || (a.u > 0 && nowMs - a.u > 8000)); }
+  slotDone(ws, nowMs) { const a = ws.deserializeAttachment() || {}; return /^tsuyoi-badminton-(b\d{1,2}-)?r\d{1,2}$/.test(a.p || "") && (nowMs - (a.c || a.t || 0) > 60000 || (a.u > 0 && nowMs - a.u > 8000)); }
   peerMsg(ws, a, msg) {
     if (typeof msg !== "string" || msg.length > 65536) return;
     let m; try { m = JSON.parse(msg); } catch (e) { return; }
     if (!m || typeof m.dst !== "string" || !["OFFER", "ANSWER", "CANDIDATE", "LEAVE"].includes(m.type)) return;
-    if (m.type === "ANSWER" && !a.u && /^tsuyoi-badminton-r\d{1,2}$/.test(a.p || "")) { try { a.u = Date.now(); ws.serializeAttachment(a); } catch (e) {} }
+    if (m.type === "ANSWER" && !a.u && /^tsuyoi-badminton-(b\d{1,2}-)?r\d{1,2}$/.test(a.p || "")) { try { a.u = Date.now(); ws.serializeAttachment(a); } catch (e) {} }
     let to = this.peerFind(m.dst);
     if (to && m.type === "OFFER" && this.slotDone(to, Date.now())) { try { to.serializeAttachment({ x: 1 }); to.close(1000, "slot freed"); } catch (e) {} to = null; }
     if (to) { try { to.send(JSON.stringify({ type: m.type, src: a.p, dst: m.dst, payload: m.payload })); return; } catch (e) {} }
