@@ -95,7 +95,9 @@ async function progress(f, u, m, win, points, flakes) {
 for (const queue of ["sq", "dq"]) {
   test(queue + " は保存済みレベル5から。待ち時間が長くても別の列と組まない", async t => {
     const f = fixture(t), low = await f.user(4), high = await f.user();
-    assert.deepEqual(await low.api(queue, { v: 2, lv: 99 }), { err: "lv" });
+    assert.deepEqual(await low.api(queue, { v: 2, bv: 1, lv: 99 }), { err: "lv" });
+    assert.ok("w" in await low.api(queue, { v: 2, lv: 99 }));   // カジュアルを知らない古い版（bv を送らない）は断らない
+    await low.api(queue, { x: 1 });
     const others = queue === "dq" ? [await f.user(), await f.user()] : [];
     for (let i = 0; i < 5; i++) {
       assert.equal((await low.api(queue, { v: 2, cs: 1 })).w, 1);
@@ -118,7 +120,9 @@ for (const casual of [true, false]) {
     const report = { m, win: false, op: a.id, cs: +!casual };
     const second = await b.api("rate", report);
     assert.equal(second.d, casual ? 0 : -16);
-    assert.equal((await first).d, casual ? 0 : 16);
+    const fr = await first;
+    assert.equal(fr.d, casual ? 0 : 16);
+    assert.equal(fr.cs, +casual);   // 先に送って待っていた側にも種類を返す
     await b.api("rate", report);
     const A = await a.read(), B = await b.read();
     assert.deepEqual([A.rt, B.rt, A.cww.n], casual ? [1100, 1100, 0] : [1116, 1084, 1]);
@@ -310,8 +314,11 @@ test("途中抜けも1試合。本人の減少は0、相手は上昇。切断判
   await b.api("rhb", { m, s: [2, 3] });
   f.tick(20);
   await a.api("rhb", { m, s: [3, 2] });
+  const rw0 = (await a.read()).rw | 0;
   const won = await a.api("rff", { m });
   assert.equal(won.d, 16);
+  assert.equal((await a.read()).rw | 0, rw0 + 1);   // 抜けた相手への勝ちも勝ち数に入る
+  assert.equal(won.pg, 0);
   assert.equal(won.prot, 0);
   assert.deepEqual(won.rateProt, { s: 4, d: 5 });
   assert.equal((await b.api("rff", { m })).d, 0);

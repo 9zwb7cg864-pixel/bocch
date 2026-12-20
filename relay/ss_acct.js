@@ -275,7 +275,7 @@ const TURNC = {};
 const FQ_MOVE_END = Date.parse("2026-12-25T00:00:00+09:00") / 1000;   // 分ける前（12/18）の申請・さそいを ss-v1-acct から引き取るのはこの時まで
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
-const SRV_VER = "12/19-ranked3";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/20-ranked4";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -3075,7 +3075,7 @@ await dropReq(a.clq, t.id);
     if (b.q) { const qc = String(b.q).replace(/[^a-z0-9]/g, "").slice(0, 12); for (const [k, v] of SQM) if (v.code === qc) { if (now - v.t >= 6) { SQM.delete(k); return J({ gone: 1 }); } return J({ wait: 1 }); } return J({ ok: 1 }); }
     if ((b.v | 0) < 2) return J({ err: "old" }, 426);   // 対戦中の合図と点数を送らない古い版は、新しい版と当てない（古い版どうしは今までの方法で当たる）
     const cs = b.cs === 1;
-    if (!cs && (lgProf(a.p)?.lv | 0) < 5) return J({ err: "lv" });
+    if (!cs && (b.bv | 0) > 0 && (lgProf(a.p)?.lv | 0) < 5) return J({ err: "lv" });   // 12/20：カジュアルを知らない古い版（bv を送らない）は、今までどおりレベルで断らない
     for (const [k, v] of SQM) if (now - v.t > 60) SQM.delete(k);
     for (const [k, v] of SQT) if (now - v.t > 40) SQT.delete(k);
     const sbv = Math.max(0, Math.min(99, b.bv | 0));   // ゲームの調整の版（12/19〜。送らない古い版は 0）
@@ -3109,7 +3109,7 @@ await dropReq(a.clq, t.id);
     // 組まれた4人のうち、まだ知らせを受け取りに来ていない人がいるか（12/13）。6秒たっても来ない人がいれば、そろわないので、待たずに並び直せる
     if (b.q) { const qc = String(b.q).replace(/[^a-z0-9]/g, "").slice(0, 12); let n = 0, old = 0; for (const v of DQM.values()) if (v.code === qc) { n++; if (now - v.t >= 6) old++; } return J(old ? { gone: old } : n ? { wait: 1 } : { ok: 1 }); }
     const cs = b.cs === 1;
-    if (!cs && (lgProf(a.p)?.lv | 0) < 5) return J({ err: "lv" });
+    if (!cs && (b.bv | 0) > 0 && (lgProf(a.p)?.lv | 0) < 5) return J({ err: "lv" });   // 12/20：カジュアルを知らない古い版（bv を送らない）は、今までどおりレベルで断らない
     for (const [k, v] of DQM) if (now - v.t > 90) DQM.delete(k);
     const bv = Math.max(0, Math.min(99, b.bv | 0));   // ゲームの調整の版（12/19〜。送らない古い版は 0）。ちがう版どうしは同じ試合に入れない
     const got = DQM.get(a.id); if (got) DQM.delete(a.id);
@@ -3524,7 +3524,7 @@ await dropReq(a.clq, t.id);
       if (pn >= 2) { prot = 0; await ffc("protect_over"); } else { L_.dcp = { d: day, n: pn + 1 }; await ffc("protect"); }
     }
     const d = Math.max(1, Math.round(RK * (1 - 1 / (1 + Math.pow(10, (rl - rw) / 400)))));
-    W_.rt = rw + d; peak(W_); if (!prot) { L_.rt = guarded ? rl : Math.max(0, rl - d); L_.rl = (L_.rl | 0) + 1; if (!guarded && ((r.q && r.q[lid]) || (hb[lid] && hb[lid].q))) lqAdd(L_, m, now); }   // ランク保護で守った負けは、あとでランクも減らさない W_.rw = (W_.rw | 0) + 1;   // lqAdd：負けた側が結果の画面を見ないまま閉じていた時に、あとでランクを引くための控え
+    W_.rt = rw + d; peak(W_); if (!prot) { L_.rt = guarded ? rl : Math.max(0, rl - d); L_.rl = (L_.rl | 0) + 1; if (!guarded && ((r.q && r.q[lid]) || (hb[lid] && hb[lid].q))) lqAdd(L_, m, now); } W_.rw = (W_.rw | 0) + 1;   // ランク保護で守った負けは、あとでランクも減らさない。   // lqAdd：負けた側が結果の画面を見ないまま閉じていた時に、あとでランクを引くための控え
     await cwWin(st, W_, now);
     { const lb = await lbGet(st, "lb:" + seaN(now)); for (const x of [a, o]) lb[x.id] = [x.rt, x.nm || "", x.ch || "", x.rw | 0, x.rl | 0]; lbTrim(lb); lbDirty(st); }
     await susNote(st, day, W_, L_, fpn + 1, now);
@@ -3578,7 +3578,7 @@ await dropReq(a.clq, t.id);
       for (let i = 0; i < 8; i++) {
         await new Promise(r2 => setTimeout(r2, 500));
         const dn = RMD.get(m);
-        if (dn) { const a2 = (await st.get("a:" + a.id)) || a; return J({ ...view(a2, now, CC), d: singlesDelta(dn, a.id) }); }
+        if (dn) { const a2 = (await st.get("a:" + a.id)) || a; return J({ ...view(a2, now, CC), d: singlesDelta(dn, a.id), cs: dn.cs ? 1 : 0, pg: pgOf(dn, a.id) }); }   // 12/20：種類と保護も返す（前は先に送った側だけ「ランク保護中」が出なかった）
       }
       return J({ ...view(a, now, CC), wait: 1 });
     }
