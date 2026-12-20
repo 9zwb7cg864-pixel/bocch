@@ -48,7 +48,8 @@ function fixture(t) {
     obj.env.SS_TEST_NOW = "1";
     obj.env.SS_TEST_PROTECT_FROM = now + offset;
   };
-  return { user, modes, rows, protect, tick: s => { now += s; } };
+  const minBv = n => { obj.env.SS_TEST_NOW = "1"; obj.env.SS_TEST_MIN_BV = n; };
+  return { user, modes, rows, protect, minBv, tick: s => { now += s; } };
 }
 
 async function singles(f, casual) {
@@ -364,4 +365,14 @@ test("ダブルスで同じチームの2人の残数が違う場合にも個別�
   assert.ok((await seats[0].read()).drt < before);
   assert.equal((await next.seats[2].read()).drt, 1100);
   assert.equal((await next.seats[2].api("me")).prot.d, 4);
+});
+
+test("公開の後（SQ_MIN_BV=1）は、調整前の古い版をランダム対戦に入れない", async t => {
+  const f = fixture(t);
+  f.minBv(1);
+  const old = await f.user(), a = await f.user(), b = await f.user();
+  assert.equal((await old.api("sq", { v: 2 })).err, "old");
+  assert.equal((await old.api("dq", { gn: 2 })).err, "old");
+  assert.equal((await a.api("sq", { v: 2, bv: 1, cs: 1 })).w, 1);
+  assert.ok((await b.api("sq", { v: 2, bv: 1, cs: 1 })).m);
 });

@@ -275,7 +275,7 @@ const TURNC = {};
 const FQ_MOVE_END = Date.parse("2026-12-25T00:00:00+09:00") / 1000;   // 分ける前（12/18）の申請・さそいを ss-v1-acct から引き取るのはこの時まで
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
-const SRV_VER = "12/20-ranked4";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/20-ranked5";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -615,6 +615,9 @@ async function cwClaim(st, a, now) {
 }
 // 調整の公開時刻。日本時間の Date.parse("YYYY-MM-DDTHH:mm:ss+09:00") / 1000 を設定。0 は無効。
 const PROTECT_FROM = 0, PROTECT_N = 5;
+/* 12/20：ランダム対戦（sq・dq）に入れる調整の版（bv）の下限。0＝古い版も入れる。1.0.6 を公開する時に 1 にして、調整前の古い版（bv を送らない）はランダム対戦に入れない。
+   古い版のアプリは APP_VER を上げると止まり、開きっぱなしのウェブ版は SS_VER を上げると「新しい版があります」が出る */
+const SQ_MIN_BV = 0;
 function protectionLeft(a, from, now) {
   if (!(from > 0 && now > from)) return { s: 0, d: 0 };
   const used = a.rateGuard?.from === from ? a.rateGuard : null;
@@ -1393,6 +1396,7 @@ const bstBand = rt => { rt = rt | 0; return rt >= 1400 ? "s" : rt >= 1200 ? "a" 
 async function ssAcct0(obj, req, h, action, now, pre = null) {   // pre：ssAcct1 で先に読んだ本文 { t：文字列, b：解いた中身（解けた時だけ） }
   const protectFrom = obj.env.SS_TEST_NOW === "1" && obj.env.SS_TEST_PROTECT_FROM != null
     ? Number(obj.env.SS_TEST_PROTECT_FROM) : PROTECT_FROM;
+  const minBv = obj.env.SS_TEST_NOW === "1" && obj.env.SS_TEST_MIN_BV != null ? Number(obj.env.SS_TEST_MIN_BV) : SQ_MIN_BV;
   const view = (a, t, cc = "") => {
     const v = accountView(a, t, cc, obj.env);
     // rff の prot は従来の切断判定（数値）。旧版の画面が真偽値として読む。
@@ -3074,6 +3078,7 @@ await dropReq(a.clq, t.id);
     // 待つ側は20秒待たずに並び直せる。q＝組まれた時の番号
     if (b.q) { const qc = String(b.q).replace(/[^a-z0-9]/g, "").slice(0, 12); for (const [k, v] of SQM) if (v.code === qc) { if (now - v.t >= 6) { SQM.delete(k); return J({ gone: 1 }); } return J({ wait: 1 }); } return J({ ok: 1 }); }
     if ((b.v | 0) < 2) return J({ err: "old" }, 426);   // 対戦中の合図と点数を送らない古い版は、新しい版と当てない（古い版どうしは今までの方法で当たる）
+    if ((b.bv | 0) < minBv) return J({ err: "old" });   // 調整前の古い版はランダム対戦に入れない（SQ_MIN_BV）
     const cs = b.cs === 1;
     if (!cs && (b.bv | 0) > 0 && (lgProf(a.p)?.lv | 0) < 5) return J({ err: "lv" });   // 12/20：カジュアルを知らない古い版（bv を送らない）は、今までどおりレベルで断らない
     for (const [k, v] of SQM) if (now - v.t > 60) SQM.delete(k);
@@ -3108,6 +3113,7 @@ await dropReq(a.clq, t.id);
     if (b.x) { DQ.delete(a.id); DQM.delete(a.id); return J({ ok: 1 }); }
     // 組まれた4人のうち、まだ知らせを受け取りに来ていない人がいるか（12/13）。6秒たっても来ない人がいれば、そろわないので、待たずに並び直せる
     if (b.q) { const qc = String(b.q).replace(/[^a-z0-9]/g, "").slice(0, 12); let n = 0, old = 0; for (const v of DQM.values()) if (v.code === qc) { n++; if (now - v.t >= 6) old++; } return J(old ? { gone: old } : n ? { wait: 1 } : { ok: 1 }); }
+    if ((b.bv | 0) < minBv) return J({ err: "old" });   // 調整前の古い版はランダム対戦に入れない（SQ_MIN_BV）
     const cs = b.cs === 1;
     if (!cs && (b.bv | 0) > 0 && (lgProf(a.p)?.lv | 0) < 5) return J({ err: "lv" });   // 12/20：カジュアルを知らない古い版（bv を送らない）は、今までどおりレベルで断らない
     for (const [k, v] of DQM) if (now - v.t > 90) DQM.delete(k);
