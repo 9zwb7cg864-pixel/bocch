@@ -276,7 +276,7 @@ const FQ_MOVE_END = Date.parse("2026-12-25T00:00:00+09:00") / 1000;   // 分け�
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
 const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = await st.get("rd:" + m); } catch (e) {} } return dn || null; };   // 結果（rate）で決まった試合か（メモリ → ストレージ。rd: は消さないので古い試合も分かる）
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
-const SRV_VER = "12/20-wg1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/20-wg2";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -292,16 +292,24 @@ const sqBusy = (id, now) => { const t = SQB.get(id); if (t && now - t < 6) retur
 const sqPlay = (id, m, now) => { if (SQP.size > 4000) { for (const [k, v] of SQP) if (now - v.t > 60) SQP.delete(k); } SQP.set(id, { m, t: now }); SQ.delete(id); SQT.delete(id); };
 const sqDone = (m, ids, now) => { for (const id of ids) { const p = SQP.get(id); if (p && p.m === m) SQP.delete(id); } if (now - SQEt > 60) { SQEt = now; for (const [k, t] of SQE) if (now - t > 3600) SQE.delete(k); } SQE.set(m, now); };
 const DQ = new Map(), DQM = new Map();   // ダブルスのランダムマッチ：待っている人と、決まった組み合わせ（メモリだけ）   // オンライン表示・預かりの有無（メモリだけ）
-// 勝敗を決めた後、減点だけを止める。途中抜けは申し出後の一人プレイを除くため
-// 本人ごとに申し出→最初の合図→メモリ→控えの順。別の人の記録が食い違えばリードを優先。
-// [自分のチーム, 相手チーム]。勝ち点に達した場合も必ずリード。デュースの同点は含めない。
+// 減点を止めるには勝ち側の鍵つきの点数が必要。途中抜けの申し出があれば
+// その時点の合図と控えに固定し、後から届いた点数や勝ち側の sc は使わない。
 async function leadGuard(st, day, m, losers, winners, route, rf) {
-  const ids = [...losers, ...winners], hb = RHB.get(m);
-  const score = id => rf?.s?.[id]?.s ?? rf?.h?.[id]?.s ?? hb?.[id]?.s;
-  const hs = ids.some(id => !score(id)) ? await st.get("hs:" + m) : null;
-  const lead = ids.some(id => {
-    const sc = score(id) ?? hs?.[id]?.s;
-    return Array.isArray(sc) && (losers.includes(id) ? sc[0] > sc[1] : sc[1] > sc[0]);
+  if (!winners.length) return false;
+  const hb = rf?.h ?? RHB.get(m);
+  const missing = [...winners, ...losers].some(id => !hb?.[id]?.s);
+  const hs = rf?.h ? rf.hBackup : missing ? await st.get("hs:" + m) : null;
+  const record = id => hb?.[id]?.s ? hb[id] : hs?.[id];
+  const lead = winners.some(id => {
+    const w = record(id);
+    if (!w?.verified || !Array.isArray(w.s)) return false;
+    const [winnerPts, loserPts] = w.s;
+    if (loserPts > winnerPts) return true;
+    // 切断後の加点は最大2点まで。負け側の得点そのものは両端末の一致が必要。
+    return losers.some(other => {
+      const sc = rf?.s?.[other]?.s ?? record(other)?.s;
+      return Array.isArray(sc) && sc[0] === loserPts && sc[0] > sc[1] && winnerPts - sc[1] <= 2;
+    });
   });
   if (!lead) return false;
   const key = "ffs:" + day, f = (await st.get(key)) || {}, name = "guard_" + route;
@@ -1684,13 +1692,13 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     if (!sec && x0 && x0.au) return J({ ok: 1 });
     h._t = now; const x = h[id] || (Object.keys(h).length <= 4 ? (h[id] = { t: now, g: 0, st: GT.S }) : null);   // ダブルスは4人
     if (x && sec) { x.au = sec; if (!RMD.has(m) && !SQE.has(m)) sqPlay(id, m, now); }   // 本人の鍵つきの合図＝対戦中（12/19。鍵なしは、ほかの人が送れるので使わない）
-    if (x) { if (hbEl(x, now) > 11) x.g = now; x.t = now; x.st = GT.S; if (Array.isArray(b.s) && b.s.length === 2) { x.s = [Math.max(0, Math.min(99, b.s[0] | 0)), Math.max(0, Math.min(99, b.s[1] | 0))]; x.sv = b.sv ? 1 : 0; } const aw = +b.aw || 0; if (aw >= 8000) x.aw = { t: now, d: Math.min(600000, aw) }; if (b.q) x.q = 1; if (b.fin && sec) x.fin = now; }   // q：あとでランクを引く仕組み（lqa）を知っている版   // aw：画面を離れている／画面が止まっている時間（ミリ秒）。8秒以上なら「いなかった」と記録する
+    if (x) { if (hbEl(x, now) > 11) x.g = now; x.t = now; x.st = GT.S; if (Array.isArray(b.s) && b.s.length === 2) { x.s = [Math.max(0, Math.min(99, b.s[0] | 0)), Math.max(0, Math.min(99, b.s[1] | 0))]; x.sv = b.sv ? 1 : 0; x.verified = !!sec; } const aw = +b.aw || 0; if (aw >= 8000) x.aw = { t: now, d: Math.min(600000, aw) }; if (b.q) x.q = 1; if (b.fin && sec) x.fin = now; }   // q：あとでランクを引く仕組み（lqa）を知っている版   // aw：画面を離れている／画面が止まっている時間（ミリ秒）。8秒以上なら「いなかった」と記録する
     // 点数が変わった時と、離れていたと分かった時だけ、ストレージにも残す（12/13）：前はメモリだけで、サーバーの入れかえ（公開のたび）で消え、
     // 片方だけ結果が届いた試合や、両方が「勝った」と送った試合のレートが決まらなかった。途中抜けの勝敗はメモリだけで決め、減点を止める時は控えも使う
     // 12/18：前は1点ごと（両方の人の合図のたびに）書いていて、混む時間はこれがいちばん多い書き込みだった。書くのは、最初・離れていたと分かった時・どちらかが9点以上（終わり近く）、
     // それ以外は同じ人について20秒に1回までにする（サーバーの入れかえで消えた時に使う控えなので、終わり近くの点数と「離れていた」が残れば決め方は変わらない）
-    if (x) { const sig = JSON.stringify([x.s || null, x.sv | 0, x.aw ? x.aw.t : 0]), awT = x.aw ? x.aw.t : 0;
-      if (x._k !== sig && !(x._w && awT === (x._wa | 0) && !(x.s && Math.max(x.s[0], x.s[1]) >= 9) && now - x._w < 20)) { x._k = sig; x._w = now; x._wa = awT; try { const hk = "hs:" + m, o = (await st.get(hk)) || {}; o[id] = { s: x.s || null, sv: x.sv | 0, t: now, aw: x.aw || null }; if (Object.keys(o).length <= 4) await st.put(hk, o); } catch (e) {} } }
+    if (x) { const sig = JSON.stringify([x.s || null, x.sv | 0, x.verified, x.aw ? x.aw.t : 0]), awT = x.aw ? x.aw.t : 0;
+      if (x._k !== sig && !(x._w && awT === (x._wa | 0) && !(x.s && Math.max(x.s[0], x.s[1]) >= 9) && now - x._w < 20)) { x._k = sig; x._w = now; x._wa = awT; try { const hk = "hs:" + m, o = (await st.get(hk)) || {}; o[id] = { s: x.s || null, verified: !!x.verified, sv: x.sv | 0, t: now, aw: x.aw || null }; if (Object.keys(o).length <= 4) await st.put(hk, o); } catch (e) {} } }
     return J({ ok: 1 });
   }
   // 入れ物 ss-v1-fr（フレンドの見張り・申請・オンラインの人数・接続失敗の数。12/18 から）で受けた問い合わせか。印は入口（worker.js）が付け、外から付けても入口で消える
@@ -3378,8 +3386,21 @@ await dropReq(a.clq, t.id);
     // その点数が合図で届き、「進んでいる方の点数」で決めていたので、切れた時に勝っていた側が負けになっていた。
     // r.s＝それぞれが申し出た時の点数（その人から見た [自分, 相手] とサーブ権）、r.h＝最初の申し出の時に合図に残っていた点数
     const mc = Array.isArray(b.sc) && b.sc.length === 2 ? { s: [Math.max(0, Math.min(99, b.sc[0] | 0)), Math.max(0, Math.min(99, b.sc[1] | 0))], sv: b.sv ? 1 : 0 } : null;
-    { let ch = false; const hs = x => x && Array.isArray(x.s) ? { s: [x.s[0] | 0, x.s[1] | 0], sv: x.sv ? 1 : 0 } : null;
-      if (!r.h) { r.h = {}; for (const id of [a.id, oid]) { const v = hs(hb[id]); if (v) r.h[id] = v; } ch = true; }
+    { let ch = false; const hs = x => x && Array.isArray(x.s) ? { s: [x.s[0] | 0, x.s[1] | 0], sv: x.sv ? 1 : 0, verified: !!x.verified } : null;
+      if (!r.h) {
+        r.h = {};
+        const ids = [a.id, oid];
+        for (const id of ids) { const v = hs(hb[id]); if (v) r.h[id] = v; }
+        // 控えは減点の確認専用。勝敗を決める sOf には混ぜない。
+        if (ids.some(id => !r.h[id])) {
+          const backup = await st.get("hs:" + m);
+          for (const id of ids) {
+            const v = hs(backup?.[id]);
+            if (!r.h[id] && v) (r.hBackup ??= {})[id] = v;
+          }
+        }
+        ch = true;
+      }
       if (!r.s) r.s = {}; if (!r.s[a.id]) { const v = mc || r.h[a.id] || hs(hb[a.id]); if (v) { r.s[a.id] = v; ch = true; } }
       if (ch) await st.put(k, r); }
     const sOf = id => (r.s && r.s[id]) || (r.h && r.h[id]) || null;   // その人から見た点数（申し出の時 → 最初の申し出の時の合図）
