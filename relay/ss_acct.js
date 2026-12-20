@@ -1822,13 +1822,13 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       return J({ id: t.id, nm: t.nm || "", before, after: { gem: t.gem, gear: 0 }, chars: t.chars || [] });
     }
     if (action === "opaid") {   // 持ち主：有償ジェムの未使用残高を数える（資金決済法の基準日用）。start から2000件ずつ。全部足すと、全アカウントの合計。見るだけ（書きかえない）
-      let start = String(b.start || ""), n = 0, gp = 0, gy = 0, users = 0, more = 0;
+      let start = String(b.start || ""), n = 0, gp = 0, gy = 0, users = 0, more = 0, all = 0;   // all＝配った分も含めたジェム全部の合計
       for (let g = 0; g < 4; g++) {
         const m = await slowList(st, { prefix: "a:", startAfter: start || undefined, limit: 500 }); if (!m.size) break;
-        for (const [k, v] of m) { start = k; n++; if (!v) continue; const c = paidInit({ gem: v.gem, log: v.log, gp: v.gp, gy: v.gy }); if (c.gp > 0) { users++; gp += c.gp; gy += c.gy; } }
+        for (const [k, v] of m) { start = k; n++; if (!v) continue; all += Math.max(0, v.gem | 0); const c = paidInit({ gem: v.gem, log: v.log, gp: v.gp, gy: v.gy }); if (c.gp > 0) { users++; gp += c.gp; gy += c.gy; } }
         more = m.size === 500 ? 1 : 0; if (!more) break;
       }
-      return J({ n, users, gp, yen: gy, next: more ? start : "" });
+      return J({ n, users, gp, yen: gy, all, next: more ? start : "" });
     }
     if (action === "odfl") {   // 持ち主：2つのタブの不具合（12/16）で増えすぎた分を引く。dry で見るだけ。scan で探す（start から2000件ずつ）
       const now0 = now, since = Math.max(0, +b.since || 0);
