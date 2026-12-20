@@ -271,6 +271,7 @@ test("最初の5敗は減らず勝者は毎回上がる。6試合目は通常。
       else assert.ok(result.d < 0);
       if (seat === 1) assert.equal((await u.read()).drt, before + result.d);
     }
+    assert.equal((await seats[0].api("rate2", { code, n, win: false })).pg, n < 5 ? 1 : 0);   // 先に送って待っていた側が聞き直しても、保護の印が返る
     for (const u of [a, b]) {
       assert.deepEqual((await u.api("me")).prot, { s: 0, d: Math.max(0, 4 - n) });
       assert.equal((await u.read()).drt === 1100, n < 5);
@@ -377,4 +378,19 @@ test("公開の後（SQ_MIN_BV=1）は、調整前の古い版をランダム対
   assert.equal((await old.api("dq", { gn: 2 })).err, "old");
   assert.equal((await a.api("sq", { v: 2, bv: 1, cs: 1 })).w, 1);
   assert.ok((await b.api("sq", { v: 2, bv: 1, cs: 1 })).m);
+});
+
+test("ランク保護中のダブルスでホストが抜けた負けは、レートもランクも減らさない", async t => {
+  const f = fixture(t);
+  f.protect();
+  const { seats, code } = await doubles(f, false);
+  await seats[0].api("rhb", { m: code, s: [2, 3], q: 1 });
+  f.tick(20);
+  await seats[1].api("rhb", { m: code, s: [3, 2] });
+  assert.equal((await seats[1].api("dqff", { code })).d, 16);
+  assert.equal((await seats[0].read()).drt, 1100);
+  assert.ok(!((await seats[0].read()).lq || []).some(x => x.m === code));   // あとでランクを減らす控えを残さない
+  const again = await seats[0].api("rate2", { code, win: false });   // 抜けたホストが戻って結果を聞いても、保護の印が返る
+  assert.equal(again.d, 0);
+  assert.equal(again.pg, 1);
 });

@@ -275,7 +275,7 @@ const TURNC = {};
 const FQ_MOVE_END = Date.parse("2026-12-25T00:00:00+09:00") / 1000;   // 分ける前（12/18）の申請・さそいを ss-v1-acct から引き取るのはこの時まで
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
-const SRV_VER = "12/20-rel106";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/20-rel106b";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -3170,7 +3170,7 @@ await dropReq(a.clq, t.id);
         await snowDoubles();
       }
       try { await st.delete("hs:" + rk); } catch (e) {}
-      return J({ ...view(a, now, CC), d: (x.d || {})[a.id] | 0 });
+      return J({ ...view(a, now, CC), d: (x.d || {})[a.id] | 0, cs: x.cs ? 1 : 0, pg: x.pg && x.pg[a.id] ? 1 : 0 });   // 12/20：決まった後に聞きに来た人にも、種類と保護の印を返す
     }
     if (x.rp[a.id] == null) {
       if (typeof b.win !== "boolean") x.xmInvalid = true;
@@ -3249,7 +3249,7 @@ await dropReq(a.clq, t.id);
     if (!x || now - x.t > 3 * 3600) return J({ err: "bad" }, 400);
     const host = x.A[0], mate = x.A[1], inA = x.A.includes(a.id), inB = x.B.includes(a.id);
     if ((!inA && !inB) || a.id === host) return J({ err: "bad" }, 400);
-    if (x.done) return J({ ...view(a, now, CC), done: 1, lv: x.lv ? 1 : 0, mate: x.lv && a.id === mate ? 1 : 0, d: (x.d || {})[a.id] | 0 });
+    if (x.done) return J({ ...view(a, now, CC), done: 1, lv: x.lv ? 1 : 0, mate: x.lv && a.id === mate ? 1 : 0, d: (x.d || {})[a.id] | 0, ...(x.cs ? { cs: 1 } : {}), pg: x.pg && x.pg[a.id] ? 1 : 0 });
     if (Object.keys(x.rp || {}).length) return J({ ...view(a, now, CC), void: 1 });   // もう結果が届き始めている試合は、ふつうの決め方に任せる
     const hb = RHB.get(rk) || {}, me = hb[a.id], hh = hb[host];
     const meGap = !me || now - me.t > 12 || (me.g && now - me.g <= 25);   // 申し出た本人の合図が止まっていた＝本人の通信が切れていたのかもしれない
@@ -3271,7 +3271,7 @@ await dropReq(a.clq, t.id);
     x.d = {}; const lk = "lbd:" + seaN(now), lb = (await st.get(lk)) || {};
     for (const i of x.B) await doublesRating(st, x, acc[i], d, now, protectFrom);
     await doublesRating(st, x, acc[host], -d, now, protectFrom);
-    if (hh?.q) lqAdd(acc[host], rk, now);
+    if (hh?.q && !(x.pg && x.pg[host])) lqAdd(acc[host], rk, now);   // 12/20：ランク保護で守った負けは、あとでランクも減らさない（シングルスと同じ）
     x.d[mate] = 0;
     for (const o of Object.values(acc)) { lb[o.id] = [o.drt, o.nm || "", o.ch || "", o.drw | 0, o.drl | 0]; await st.put("a:" + o.id, o); }
     await st.put(lk, lb); x.done = 1; x.lv = host; await recordResult(st, "dqx:" + rk, x); try { await st.delete("hs:" + rk); } catch (e) {}
