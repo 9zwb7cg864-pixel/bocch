@@ -89,3 +89,16 @@ test("止まりを引くのは止まりの後に届いた合図の間だけ（�
   assert.ok(j.d > 0, "b の勝ち: " + JSON.stringify(j));
   assert.equal(f.rows.get("rf:" + m).y, "win_stopped");
 });
+
+test("問い合わせが来ないだけ（時計は動いている）の間は止まりに数えない：35秒だれも来ずに戻っても、合図の止まった人は負け", async () => {
+  const f = await fixture(), a = await f.user(), b = await f.user(), m = mid();
+  await a.api("rstart", { m, op: b.id, q: 1 }); await b.api("rstart", { m, op: a.id, q: 1 });
+  for (let i = 0; i < 4; i++) { f.tick(5); await a.hb(m, [2, 1]); await b.hb(m, [1, 2]); }
+  await new Promise(r => setTimeout(r, 2200));            // 本当の時計で2秒あまり、だれも来ない（時計は動いている）
+  await alone(f, b, m, [1, 2], 14);                       // a は 14 秒合図なし
+  let j = null;
+  for (let t = 0; t < 40; t += 3) { j = await b.api("rff", { m, sc: [1, 2], sv: 0 }); if (!j.wait) break; await alone(f, b, m, [1, 2], 3); }
+  await new Promise(r => setTimeout(r, 30));
+  assert.ok(j.d > 0, "b の勝ち: " + JSON.stringify(j));
+  assert.equal(f.rows.get("rf:" + m).y, "win_stopped");
+});
