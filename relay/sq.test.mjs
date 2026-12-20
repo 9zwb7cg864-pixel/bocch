@@ -120,3 +120,16 @@ test("ダブルス：版がちがう2人組は待たせずに err ver を返す�
   assert.ok(j.m && j.m.code && j.m.bv === undefined);
   for (const u of us) await dq(u, { x: 1 });
 });
+
+test("ダブルス：古い版で組まれた人が新しい版で問い合わせても、列に並ばず、古い版の組み合わせは残る", async () => {
+  const f = await fixture(), us = [];
+  for (let i = 0; i < 7; i++) us.push(await f.user("JP"));
+  const dq = (u, d) => f.post("dq", { id: u.id, sec: u.sec, ...d });
+  const [a, b, c, d, x, y, z] = us;
+  for (const u of [a, b, c]) await dq(u, {});
+  const m0 = (await dq(d, {})).m; assert.ok(m0 && m0.code);
+  assert.ok(!(await dq(a, { bv: 1 })).m);
+  for (const u of [x, y, z]) assert.ok(!(await dq(u, { bv: 1 })).m);
+  const ma = (await dq(a, {})).m; assert.equal(ma && ma.code, m0.code);
+  for (const u of us) await dq(u, { x: 1 });
+});
