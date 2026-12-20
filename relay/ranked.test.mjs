@@ -394,3 +394,16 @@ test("ランク保護中のダブルスでホストが抜けた負けは、レ�
   assert.equal(again.d, 0);
   assert.equal(again.pg, 1);
 });
+
+test("ランク保護中のシングルスで抜けた負けを rate で聞き直しても、保護の印が返る", async t => {
+  const f = fixture(t);
+  f.protect();
+  const { a, b, m } = await singles(f, false);
+  await b.api("rhb", { m, s: [2, 3] });
+  f.tick(20);
+  await a.api("rhb", { m, s: [3, 2] });
+  assert.ok((await a.api("rff", { m })).d > 0);
+  const j = await b.api("rate", { m, op: a.id, win: false });
+  assert.equal(j.d, 0);
+  assert.equal(j.pg, 1);
+});
