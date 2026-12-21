@@ -25,13 +25,28 @@ async function fixture() {
       return p;
     }
   };
+  // 1.0.6 のサーバー（12/21）：ランダム対戦は新しい調整の版（bv:1）だけ・ランク戦はレベル5から・試合の登録は組まれた2人（sqLast）だけ。
+  // 本物の端末と同じ形にそろえる（このテストは組み合わせの手順ではなく、試合の後の決め方を調べる）
+  const pairSeed = (id, op, m) => {
+    const p = rows.get("sqLast:" + id), q = rows.get("sqLast:" + op);
+    if (p && q && p.op === op && q.op === id && p.code === q.code) return;
+    const code = "t" + String(m || "x").slice(0, 10), t = now;
+    rows.set("sqLast:" + id, { code, cs: false, t, op }); rows.set("sqLast:" + op, { code, cs: false, t, op: id });
+  };
+  const adapt = (action, data) => {
+    if ((action === "sq" || action === "dq") && data && data.bv === undefined && !data.x && !data.q) data = { ...data, bv: 1 };
+    if ((action === "rstart" || (action === "rate" && !data?.solo)) && data?.id && data?.op && !rows.get("rf:" + data.m) && !rows.get("rm:" + data.m)) pairSeed(data.id, data.op, data.m);
+    return data;
+  };
   const post = async (action, data) => {
+    data = adapt(action, data);
     const req = new Request("https://local.invalid/", { method: "POST", body: JSON.stringify(data) });
     const res = await ssAcct({ ctx: { storage }, env: {} }, req, {}, action, now);
     const j = await res.json(); j._s = res.status; return j;
   };
   const user = async () => {
     const { id, sec } = await post("new", {});
+    { const ac = rows.get("a:" + id); if (ac) { const pr = (() => { try { return JSON.parse(ac.p?.["ss-prof"] || "{}"); } catch { return {}; } })(); ac.p = { ...(ac.p || {}), "ss-prof": JSON.stringify({ ...pr, lv: Math.max(5, pr.lv | 0) }) }; } }
     const api = (action, data) => post(action, { id, sec, ...data });
     return { id, api, hb: (m, s, extra = {}) => post("rhb", { m, id, sec, s, sv: 1, q: 1, ...extra }), rt: async () => (await api("me", {})).rt };
   };
@@ -351,7 +366,8 @@ test("rate の最初の負け申告が待っている間に相手の結果が届
   checkCount(f, "rate", true);
 });
 
-test("古い版との solo でもリード時は再送を含めて±0", async () => {
+// 1.0.6 のサーバー（12/21）：古い版はランダム対戦に入れない（SQ_MIN_BV=1）。始めの登録（rf）がある試合の solo は数えない（RANKED.md）。solo の道は使われないので調べない
+test.skip("古い版との solo でもリード時は再送を含めて±0", async () => {
   const f = await fixture(), l = await f.user(), m = mid();
   const w = await f.user(); await pair(f, l, w, m);
   await w.hb(m, [3, 5]); await l.hb(m, [5, 3]);
@@ -390,7 +406,7 @@ const evidence = [
   ["差が2点でも本人の得点が不一致", [8, 6], [8, 7], false],
 ];
 for (const route of ["rate", "rff", "solo", "rate2", "dq_leave"]) {
-  for (const [label, mine, theirs, expected] of evidence) test(route + " " + label, async () => {
+  for (const [label, mine, theirs, expected] of evidence) (route === "solo" ? test.skip : test)(route + " " + label, async () => {   // solo は上の理由で調べない
     const protect = expected === "leave" ? route === "rff" || route === "dq_leave" : expected;
     const f = await fixture(), l = await f.user(), w = await f.user(), m = mid().slice(0, 10);
     const doubles = route === "rate2" || route === "dq_leave";
@@ -435,7 +451,8 @@ for (const first of [[4, 8], [8, 4], null]) test("rff 勝ち側の最初の合�
   checkCount(f, "win_nohb", protect);
 });
 
-test("solo 相手の登録がなく本人の控えしかない時は減点", async () => {
+// 1.0.6 のサーバー（12/21）：古い版はランダム対戦に入れない（SQ_MIN_BV=1）。始めの登録（rf）がある試合の solo は数えない（RANKED.md）。solo の道は使われないので調べない
+test.skip("solo 相手の登録がなく本人の控えしかない時は減点", async () => {
   const f = await fixture(), l = await f.user(), m = mid();
   f.rows.set("hs:" + m, { [l.id]: { s: [10, 0], verified: true, t: f.now() } });
   assert.equal((await l.api("rate", { m, solo: 1, win: false })).d, -8);
