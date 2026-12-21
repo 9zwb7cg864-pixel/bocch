@@ -823,7 +823,7 @@ const PROTECT_FROM = 0, PROTECT_N = 5;
 /* 12/20：ランダム対戦（sq・dq）に入れる調整の版（bv）の下限。0＝古い版も入れる。1.0.6 を公開する時に 1 にして、調整前の古い版（bv を送らない）はランダム対戦に入れない。
    古い版のアプリは APP_VER を上げると止まり、開きっぱなしのウェブ版は SS_VER を上げると「新しい版があります」が出る */
 const SQ_MIN_BV = 1;
-// 審判（ss-v1-ref）で試合を決めるか。12/21：まだ本番で動かしたことがなく、ランク保護・カジュアル・利用状況の記録にも対応していないので止めておく。
+// 審判（ss-v1-ref）で試合を決めるか。12/21：まだ本番で動かしたことがないので止めておく（ランク保護・利用状況の試合数は 12/21 に対応。カジュアルは審判を通さない）。
 // 止めている間は、審判に対応したアプリ（1.0.6 ビルド60）でも、ふつうの決め方（rate / rff）で組む。動かす時は Worker の環境変数 SS_REF に "1" を入れる
 const REF_ON = env => env?.SS_REF === "1";
 function protectionLeft(a, from, now) {
@@ -4147,6 +4147,8 @@ export async function refSettle(st, m, s, verdict, env, now = Math.floor(Date.no
   const rt = dbl ? "drt" : "rt", rw = dbl ? "drw" : "rw", rl = dbl ? "drl" : "rl";
   const finish = won(...s) || won(s[1], s[0]);
   const key = "refMatch:" + m;
+  // 調整の後のランク保護（12/21）：ふつうの決め方（rate / rate2）と同じく、試合の始まり（入室の時刻）が調整より後の試合で、勝った側も負けた側も1試合ずつ数える
+  const from = env?.SS_TEST_NOW === "1" && env?.SS_TEST_PROTECT_FROM != null ? Number(env.SS_TEST_PROTECT_FROM) : PROTECT_FROM, kind = dbl ? "d" : "s";
   const record = await st.transaction(async tx => {
     const x = await tx.get(key);
     if (!x || x.result) return x;
@@ -4196,7 +4198,9 @@ export async function refSettle(st, m, s, verdict, env, now = Math.floor(Date.no
     const lb = dbl ? (await tx.get("lbd:" + seaN(now))) || {} : {};
     for (const id of ids) {
       const a = acc[id], before = a?.[rt] ?? RT0, winner = W.includes(id);
-      let protect = !valid || (host && id === L[1]) || (!unresolved && !winner && s[1 - win] > s[win]);
+      let protect = !valid || (host && id === L[1]) || (!unresolved && !winner && s[1 - win] > s[win]), pg = 0;
+      if (valid && winner) useProtection(a, kind, x.t, from);
+      else if (!protect && valid && useProtection(a, kind, x.t, from)) { protect = true; pg = 1; }   // ランク保護で守った負け
       if (!protect && !winner && verdict.ambiguous && !verdict.overrun?.includes(id)) {
         const n = a.dcp?.d === day ? a.dcp.n : 0;
         if (n < 2) { a.dcp = { d: day, n: n + 1 }; protect = true; }
@@ -4209,7 +4213,7 @@ export async function refSettle(st, m, s, verdict, env, now = Math.floor(Date.no
         else if (!finish && (!dbl || host)) lqAdd(a, m, now);
       }
       const after = a?.[rt] ?? RT0;
-      result[id] = { m, d: after - before, rt: after, win: !!valid && winner, prot: protect };
+      result[id] = { m, d: after - before, rt: after, win: !!valid && winner, prot: protect, ...(pg ? { pg: 1 } : {}) };
       if (a && valid) {
         lb[id] = [after, a.nm || "", a.ch || "", a[rw] | 0, a[rl] | 0];
         await tx.put("a:" + id, a);
@@ -4232,9 +4236,11 @@ export async function refSettle(st, m, s, verdict, env, now = Math.floor(Date.no
     }
     const out = { t: x.t, end: now, s, ...(dispute ? { dispute } : {}), finish: !!valid && finish, result };
     await tx.put(key, out);
+    if (valid) { const counts = (await tx.get("matchCounts")) || { ranked: 0, casual: 0 }; counts.ranked++; await tx.put("matchCounts", counts); }   // 利用状況の試合数（審判の試合はランク戦だけ）
     return { ...out, lb };
   });
   if (!record) return null;
+  if (!dbl) sqDone(m, ids, now);   // 対戦中の印を外す（すぐ次の相手を探せるように）
   if (!dbl && record.lb) {
     const lb = await lbGet(st, "lb:" + seaN(now));
     Object.assign(lb, record.lb); lbTrim(lb); lbDirty(st);

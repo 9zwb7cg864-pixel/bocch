@@ -717,3 +717,38 @@ for (const size of [2, 4]) test("審判を止めている時は審判を通さ�
   assert.equal(f.rows.get("refRoom:" + code), undefined);
   for (const u of users.slice(0, -1)) { const { m } = await u.api(q, { v: 2, ref: 1 }); assert.equal(m?.ref ?? m?.match?.ref, undefined); }
 });
+
+// 12/21：審判の試合にも、調整の後の5試合のランク保護をかける（ふつうの決め方と同じ：試合の始まりが調整より後なら、勝った側も負けた側も1試合ずつ数える）
+for (const size of [2, 4]) test("審判の試合のランク保護（5試合まで）" + size + "人", async () => {
+  const g = await game(size), { r, ids, rows, storage, teams } = g;
+  const env = { SS_TEST_NOW: "1", SS_TEST_PROTECT_FROM: String(r.t ?? g.now() - 600) };
+  const x0 = rows.get("refMatch:" + r.m); env.SS_TEST_PROTECT_FROM = String(x0.t - 1);
+  play(r, "A".repeat(11));
+  const res = await refSettle(storage, r.m, r.s, r.verdict, env, g.now());
+  const W = teams[0], L = teams[1], rt = size === 4 ? "drt" : "rt", kind = size === 4 ? "d" : "s";
+  for (const id of W) { assert.ok(res[id].d > 0); assert.equal(rows.get("a:" + id).rateGuard[kind], 1); }
+  for (const id of L) { assert.equal(res[id].d, 0); assert.equal(res[id].pg, 1); assert.equal(rows.get("a:" + id)[rt] ?? 1000, 1000); assert.equal(rows.get("a:" + id).rateGuard[kind], 1); }
+  assert.equal(rows.get("matchCounts").ranked, 1);
+  // 再送しても数え直さない
+  const again = await refSettle(storage, r.m, r.s, r.verdict, env, g.now());
+  assert.deepEqual(again, res);
+  for (const id of L) assert.equal(rows.get("a:" + id).rateGuard[kind], 1);
+  assert.equal(rows.get("matchCounts").ranked, 1);
+});
+
+test("審判の試合のランク保護は5試合を使い切ったら効かない", async () => {
+  const g = await game(), { r, teams, rows, storage } = g, L = teams[1][0];
+  const x0 = rows.get("refMatch:" + r.m), from = x0.t - 1;
+  const a = rows.get("a:" + L); a.rateGuard = { from, s: 5, d: 0 }; rows.set("a:" + L, a);
+  play(r, "A".repeat(11));
+  const res = await refSettle(storage, r.m, r.s, r.verdict, { SS_TEST_NOW: "1", SS_TEST_PROTECT_FROM: String(from) }, g.now());
+  assert.ok(res[L].d < 0); assert.equal(res[L].pg, undefined);
+});
+
+test("調整より前に始まった審判の試合はランク保護の対象にしない", async () => {
+  const g = await game(), { r, teams, rows, storage } = g, L = teams[1][0];
+  const x0 = rows.get("refMatch:" + r.m);
+  play(r, "A".repeat(11));
+  const res = await refSettle(storage, r.m, r.s, r.verdict, { SS_TEST_NOW: "1", SS_TEST_PROTECT_FROM: String(x0.t + 10) }, g.now());
+  assert.ok(res[L].d < 0); assert.equal(rows.get("a:" + L).rateGuard, undefined);
+});
