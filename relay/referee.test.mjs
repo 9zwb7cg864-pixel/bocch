@@ -727,7 +727,8 @@ for (const size of [2, 4]) test("審判の試合のランク保護（5試合ま�
   const res = await refSettle(storage, r.m, r.s, r.verdict, env, g.now());
   const W = teams[0], L = teams[1], rt = size === 4 ? "drt" : "rt", kind = size === 4 ? "d" : "s";
   for (const id of W) { assert.ok(res[id].d > 0); assert.equal(rows.get("a:" + id).rateGuard[kind], 1); }
-  for (const id of L) { assert.equal(res[id].d, 0); assert.equal(res[id].pg, 1); assert.equal(rows.get("a:" + id)[rt] ?? 1000, 1000); assert.equal(rows.get("a:" + id).rateGuard[kind], 1); }
+  const rl = size === 4 ? "drl" : "rl";
+  for (const id of L) { assert.equal(res[id].d, 0); assert.equal(res[id].pg, 1); assert.equal(rows.get("a:" + id)[rt] ?? 1000, 1000); assert.equal(rows.get("a:" + id).rateGuard[kind], 1); assert.equal(rows.get("a:" + id)[rl], 1); }   // 守った負けも負けの数に入る（ふつうの決め方と同じ）
   assert.equal(rows.get("matchCounts").ranked, 1);
   // 再送しても数え直さない
   const again = await refSettle(storage, r.m, r.s, r.verdict, env, g.now());
@@ -751,4 +752,17 @@ test("調整より前に始まった審判の試合はランク保護の対象�
   play(r, "A".repeat(11));
   const res = await refSettle(storage, r.m, r.s, r.verdict, { SS_TEST_NOW: "1", SS_TEST_PROTECT_FROM: String(x0.t + 10) }, g.now());
   assert.ok(res[L].d < 0); assert.equal(rows.get("a:" + L).rateGuard, undefined);
+});
+
+test("審判のあいまいな負け：ランク保護の枠と日2回の免除を両方使う（ふつうの決め方 rff と同じ）", async () => {
+  const g = await game(), { r, teams, rows, storage } = g, L = teams[1][0];
+  const x0 = rows.get("refMatch:" + r.m), from = x0.t - 1;
+  play(r, "AAAAA");
+  const verdict = { win: 0, ambiguous: true };
+  const res = await refSettle(storage, r.m, r.s, verdict, { SS_TEST_NOW: "1", SS_TEST_PROTECT_FROM: String(from) }, g.now());
+  const a = rows.get("a:" + L);
+  assert.equal(res[L].d, 0);
+  assert.equal(a.rateGuard.s, 1);
+  assert.equal(a.dcp.n, 1);
+  assert.equal(a.rl | 0, 0);   // 免除で守った負けは負けの数に入れない
 });

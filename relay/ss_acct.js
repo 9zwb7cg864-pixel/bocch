@@ -4199,13 +4199,16 @@ export async function refSettle(st, m, s, verdict, env, now = Math.floor(Date.no
     for (const id of ids) {
       const a = acc[id], before = a?.[rt] ?? RT0, winner = W.includes(id);
       let protect = !valid || (host && id === L[1]) || (!unresolved && !winner && s[1 - win] > s[win]), pg = 0;
+      // ランク保護（12/21）：ふつうの決め方（rff）と同じ順番。点数で守った負けは枠を使わない。それ以外の負けは先に枠を使い、
+      // あいまいな負けはそのうえで日2回の免除（dcp）も使う。免除で守った負けは負けの数に入れず、ランク保護だけで守った負けは負けの数に入れる
       if (valid && winner) useProtection(a, kind, x.t, from);
-      else if (!protect && valid && useProtection(a, kind, x.t, from)) { protect = true; pg = 1; }   // ランク保護で守った負け
+      else if (!protect && valid) pg = useProtection(a, kind, x.t, from) ? 1 : 0;
       if (!protect && !winner && verdict.ambiguous && !verdict.overrun?.includes(id)) {
         const n = a.dcp?.d === day ? a.dcp.n : 0;
         if (n < 2) { a.dcp = { d: day, n: n + 1 }; protect = true; }
       }
-      if (!protect) {
+      if (!protect && pg) a[rl] = (a[rl] | 0) + 1;   // ランク保護で守った負け：レートとランクは下げず、負けの数だけ数える
+      else if (!protect) {
         a[rt] = Math.max(0, before + (winner ? d : -d));
         const k = winner ? rw : rl;
         a[k] = (a[k] | 0) + 1;
@@ -4213,7 +4216,7 @@ export async function refSettle(st, m, s, verdict, env, now = Math.floor(Date.no
         else if (!finish && (!dbl || host)) lqAdd(a, m, now);
       }
       const after = a?.[rt] ?? RT0;
-      result[id] = { m, d: after - before, rt: after, win: !!valid && winner, prot: protect, ...(pg ? { pg: 1 } : {}) };
+      result[id] = { m, d: after - before, rt: after, win: !!valid && winner, prot: protect, ...(pg && !protect ? { pg: 1 } : {}) };
       if (a && valid) {
         lb[id] = [after, a.nm || "", a.ch || "", a[rw] | 0, a[rl] | 0];
         await tx.put("a:" + id, a);
@@ -4240,7 +4243,7 @@ export async function refSettle(st, m, s, verdict, env, now = Math.floor(Date.no
     return { ...out, lb };
   });
   if (!record) return null;
-  if (!dbl) sqDone(m, ids, now);   // 対戦中の印を外す（すぐ次の相手を探せるように）
+  if (!dbl && !record.legacy) sqDone(m, ids, now);   // 決まった試合は対戦中の印を外す（すぐ次の相手を探せるように）。ふつうの決め方に移った試合は、まだ試合中なので外さない
   if (!dbl && record.lb) {
     const lb = await lbGet(st, "lb:" + seaN(now));
     Object.assign(lb, record.lb); lbTrim(lb); lbDirty(st);
