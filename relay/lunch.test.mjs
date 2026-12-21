@@ -23,7 +23,15 @@ async function fixture(count = 2) {
       return p;
     }
   };
+  // 1.0.6 のサーバー（12/21）：シングルスの試合の登録（rstart・rate）は組まれた2人（sqLast）だけ。本物の端末と同じく、組まれた記録を先に置く
+  const pairSeed = (id, op, m) => {
+    const p = rows.get("sqLast:" + id), q = rows.get("sqLast:" + op);
+    if (p && q && p.op === op && q.op === id && p.code === q.code) return;
+    const code = "t" + String(m || "x").slice(0, 10);
+    rows.set("sqLast:" + id, { code, cs: false, t: now, op }); rows.set("sqLast:" + op, { code, cs: false, t: now, op: id });
+  };
   const post = async (action, data, status = 200) => {
+    if ((action === "rstart" || (action === "rate" && !data?.solo)) && data?.id && data?.op && !rows.get("rf:" + data.m) && !rows.get("rm:" + data.m)) pairSeed(data.id, data.op, data.m);
     const req = new Request("https://local.invalid/", { method: "POST", body: JSON.stringify(data) });
     const res = await ssAcct({ ctx: { storage }, env: { SS_GO_EARLY: "1" } }, req, {}, action, now);
     const j = await res.json();
@@ -121,9 +129,18 @@ test("10点ごとに1箱。端数と未開封分を保ち、5箱の獲得枠だ�
   assert.equal((await b.state()).points, 1);
 });
 
+async function rankedPair(a, b) {
+  for (const u of [a, b]) {
+    await u.api("save", { p: profile(20, 5) });
+    await u.api("sq", { v: 2, bv: 1 });
+  }
+  assert.ok((await a.api("sq", { v: 2, bv: 1 })).m);
+}
+
 test("ランダムは両者の開始とレートの通常決着が必要。旧版の単独送信は従来通り", async () => {
   const { users: [a, b], start, end } = await fixture();
   const m = "matches12345";
+  await rankedPair(a, b);
   await a.api("rstart", { m, op: b.id });
   await b.api("rstart", { m, op: a.id });
   await start("rand", m);
@@ -138,13 +155,14 @@ test("ランダムは両者の開始とレートの通常決着が必要。旧�
   assert.equal((await end(m, 0)).added, 2);
   assert.equal((await end(m, 1)).added, 1);
   const solo = await a.api("rate", { m: "oldsingle123", solo: 1, win: true });
-  assert.ok(solo.d > 0);
+  assert.equal(solo.d, 0);   // 12/21（1.0.6）：単独報告ではレートを動かさない
   assert.equal((await a.state()).points, 2);
 });
 
 test("ランダムは相手が旧版（箱の開始・終了を送らない）でも、両方の結果がそろえば一度だけ加点", async () => {
   const { users: [a, b] } = await fixture();
   const m = "oldopp123456";
+  await rankedPair(a, b);
   await a.api("rstart", { m, op: b.id });
   await b.api("rstart", { m, op: a.id });
   const first = a.api("rate", { m, op: b.id, win: false });
@@ -156,7 +174,7 @@ test("ランダムは相手が旧版（箱の開始・終了を送らない）�
   await b.api("rate", { m, op: a.id, win: true }, 409).catch(() => {});
   assert.equal((await b.state()).points, 2);   // 送り直しで増えない
   const solo = await a.api("rate", { m: "oldsingle999", solo: 1, win: true });
-  assert.ok(solo.d > 0);
+  assert.equal(solo.d, 0);   // 12/21（1.0.6）：単独報告ではレートを動かさない
   assert.equal((await a.state()).points, 1);   // 片方だけの報告では付かない
 });
 

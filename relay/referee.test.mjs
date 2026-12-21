@@ -22,13 +22,28 @@ async function fixture() {
       return p;
     }
   };
+  // 1.0.6 のサーバー（12/21）：ランダム対戦は新しい調整の版（bv:1）だけ・ランク戦はレベル5から・試合の登録は組まれた2人（sqLast）だけ。
+  // 本物の端末と同じ形にそろえる（このテストは組み合わせの手順ではなく、試合の後の決め方を調べる）
+  const pairSeed = (id, op, m) => {
+    const p = rows.get("sqLast:" + id), q = rows.get("sqLast:" + op);
+    if (p && q && p.op === op && q.op === id && p.code === q.code) return;
+    const code = "t" + String(m || "x").slice(0, 10), t = now;
+    rows.set("sqLast:" + id, { code, cs: false, t, op }); rows.set("sqLast:" + op, { code, cs: false, t, op: id });
+  };
+  const adapt = (action, data) => {
+    if ((action === "sq" || action === "dq") && data && data.bv === undefined && !data.x && !data.q) data = { ...data, bv: 1 };
+    if ((action === "rstart" || (action === "rate" && !data?.solo)) && data?.id && data?.op && !rows.get("rf:" + data.m) && !rows.get("rm:" + data.m)) pairSeed(data.id, data.op, data.m);
+    return data;
+  };
   const post = async (action, data) => {
+    data = adapt(action, data);
     const req = new Request("https://local.invalid/", { method: "POST", body: JSON.stringify(data) });
     const res = await ssAcct({ ctx: { storage }, env }, req, {}, action, now);
     const j = await res.json(); j._s = res.status; return j;
   };
   const user = async () => {
     const { id, sec } = await post("new", {});
+    { const ac = rows.get("a:" + id); if (ac) { const pr = (() => { try { return JSON.parse(ac.p?.["ss-prof"] || "{}"); } catch { return {}; } })(); ac.p = { ...(ac.p || {}), "ss-prof": JSON.stringify({ ...pr, lv: Math.max(5, pr.lv | 0) }) }; } }
     const api = (action, data) => post(action, { id, sec, ...data });
     return { id, sec, api, hb: (m, s, extra = {}) => post("rhb", { m, id, sec, s, sv: 1, q: 1, ...extra }), rt: async () => (await api("me", {})).rt };
   };
@@ -179,7 +194,7 @@ for (const versions of [[1,0], [0,1], [0,0]]) test("旧版を含む組み合わ�
   assert.equal(await join(a), null);
   rows.set("hs:" + m, { [b.id]: { s: [8,11], verified:true } });
   rows.set("rm:" + m, { id: b.id, op: a.id, win: true, t: now() });
-  for (let i=0;i<2;i++) assert.equal((await a.api("rate", { m, op:b.id, win:false })).d, 0);
+  for (let i=0;i<2;i++) { const jj = await a.api("rate", { m, op:b.id, win:false }); assert.equal(jj.d, 0, JSON.stringify(jj).slice(0,200)); }
   assert.deepEqual([rate(a.id),rate(b.id)], [1000,1016]);
   assert.equal(rows.get("a:" + b.id).rw, 1);
 });
@@ -360,11 +375,11 @@ test("両方の切断通知にずれがあっても最初の通知だけで決�
   await check([16,0]);
 });
 
-test("旧版の単独申告は本人だけのリードで保護しない", async () => {
+test("単独申告ではレートを動かさない（12/21、1.0.6：二重に数えないため）", async () => {
   const { users:[a], m, rate } = await game(2,[0,1]);
   await a.hb(m,[10,0]);
-  assert.equal((await a.api("rate",{m,solo:1,win:false})).d,-8);
-  assert.equal(rate(a.id),992);
+  assert.equal((await a.api("rate",{m,solo:1,win:false})).d,0);
+  assert.equal(rate(a.id),1000);
 });
 
 function bothEnd(r) {
@@ -689,7 +704,7 @@ test("終了後の偽の点で終了前の相手の11点目を食い違いにで
   await checkEnd(g, t, false);
 });
 
-// 12/21：本番は審判を止めている（Worker に SS_REF がない）。審判に対応したアプリ同士でも、審判の部屋は作らない
+// 12/21：本番は審判を止めている（Worker に SS_REF がない）。審判に対応したアプリ同士でも、審判の部屋は作らず、ふつうの決め方で組む
 for (const size of [2, 4]) test("審判を止めている時は審判を通さない " + size + "人", async () => {
   const f = await fixture(), q = size === 4 ? "dq" : "sq", users = [];
   delete f.env.SS_REF;
@@ -700,4 +715,5 @@ for (const size of [2, 4]) test("審判を止めている時は審判を通さ�
   assert.ok(code);
   assert.equal(match.ref ?? match.match?.ref, undefined);
   assert.equal(f.rows.get("refRoom:" + code), undefined);
+  for (const u of users.slice(0, -1)) { const { m } = await u.api(q, { v: 2, ref: 1 }); assert.equal(m?.ref ?? m?.match?.ref, undefined); }
 });
