@@ -282,7 +282,7 @@ const GO_1219 = 1797606000;
 // 審判（ss-v1-ref）で試合を決めるか。12/21：まだ本番で動かしたことがないので止めておく（アプリ 1.0.6 ビルド60 は ref:1 を送るが、ふつうの決め方で組む）。
 // 動かす時は Worker の環境変数 SS_REF に "1" を入れる
 const REF_ON = env => env?.SS_REF === "1";   // 12/19 0:00（日本時間）
-const SRV_VER = "12/21-pre2";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/21-pre3";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -3261,9 +3261,9 @@ await dropReq(a.clq, t.id);
     if (sqBusy(a.id, now)) { SQ.delete(a.id); return J({ w: SQ.size }); }   // 組まれた直後・対戦中の人は、列に並べず組まない（探している画面のまま待つ）
     for (const [k, v] of SQ) if (now - v.t > 8) SQ.delete(k);
     const t0 = (SQT.get(a.id) || {}).t0 || now; SQT.set(a.id, { t0, t: now });
-    const me = { id: a.id, ref: b.ref === 1, rt: a.rt || RT0, t: now, t0, cc: CC }; SQ.set(a.id, me);
+    const me = { id: a.id, ref: b.ref === 1, rt: a.rt || RT0, t: now, t0, cc: CC, bv: Math.max(0, Math.min(99, b.bv | 0)) }; SQ.set(a.id, me);   // 12/21：bv＝ゲームの調整の版。版がちがう人とは組まない（1.0.6 のアプリが先に出る 23:30〜0時のあいだ）
     const cand = [];
-    for (const v of SQ.values()) { if (v.id === a.id || sqBusy(v.id, now)) continue; if (now - v.t > 5) continue;   // 5秒より前から問い合わせの無い人（1.8秒おきに来るはず）は、もういない見込み：組ませない（12/13。前は8秒残っていて、いない人と組まれると20秒待たされた）
+    for (const v of SQ.values()) { if (v.id === a.id || sqBusy(v.id, now)) continue; if (now - v.t > 5) continue; if ((v.bv | 0) !== me.bv) continue;   // 5秒より前から問い合わせの無い人（1.8秒おきに来るはず）は、もういない見込み：組ませない（12/13。前は8秒残っていて、いない人と組まれると20秒待たされた）
       const w = Math.max(now - me.t0, now - v.t0), d = Math.abs(v.rt - me.rt); if (w < 12 && d > 120 + 80 * w) continue;
       const far = me.cc && v.cc && me.cc !== v.cc ? 1 : 0; if (far && w < SQ_FAR_WAIT) continue; cand.push([d, v, w, far]); }
     cand.sort((x, y) => x[3] - y[3] || x[0] - y[0]);
@@ -3292,8 +3292,9 @@ await dropReq(a.clq, t.id);
     const got = DQM.get(a.id); if (got) { DQM.delete(a.id); return J({ m: got }); }
     for (const [k, v] of DQ) if (now - v.t > 8) DQ.delete(k);
     const prev = DQ.get(a.id);
-    DQ.set(a.id, { id: a.id, ref: b.ref === 1, g, gn, rt: a.drt || RT0, nm: nmq, t: now, t0: prev && prev.g === g ? prev.t0 : now });
-    const G = new Map(); for (const v of DQ.values()) { if (now - v.t > 5) continue;   // 5秒より前から問い合わせの無い人（2秒おきに来るはず）は組ませない（12/13）
+    const dbv = Math.max(0, Math.min(99, b.bv | 0));   // 12/21：調整の版がちがう人とは組まない
+    DQ.set(a.id, { id: a.id, ref: b.ref === 1, g, gn, bv: dbv, rt: a.drt || RT0, nm: nmq, t: now, t0: prev && prev.g === g ? prev.t0 : now });
+    const G = new Map(); for (const v of DQ.values()) { if (now - v.t > 5) continue; if ((v.bv | 0) !== dbv) continue;   // 5秒より前から問い合わせの無い人（2秒おきに来るはず）は組ませない（12/13）
       if (!G.has(v.g)) G.set(v.g, []); G.get(v.g).push(v); }
     const teams = [], solo = [];
     for (const L of G.values()) { const n = L[0].gn; if (L.length === n && L.every(x => x.gn === n)) { if (n === 2) teams.push(L); else solo.push(L[0]); } }
