@@ -375,11 +375,11 @@ test("両方の切断通知にずれがあっても最初の通知だけで決�
   await check([16,0]);
 });
 
-test("旧版の単独申告は本人だけのリードで保護しない", async () => {
+test("単独申告ではレートを動かさない（12/21、1.0.6：二重に数えないため）", async () => {
   const { users:[a], m, rate } = await game(2,[0,1]);
   await a.hb(m,[10,0]);
-  assert.equal((await a.api("rate",{m,solo:1,win:false})).d,-8);
-  assert.equal(rate(a.id),992);
+  assert.equal((await a.api("rate",{m,solo:1,win:false})).d,0);
+  assert.equal(rate(a.id),1000);
 });
 
 function bothEnd(r) {

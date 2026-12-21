@@ -386,9 +386,11 @@ async function leadGuard(st, day, m, losers, winners, route, rf, leaveSnapshot) 
   return true;
 }
 const guarded = { d: 0, prot: 1, why: "score" };
-const doublesResult = (x, id) => x.g && x.p.includes(id) ? guarded : { d: (x.d || {})[id] | 0 };
+// rate・rate2・dqff の答え用（12/21）：view の prot（ランク保護の残り {s,d}）を数字で上書きしない。1.0.6 は prot===1 を「ランク保護中」と出してしまうため
+const guardedR = { d: 0, why: "score", lg: 1 };
+const doublesResult = (x, id) => x.g && x.p.includes(id) ? guardedR : { d: (x.d || {})[id] | 0 };
 // シングルスの結果の答え：点数で守った負け（g）は guarded、それ以外は実際の増減（ランク保護で守った負けは 0）と保護の印
-const singlesResult = (r, id) => r.g && r.l === id ? guarded : { d: singlesDelta(r, id), pg: pgOf(r, id) };
+const singlesResult = (r, id) => r.g && r.l === id ? guardedR : { d: singlesDelta(r, id), pg: pgOf(r, id) };
 
 const jstDay = now => new Date(now * 1000 + 9 * 3600e3).toISOString().slice(0, 10);
 // Xキャンペーンのコード（アカウントごとに決まる）
@@ -951,7 +953,7 @@ async function apSub(cred) {
 // 次にゲームを開いた時に端末が lqa で受け取り、負け1回ぶんを引く。30日・20件まで。
 // 控えるのは、その人の端末がこの仕組みを知っている版（合図に q:1）の時だけ：古い版は結果の画面で引いたことをサーバーに知らせないので、あとで新しい版にした時に二重に引いてしまう
 // 結果の答えに付ける：その人の負けがランク保護で守られたか（12/20。ゲームの結果画面で「ランク保護中」を出し、ランクも減らさないため）
-const pgOf = (r, id) => r && r.l === id && (r.d | 0) > 0 && !r.loss && !r.p ? 1 : 0;
+const pgOf = (r, id) => r && r.l === id && (r.d | 0) > 0 && r.loss === 0 && !r.p && !r.g ? 1 : 0;   // loss が無い記録（12/20-ref までの本番で決まった試合）は保護ではない
 function lqAdd(o, m, now) { if (!o || !m) return; const q = (Array.isArray(o.lq) ? o.lq : []).filter(x => x && x.m && now - x.t < 30 * 86400 && x.m !== m); q.push({ m, t: now }); o.lq = q.slice(-20); }
 // 停止（BAN）：データを書きかえた人に「もう一度やったら停止」と伝えた上で、またやった時に持ち主が oban で付ける（12/16 ひろとさん）。ゲームは今のところ何も出さない（保存などがエラーになるだけ）
 const BAN_NO = new Set(["lunchStart", "lunchPlay", "lunchEnd", "lunchOpen", "save", "rstart", "rate", "rff", "daily", "mission", "rank", "tvc", "mclaim", "bpc", "srack", "gacha", "cosga", "xclaim", "xshare"]);
@@ -2035,7 +2037,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     // 12/18：前は1点ごと（両方の人の合図のたびに）書いていて、混む時間はこれがいちばん多い書き込みだった。書くのは、最初・離れていたと分かった時・どちらかが9点以上（終わり近く）、
     // それ以外は同じ人について20秒に1回までにする（サーバーの入れかえで消えた時に使う控えなので、終わり近くの点数と「離れていた」が残れば決め方は変わらない）
     if (x) { const sig = JSON.stringify([x.s || null, x.sv | 0, x.verified, x.aw ? x.aw.t : 0]), awT = x.aw ? x.aw.t : 0;
-      if (x._k !== sig && !(x._w && awT === (x._wa | 0) && !(x.s && Math.max(x.s[0], x.s[1]) >= 9) && now - x._w < 20)) { x._k = sig; x._w = now; x._wa = awT; try { const hk = "hs:" + m, o = (await st.get(hk)) || {}; o[id] = { first: o[id]?.first || now, s: x.s || null, verified: !!x.verified, sv: x.sv | 0, t: now, aw: x.aw || null }; if (Object.keys(o).length <= 4) await st.put(hk, o); } catch (e) {} } }
+      if (x._k !== sig && !(x._w && awT === (x._wa | 0) && !(x.s && Math.max(x.s[0], x.s[1]) >= 9) && now - x._w < 20)) { x._k = sig; x._w = now; x._wa = awT; try { const hk = "hs:" + m, o = (await st.get(hk)) || {}; o[id] = { first: o[id]?.first || o[id]?.t || now, s: x.s || null, verified: !!x.verified, sv: x.sv | 0, t: now, aw: x.aw || null }; if (Object.keys(o).length <= 4) await st.put(hk, o); } catch (e) {} } }
     return J({ ok: 1 });
   }
   // 入れ物 ss-v1-fr（フレンドの見張り・申請・オンラインの人数・接続失敗の数。12/18 から）で受けた問い合わせか。印は入口（worker.js）が付け、外から付けても入口で消える
@@ -3434,7 +3436,7 @@ await dropReq(a.clq, t.id);
       SQ.delete(a.id); SQ.delete(o.id); SQT.delete(a.id); SQT.delete(o.id);
       if (SQB.size > 4000) { for (const [k, t] of SQB) if (now - t > 60) SQB.delete(k); }
       SQB.set(a.id, now); SQB.set(o.id, now);
-      const ref = me.ref && o.ref ? 1 : undefined;
+      const ref = !cs && me.ref && o.ref ? 1 : undefined;   // カジュアルは審判を通さない（審判の決め方はランク戦のレート計算なので）
       if (ref) await st.put("refRoom:" + code, { teams: [[a.id], [o.id]], t: now });
       await st.transaction(async tx => {
         await tx.put("sqLast:" + a.id, { code, cs, t: now, op: o.id });
@@ -3476,7 +3478,7 @@ await dropReq(a.clq, t.id);
       const [, A, B] = best, code = "q" + rnd(9, ID_A).toLowerCase(), seat = [[A[0], 0], [B[0], 1], [A[1], 2], [B[1], 3]], r = [null, null, null, null];
       for (const [x, q] of seat) r[q] = x.nm;
       const row = { cs, A: A.map(x => x.id), B: B.map(x => x.id), t: now, rp: {}, pt: [A[0].gn === 2 && A[0].g === A[1].g ? 1 : 0, B[0].gn === 2 && B[0].g === B[1].g ? 1 : 0] };
-      const ref = seat.every(([x]) => x.ref) ? 1 : undefined;
+      const ref = !cs && seat.every(([x]) => x.ref) ? 1 : undefined;   // カジュアルは審判を通さない
       for (const [x] of seat) DQ.delete(x.id);
       if (ref) await st.put("refRoom:" + code, { teams: [row.A, row.B], pt: row.pt, t: now });
       await st.put("dqx:" + code, row);
@@ -3824,7 +3826,7 @@ await dropReq(a.clq, t.id);
       if (!pair) return J({ err: "match" }, 400);
       r = { a: a.id, op, t: now, started: pair.started ?? now, cs: pair.cs };
       ch = true;
-    } else if (r.a === op && r.op === a.id && !r.b) { r.b = a.id; r.t = now; ch = true; }
+    } else if (r.a === op && r.op === a.id && !r.b) { if (r.started == null) r.started = r.t; r.b = a.id; r.t = now; ch = true; }   // 12/21：古い形の登録（started なし）は、始めた時刻を残す（調整の前の試合を保護の対象にしない）
     if (b.q && (r.a === a.id || r.b === a.id) && !(r.q && r.q[a.id])) { r.q = r.q || {}; r.q[a.id] = 1; ch = true; }   // q：あとでランクを引く仕組み（lqa）を知っている版（合図が1回も届く前に抜けた時のため、ここでも覚える）
     if (ch) await st.put(k, r);
     if ((r.a === a.id || r.b === a.id) && !r.w && !r.v && !RMD.has(m) && !SQE.has(m)) {
@@ -3835,8 +3837,9 @@ await dropReq(a.clq, t.id);
   if (action === "rff") {
     const m = String(b.m || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 24), k = "rf:" + m, r = await st.get(k);
     resultMatch = m;
+    // もう結果（rate）で決まった試合（12/19）：申し出で決め直さず、決まった結果を返す。rate で決まると rf は消えるので、rf を見る前に調べる（12/21、Codex の指摘：前は 404 になり、勝ったのに結果が出なかった）
+    { const dn = await rdGet(st, m); if (dn) { if (dn.w !== a.id && dn.l !== a.id) return J({ err: "no" }, 404); return J({ ...view(a, now, CC), ...(dn.g && dn.l === a.id ? guarded : { d: singlesDelta(dn, a.id), pg: pgOf(dn, a.id), prot: 0 }), cs: dn.cs ? 1 : 0, win: dn.w === a.id ? 1 : 0 }); } }
     if (!r || now - r.t > 3600) return J({ err: "no" }, 404);
-    { const dn = await rdGet(st, m); if (dn) { if (dn.w !== a.id && dn.l !== a.id) return J({ err: "no" }, 404); return J({ ...view(a, now, CC), ...singlesResult(dn, a.id), cs: dn.cs ? 1 : 0 }); } }   // もう結果（rate）で決まった試合（12/19）：申し出で決め直さず、決まった結果を返す
     if (!r.b) {   // 片方の「試合を始めた」登録が届いていない（12/19）：届いていない側の、本人の鍵つきの合図がこの試合に来ていれば、2人で試合をしていた証拠として登録を埋める
       const h0 = RHB.get(m) || {}, miss = r.a === a.id ? r.op : r.op === a.id ? a.id : "", hv = miss ? h0[miss] : null;
       if (!hv || !hv.au) return J({ err: "no" }, 404);
@@ -3959,35 +3962,19 @@ await dropReq(a.clq, t.id);
       if (last.cs || await st.get("rf:" + m) || await st.get("rd:" + m))
         return J({ ...view(a, now, CC), d: 0 });
       const soloKey = "rsDone:" + a.id + ":" + m;
-      if ((await st.get("rd:solo:" + a.id + ":" + m))?.g) return J({ ...view(a, now, CC), ...guarded });   // 12/20-ref までの控え
+      if ((await st.get("rd:solo:" + a.id + ":" + m))?.g) return J({ ...view(a, now, CC), ...guardedR });   // 12/20-ref までの控え
       const prev = await st.get(soloKey);
-      if (prev?.g) return J({ ...view(a, now, CC), ...guarded });
+      if (prev?.g) return J({ ...view(a, now, CC), ...guardedR });
       if (prev) return J({ ...view(a, now, CC), d: prev.d, pg: prev.pg ? 1 : 0 });
-      const sk = "rs:" + day + ":" + a.id, sn = (await st.get(sk)) | 0;
-      if (sn >= 15) { await st.put("a:" + a.id, a); return J({ ...view(a, now, CC), d: 0, cap: 1 }); }
-      const rf = !win && await st.get("rf:" + m);
-      const foe = rf?.a === a.id ? rf.op : rf?.op === a.id ? rf.a : null;
-      if (!win && await leadGuard(st, day, m, [a.id], foe ? [foe] : [], "rate_solo", rf)) {
-        await st.put(soloKey, { t: now, g: 1 });
-        await st.put(sk, sn + 1);
-        await st.put(accountKey, a);
-        return J({ ...view(a, now, CC), ...guarded });
-      }
-      const my = a.rt || RT0, e = 1 / (1 + Math.pow(10, (RT0 - my) / 400));
-      let d = Math.round((RK / 2) * ((win ? 1 : 0) - e)); if (win && d < 1) d = 1; if (!win && d > -1) d = -1;
-      let pg = 0; if (useProtection(a, "s", last.t, protectFrom) && !win) { d = 0; pg = 1; }   // 12/20：保護で守った負けの印も残して返す
-      await st.put(soloKey, { d, t: now, pg });
-      a.rt = Math.max(0, my + d); peak(a); if (win) a.rw = (a.rw | 0) + 1; else a.rl = (a.rl | 0) + 1;
-      if (win) await clWk(st, a, now);   // 自分の申告だけの勝ちは、クラン戦の勝ち数には入れない（相手の確認が無いので、試合をせずに勝ち数を足せてしまう）。週の勝ち数の表示には入れる
-      await st.put(sk, sn + 1);
-      { const lb = await lbGet(st, "lb:" + seaN(now)); lb[a.id] = [a.rt, a.nm || "", a.ch || "", a.rw | 0, a.rl | 0]; lbTrim(lb); lbDirty(st); }
+      // 12/21（1.0.6）：自分の申告だけ（solo）ではレートを動かさない。相手の番号が取れなかった時にゲームが新しい番号で送ってくるので、
+      // 同じ試合をもとの番号の結果と二重に数え、ランク保護の枠も二重に使えてしまう（Codex の指摘）。古い版はランダム対戦に入れないので、相手の確認がある道で決まる
       await st.put("a:" + a.id, a);
-      return J({ ...view(a, now, CC), d, pg });
+      return J({ ...view(a, now, CC), d: 0 });
     }
     if (m.length < 8 || !op || op === a.id) return J({ err: "bad" }, 400);
     const rfx = await st.get("rf:" + m);
     if (rfx && !((rfx.a === a.id && rfx.op === op) || (rfx.a === op && rfx.op === a.id))) return J({ err: "match" }, 400);
-    if (rfx && (rfx.w || rfx.v)) return J({ ...view(a, now, CC), ...(rfx.p === a.id ? { d: 0, prot: 1, why: ffWhy(rfx.y) } : rfx.w ? { d: singlesDelta(rfx, a.id), pg: pgOf(rfx, a.id) } : {}), ...(rfx.cs ? { cs: 1 } : {}) });   // 途中抜けでもう決着した試合は、二重に数えない（決まった結果は返す）
+    if (rfx && (rfx.w || rfx.v)) return J({ ...view(a, now, CC), ...(rfx.p === a.id ? { d: 0, why: ffWhy(rfx.y), lg: 1 } : rfx.w ? { d: singlesDelta(rfx, a.id), pg: pgOf(rfx, a.id) } : {}), ...(rfx.cs ? { cs: 1 } : {}) });   // 途中抜けでもう決着した試合は、二重に数えない（決まった結果は返す）
     { let dn = RMD.get(m); if (!dn && m.length >= 8) { try { dn = await st.get("rd:" + m); } catch (e) {} } if (dn) return J({ ...view(a, now, CC), ...singlesResult(dn, a.id), cs: dn.cs ? 1 : 0 }); }   // もう決まった試合：決まった結果をそのまま返す（二重に数えない）。サーバーが入れかわっても、ストレージに残した結果で返す
     const mk = "rm:" + m, r = await st.get(mk);
     const pending = r && now - r.t <= 900;

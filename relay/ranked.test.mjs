@@ -339,19 +339,22 @@ test("途中抜けも1試合。本人の減少は0、相手は上昇。切断判
   assert.deepEqual((await a.api("me")).prot, { s: 4, d: 5 });
 });
 
-test("旧版の単独報告も勝敗で1回ずつ。再送は消費しない", async t => {
+// 12/21（1.0.6）：単独報告（solo）はレートも保護の枠も動かさない（同じ試合を、もとの番号の結果と二重に数えられるため）
+test("単独報告ではレートも保護の枠も動かない（再送も同じ）", async t => {
   const f = fixture(t);
   f.protect();
   const { a, m } = await singles(f, false);
+  const rt0 = (await a.api("me")).rt;
   for (let i = 0; i < 2; i++) {
     const j = await a.api("rate", { m: m + "x", solo: 1, win: false });
     assert.equal(j.d, 0);
-    assert.equal(j.pg, 1);   // 初回も再送も、保護で守った負けの印を返す
-    assert.deepEqual(j.prot, { s: 4, d: 5 });
+    assert.equal(j.pg, undefined);
+    assert.deepEqual(j.prot, { s: 5, d: 5 });
   }
   const j = await a.api("rate", { m: m + "y", solo: 1, win: true });
-  assert.ok(j.d > 0);
-  assert.equal(j.prot.s, 3);
+  assert.equal(j.d, 0);
+  assert.equal(j.prot.s, 5);
+  assert.equal((await a.api("me")).rt, rt0);
 });
 
 test("ダブルスで同じチームの2人の残数が違う場合にも個別に保護する", async t => {

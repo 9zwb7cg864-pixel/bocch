@@ -155,7 +155,7 @@ test("ランダムは両者の開始とレートの通常決着が必要。旧�
   assert.equal((await end(m, 0)).added, 2);
   assert.equal((await end(m, 1)).added, 1);
   const solo = await a.api("rate", { m: "oldsingle123", solo: 1, win: true });
-  assert.ok(solo.d > 0);
+  assert.equal(solo.d, 0);   // 12/21（1.0.6）：単独報告ではレートを動かさない
   assert.equal((await a.state()).points, 2);
 });
 
@@ -174,7 +174,7 @@ test("ランダムは相手が旧版（箱の開始・終了を送らない）�
   await b.api("rate", { m, op: a.id, win: true }, 409).catch(() => {});
   assert.equal((await b.state()).points, 2);   // 送り直しで増えない
   const solo = await a.api("rate", { m: "oldsingle999", solo: 1, win: true });
-  assert.ok(solo.d > 0);
+  assert.equal(solo.d, 0);   // 12/21（1.0.6）：単独報告ではレートを動かさない
   assert.equal((await a.state()).points, 1);   // 片方だけの報告では付かない
 });
 

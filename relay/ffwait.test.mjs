@@ -179,10 +179,13 @@ test("結果（rate）で決まった試合は、負けた側が登録を送り�
   const again = await b.api("rstart", { m, op: a.id, q: 1 });   // 負けた側が同じ試合の登録を送り直す
   assert.equal(again.done, 1);
   assert.equal(f.rows.get("rf:" + m), undefined, "決まった試合の登録は作り直さない");
+  // 12/21：rate で決まった試合に申し出（rff）が来たら、404 ではなく決まった結果を返す（決め直さない）
   await alone(f, b, m, [5, 11], 14);
-  assert.equal((await b.api("rff", { m, sc: [5, 11], sv: 0 })).err, "no");
+  { const j0 = await b.api("rff", { m, sc: [5, 11], sv: 0 }); assert.equal(j0.d, rb.d); assert.equal(j0.win, 0); }
   await alone(f, b, m, [5, 11], 16);
-  assert.equal((await b.api("rff", { m, sc: [5, 11], sv: 0 })).err, "no");
+  { const j0 = await b.api("rff", { m, sc: [5, 11], sv: 0 }); assert.equal(j0.d, rb.d); assert.equal(j0.win, 0); }
+  { const j0 = await a.api("rff", { m, sc: [11, 5], sv: 1 }); assert.equal(j0.d, d); assert.equal(j0.win, 1); }
+  assert.equal(await a.rt(), ra1); assert.equal(await b.rt(), rb1);
   // 前の版のサーバーで登録が作り直されていた時も、申し出では決め直さず、決まった結果を返す
   f.rows.set("rf:" + m, { a: b.id, op: a.id, b: a.id, t: f.now() });
   await alone(f, b, m, [5, 11], 16);
@@ -202,7 +205,7 @@ function checkLoss(f, l, j, guard, doubles = false) {
   assert.equal(a[prefix + "rl"] | 0, guard ? 0 : 1);
   assert.equal(a[prefix + "rw"] | 0, 0);
   if (guard) {
-    assert.equal(j.prot, 1);
+    assert.ok(j.prot === 1 || j.lg === 1, "点数で守った印（rff は prot:1、rate・rate2 は lg:1）");   // 12/21：rate・rate2 は prot（ランク保護の残り）を数字で上書きしない
     assert.ok(j.why);
     assert.equal(a.lq?.length || 0, 0);
   }
@@ -366,7 +369,7 @@ test("rate の最初の負け申告が待っている間に相手の結果が届
   checkCount(f, "rate", true);
 });
 
-// 1.0.6 のサーバー（12/21）：古い版はランダム対戦に入れない（SQ_MIN_BV=1）。始めの登録（rf）がある試合の solo は数えない（RANKED.md）。solo の道は使われないので調べない
+// 1.0.6 のサーバー（12/21）：単独報告（solo）はレートを動かさない（ranked・referee・lunch のテストで確かめる）。リードの守りの道としては調べない
 test.skip("古い版との solo でもリード時は再送を含めて±0", async () => {
   const f = await fixture(), l = await f.user(), m = mid();
   const w = await f.user(); await pair(f, l, w, m);
@@ -432,7 +435,7 @@ for (const route of ["rate", "rff", "solo", "rate2", "dq_leave"]) {
     }
     const a = account(f, l);
     assert.equal(j.d, protect ? 0 : route === "solo" ? -8 : -16);
-    assert.equal(j.prot | 0, +protect);
+    assert.equal(j.prot === 1 || j.lg === 1 ? 1 : 0, +protect);
     assert.equal(a[doubles ? "drt" : "rt"] ?? 1000, 1000 + j.d);
     assert.equal(a[doubles ? "drl" : "rl"] | 0, protect ? 0 : 1);
     checkCount(f, route === "rff" ? "lose_away" : route === "solo" ? "rate_solo" : route, protect);
@@ -451,7 +454,7 @@ for (const first of [[4, 8], [8, 4], null]) test("rff 勝ち側の最初の合�
   checkCount(f, "win_nohb", protect);
 });
 
-// 1.0.6 のサーバー（12/21）：古い版はランダム対戦に入れない（SQ_MIN_BV=1）。始めの登録（rf）がある試合の solo は数えない（RANKED.md）。solo の道は使われないので調べない
+// 1.0.6 のサーバー（12/21）：単独報告（solo）はレートを動かさない（ranked・referee・lunch のテストで確かめる）。リードの守りの道としては調べない
 test.skip("solo 相手の登録がなく本人の控えしかない時は減点", async () => {
   const f = await fixture(), l = await f.user(), m = mid();
   f.rows.set("hs:" + m, { [l.id]: { s: [10, 0], verified: true, t: f.now() } });
@@ -497,4 +500,23 @@ for (const same of [true, false]) test((same ? "rate_same" : "rate") + " 先に�
   if (same) await l.hb(m, [9, 8], { aw: 9000 });
   f.rows.set("rm:" + m, { id: w.id, op: l.id, win: !same, t: f.now() });
   checkLoss(f, l, await l.api("rate", { m, op: w.id, win: false }), false);
+});
+
+// 12/21（Codex の指摘）：今の本番（12/20-ref）で決まった試合の記録（loss が無い）に、新しいサーバーへ結果が送り直された時
+test("古い形の決まった記録（loss なし）の再送は、普通の負けとして返し、ランク保護の印を付けない", async () => {
+  const f = await fixture(), a = await f.user(), b = await f.user(), m = mid();
+  f.rows.set("rd:" + m, { t: f.now(), both: true, w: a.id, l: b.id, d: 16 });
+  const jb = await b.api("rate", { m, op: a.id, win: false });
+  assert.equal(jb.d, -16); assert.ok(!jb.pg, JSON.stringify(jb).slice(0, 120));
+  const ja = await a.api("rate", { m, op: b.id, win: true });
+  assert.equal(ja.d, 16); assert.ok(!ja.pg);
+  const jr = await b.api("rff", { m });
+  assert.equal(jr.d, -16); assert.equal(jr.win, 0); assert.ok(!jr.pg);
+});
+test("古い形の始めの登録（started なし）は、2人目の登録で始めた時刻を残す", async () => {
+  const f = await fixture(), a = await f.user(), b = await f.user(), m = mid(), t0 = f.now() - 30;
+  f.rows.set("rf:" + m, { a: a.id, op: b.id, t: t0 });
+  await b.api("rstart", { m, op: a.id, q: 1 });
+  assert.equal(f.rows.get("rf:" + m).started, t0);
+  assert.equal(f.rows.get("rf:" + m).b, b.id);
 });
