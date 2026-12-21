@@ -278,8 +278,11 @@ const TURNC = {};
 const FQ_MOVE_END = Date.parse("2026-12-25T00:00:00+09:00") / 1000;   // 分ける前（12/18）の申請・さそいを ss-v1-acct から引き取るのはこの時まで
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
 const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = await st.get("rd:" + m); } catch (e) {} } return dn || null; };   // 結果（rate）で決まった試合か（メモリ → ストレージ。rd: は消さないので古い試合も分かる）
-const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
-const SRV_VER = "12/20-balv2";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const GO_1219 = 1797606000;
+// 審判（ss-v1-ref）で試合を決めるか。12/21：まだ本番で動かしたことがないので止めておく（アプリ 1.0.6 ビルド60 は ref:1 を送るが、ふつうの決め方で組む）。
+// 動かす時は Worker の環境変数 SS_REF に "1" を入れる
+const REF_ON = env => env?.SS_REF === "1";   // 12/19 0:00（日本時間）
+const SRV_VER = "12/21-pre4-balv";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -785,6 +788,9 @@ const OMAIL_BO = "いつもSausage Smashで遊んでいただき、ありがと�
 //           u:リンク先, ul:リンクのボタンの文字, p:{ max:1人が選べる数, show:途中の票数を見せるなら1, o:[[鍵,名前,説明], …] }（p があれば投票） }
 // 投票の票は bnc:<id> に鍵ごとの数、アカウントの a.bn[<id>] に自分が選んだ鍵。締め切りまで変えられる。id は英数字で、使い回さない。
 export const BNS = [
+  { id: "up1222a", t0: Date.UTC(2026, 11, 21, 14, 0) / 1000, t1: Date.UTC(2026, 11, 21, 15, 0) / 1000, c: ["#ff8a3d", "#e0457b"],   // 12/21 23:00〜12/22 0:00（日本時間）：1.0.6 の予告
+    t: "今夜0時アップデート", s: "アプリ・ブラウザ同時", h: "今夜0時にアップデートします",
+    b: ["今夜0時（12/22）に、アプリ版（1.0.6）とブラウザ版を同時に更新します。", "0時を過ぎましたら、アプリは更新、ブラウザは読み込み直しをお願いします。", "0時前後の数分は、対戦をお控えください（試合の結果が記録されないことがあります）。"] },
   { id: "ig1220", t0: Date.UTC(2026, 11, 20, 0, 0) / 1000, t1: Date.UTC(2027, 0, 31, 14, 59) / 1000, c: ["#e1306c", "#833ab4"],
     t: "公式インスタ", s: "フォローしてね", h: "Sausage Smash 公式Instagram",
     b: ["新キャラやイベントのお知らせ、トップランカー紹介を投稿しています。", "ランキング10位以内の人は、試合の動画を送るとインスタで紹介されるかも！"],
@@ -3272,8 +3278,10 @@ await dropReq(a.clq, t.id);
       SQ.delete(a.id); SQ.delete(o.id); SQT.delete(a.id); SQT.delete(o.id);
       if (SQB.size > 4000) { for (const [k, t] of SQB) if (now - t > 60) SQB.delete(k); }
       SQB.set(a.id, now); SQB.set(o.id, now);
-      const ref = me.ref && o.ref ? 1 : undefined;
+      const ref = REF_ON(env) && me.ref && o.ref ? 1 : undefined;
       if (ref) await st.put("refRoom:" + code, { teams: [[a.id], [o.id]], t: now });
+      // 12/21：組まれた2人を残す（1.0.6 のサーバーは、組まれた2人の試合だけ登録・結果を受け付ける。入れかえの直前に組まれた試合も、入れかえの後に結果が数えられるように先に入れる）
+      try { await st.put("sqLast:" + a.id, { code, cs: false, t: now, op: o.id }); await st.put("sqLast:" + o.id, { code, cs: false, t: now, op: a.id }); } catch (e) {}
       SQM.set(o.id, { code, host: 0, t: now, ref, bv: me.bv });
       return J({ m: { code, host: 1, ref } });
     }
@@ -3306,7 +3314,7 @@ await dropReq(a.clq, t.id);
       const [, A, B] = best, code = "q" + rnd(9, ID_A).toLowerCase(), seat = [[A[0], 0], [B[0], 1], [A[1], 2], [B[1], 3]], r = [null, null, null, null];
       for (const [x, q] of seat) r[q] = x.nm;
       const row = { A: A.map(x => x.id), B: B.map(x => x.id), t: now, rp: {}, pt: [A[0].gn === 2 && A[0].g === A[1].g ? 1 : 0, B[0].gn === 2 && B[0].g === B[1].g ? 1 : 0] };
-      const ref = seat.every(([x]) => x.ref) ? 1 : undefined;
+      const ref = REF_ON(env) && seat.every(([x]) => x.ref) ? 1 : undefined;
       for (const [x] of seat) DQ.delete(x.id);
       if (ref) await st.put("refRoom:" + code, { teams: [row.A, row.B], pt: row.pt, t: now });
       await st.put("dqx:" + code, row);

@@ -133,3 +133,14 @@ test("ダブルス：古い版で組まれた人が新しい版で問い合わ�
   const ma = (await dq(a, {})).m; assert.equal(ma && ma.code, m0.code);
   for (const u of us) await dq(u, { x: 1 });
 });
+
+// 12/21（入れかえの準備）：1.0.6 のアプリが先に出る 23:30〜0時のあいだも、調整の版（bv）がちがう人とは組まない
+test("調整の版がちがう人とは組まない。同じ版どうしは組む", async () => {
+  const f = await fixture(), a = await f.user("JP"), b = await f.user("JP"), c = await f.user("JP");
+  assert.ok("w" in await a.sq({ bv: 1 }));
+  const old = await b.sq();   // 古い版（bv なし）
+  assert.ok(!old.m, "版がちがうので組まない");
+  const j = await c.sq({ bv: 1 });
+  assert.ok(j.m, "同じ版なら組む");
+  assert.equal((await a.sq({ bv: 1 })).m.code, j.m.code);
+});
