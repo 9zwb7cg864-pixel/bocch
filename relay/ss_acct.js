@@ -279,7 +279,7 @@ const FQ_MOVE_END = Date.parse("2026-12-25T00:00:00+09:00") / 1000;   // 分け�
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
 const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = await st.get("rd:" + m); } catch (e) {} } return dn || null; };   // 結果（rate）で決まった試合か（メモリ → ストレージ。rd: は消さないので古い試合も分かる）
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
-const SRV_VER = "12/20-ref6";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/21-dt1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -3688,7 +3688,9 @@ await dropReq(a.clq, t.id);
     // 相手の申告が、申し出た人の端末の点数と合えば、その結果で決める（合わない時は、切ったとはみなさず、点数で決める）
     const rr = await st.get("rm:" + m), done = !!rr && rr.id === oid && rr.op === a.id && now - rr.t <= 900;
     let rq = null;
-    if (done) { const ms = sOf(a.id), mh = ms ? ms.s : hb[a.id] && Array.isArray(hb[a.id].s) ? hb[a.id].s : null; if (!rr.win) rq = true; else if (!mh || mh[1] >= mh[0]) rq = false; }   // rq：申し出た人の勝ちか（null＝点数で決める）
+    // 相手の「勝った」をそのまま通すのは、申し出た人の端末でも相手がリードしていた時だけ（12/21）：前は同点も通していて、10-10 のまま「相手の勝ちで終わっていました」の負けになっていた。
+    // 同点から相手が勝つには2点要る（2点差）。その2点は、申し出た人の画面に無い点＝相手が1人で足せた点かもしれないので、同点の時は点数で決める（同点ならサーブ権・守る負け）
+    if (done) { const ms = sOf(a.id), mh = ms ? ms.s : hb[a.id] && Array.isArray(hb[a.id].s) ? hb[a.id].s : null; if (!rr.win) rq = true; else if (!mh || mh[1] > mh[0]) rq = false; }   // rq：申し出た人の勝ちか（null＝点数で決める）
     // 相手の合図が止まっていても、申し出た人も少し前まで止まっていた時（両方とも途切れた）は、すぐには決めない。16秒待っても相手が戻らなければ相手の負け、戻ってくれば点数で決める
     const stCut = stale(hb[oid]) && (!gap(hb[a.id]) || (!!r.c && r.c.id === a.id && now - r.c.t >= 16));
     const opCut = !done && (stCut || opAway || opGap || (!hb[oid] && hb[a.id] && r.c && r.c.id === a.id && now - r.c.t >= 16));   // 相手の合図が止まっている／16秒待っても相手の記録だけ無い（相手がもう結果を送っていれば、切ったとはみなさない）

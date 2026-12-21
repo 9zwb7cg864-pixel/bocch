@@ -243,8 +243,8 @@ for (const route of routes) for (const guard of [true, false]) {
       for (let i = 0; i < 4; i++) { f.tick(4); await w.hb(m, [9, 4]); await l.hb(m, [4, 9]); }
       j = await ff();
     } else if (route.startsWith("done")) {
-      // done_lose の本人の申し出は同点。相手の合図にだけ最後の点が残る。
-      await w.hb(m, rev); await l.hb(m, route === "done_lose" ? [4, 4] : s);
+      // done_lose の本人の申し出は相手の1点リード（12/21：同点の時は相手の勝ちをそのまま通さない）。相手の合図にだけ最後の点が残る。
+      await w.hb(m, rev); await l.hb(m, route === "done_lose" ? [4, 5] : s);
       if (route === "done_lose") { report(w, true); j = await self(); }
       else { report(l, false); j = await ff(); }
     } else {
@@ -480,4 +480,18 @@ for (const same of [true, false]) test((same ? "rate_same" : "rate") + " 先に�
   if (same) await l.hb(m, [9, 8], { aw: 9000 });
   f.rows.set("rm:" + m, { id: w.id, op: l.id, win: !same, t: f.now() });
   checkLoss(f, l, await l.api("rate", { m, op: w.id, win: false }), false);
+});
+
+test("10-10 の同点で相手の「勝った」が先に届いても、そのままは負けにしない（12/21 くうさんの件）", async () => {
+  const f = await fixture(), a = await f.user(), b = await f.user(), m = mid();
+  await a.api("rstart", { m, op: b.id, q: 1 }); await b.api("rstart", { m, op: a.id, q: 1 });
+  for (let i = 1; i <= 10; i++) { f.tick(5); await a.hb(m, [i, i]); await b.hb(m, [i, i]); }
+  const rb0 = await b.rt();
+  const ra = a.api("rate", { m, op: b.id, win: true });   // a が 10-10 から勝ったと送る（b の画面は 10-10 のまま）
+  await new Promise(r => setTimeout(r, 50));
+  const j = await b.api("rff", { m, sc: [10, 10], sv: 0 });
+  assert.notEqual(f.rows.get("rf:" + m)?.y, "done_lose", "同点では done_lose にしない");
+  assert.ok(j.wait || !(j.d < 0) || j.prot, "b のレートはそのまま減らない: " + JSON.stringify(j));
+  await ra;
+  if (j.wait) assert.equal(await b.rt(), rb0);
 });
