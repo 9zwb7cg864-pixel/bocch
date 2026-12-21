@@ -293,7 +293,7 @@ const FQ_MOVE_END = Date.parse("2026-12-25T00:00:00+09:00") / 1000;   // 分け�
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
 const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = await st.get("rd:" + m); } catch (e) {} } return dn || null; };   // 結果（rate）で決まった試合か（メモリ → ストレージ。rd: は消さないので古い試合も分かる）
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
-const SRV_VER = "12/21-rel106g";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/21-rel106h";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -823,6 +823,9 @@ const PROTECT_FROM = 0, PROTECT_N = 5;
 /* 12/20：ランダム対戦（sq・dq）に入れる調整の版（bv）の下限。0＝古い版も入れる。1.0.6 を公開する時に 1 にして、調整前の古い版（bv を送らない）はランダム対戦に入れない。
    古い版のアプリは APP_VER を上げると止まり、開きっぱなしのウェブ版は SS_VER を上げると「新しい版があります」が出る */
 const SQ_MIN_BV = 1;
+// 審判（ss-v1-ref）で試合を決めるか。12/21：まだ本番で動かしたことがなく、ランク保護・カジュアル・利用状況の記録にも対応していないので止めておく。
+// 止めている間は、審判に対応したアプリ（1.0.6 ビルド60）でも、ふつうの決め方（rate / rff）で組む。動かす時は Worker の環境変数 SS_REF に "1" を入れる
+const REF_ON = env => env?.SS_REF === "1";
 function protectionLeft(a, from, now) {
   if (!(from > 0 && now > from)) return { s: 0, d: 0 };
   const used = a.rateGuard?.from === from ? a.rateGuard : null;
@@ -3436,7 +3439,7 @@ await dropReq(a.clq, t.id);
       SQ.delete(a.id); SQ.delete(o.id); SQT.delete(a.id); SQT.delete(o.id);
       if (SQB.size > 4000) { for (const [k, t] of SQB) if (now - t > 60) SQB.delete(k); }
       SQB.set(a.id, now); SQB.set(o.id, now);
-      const ref = !cs && me.ref && o.ref ? 1 : undefined;   // カジュアルは審判を通さない（審判の決め方はランク戦のレート計算なので）
+      const ref = REF_ON(env) && !cs && me.ref && o.ref ? 1 : undefined;   // カジュアルは審判を通さない（審判の決め方はランク戦のレート計算なので）
       if (ref) await st.put("refRoom:" + code, { teams: [[a.id], [o.id]], t: now });
       await st.transaction(async tx => {
         await tx.put("sqLast:" + a.id, { code, cs, t: now, op: o.id });
@@ -3478,7 +3481,7 @@ await dropReq(a.clq, t.id);
       const [, A, B] = best, code = "q" + rnd(9, ID_A).toLowerCase(), seat = [[A[0], 0], [B[0], 1], [A[1], 2], [B[1], 3]], r = [null, null, null, null];
       for (const [x, q] of seat) r[q] = x.nm;
       const row = { cs, A: A.map(x => x.id), B: B.map(x => x.id), t: now, rp: {}, pt: [A[0].gn === 2 && A[0].g === A[1].g ? 1 : 0, B[0].gn === 2 && B[0].g === B[1].g ? 1 : 0] };
-      const ref = !cs && seat.every(([x]) => x.ref) ? 1 : undefined;   // カジュアルは審判を通さない
+      const ref = REF_ON(env) && !cs && seat.every(([x]) => x.ref) ? 1 : undefined;   // カジュアルは審判を通さない
       for (const [x] of seat) DQ.delete(x.id);
       if (ref) await st.put("refRoom:" + code, { teams: [row.A, row.B], pt: row.pt, t: now });
       await st.put("dqx:" + code, row);
