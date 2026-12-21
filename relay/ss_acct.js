@@ -279,7 +279,7 @@ const FQ_MOVE_END = Date.parse("2026-12-25T00:00:00+09:00") / 1000;   // 分け�
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
 const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = await st.get("rd:" + m); } catch (e) {} } return dn || null; };   // 結果（rate）で決まった試合か（メモリ → ストレージ。rd: は消さないので古い試合も分かる）
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
-const SRV_VER = "12/20-ref6";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/21-cl1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -2494,6 +2494,19 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     await st.put("cl:" + c.id, c); if (I[c.id]) { I[c.id][0] = n; await st.put("clidx", I); }
     return J({ ok: 1, n });
   }
+  if (action === "ocld") {   // 持ち主（12/21）：クランのリーダーを運営が付けかえる（まちがえて譲った時の戻し）。{ cid, fid（8けたのフレンド番号）, dry } dry なら見るだけ。前のリーダーは副リーダーにする
+    const denied = await ownerError(b.code); if (denied) return denied;
+    const c = await st.get("cl:" + String(b.cid || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 12)); if (!c || !Array.isArray(c.mem)) return J({ err: "none" }, 404);
+    const mem = c.mem.map(x => ({ nm: x.nm, fid: x.fid, r: x.r, t: x.t })), ldl = c.ldl || [];
+    const fid = String(b.fid || "").replace(/\D/g, ""), m = fid && c.mem.find(x => String(x.fid || "") === fid);
+    if (b.dry || !fid) return J({ id: c.id, n: c.n, mem, ldl });
+    if (!m) return J({ err: "notmem", mem }, 404);
+    if (m.r === 2) return J({ ok: 1, same: 1, mem });
+    const L0 = c.mem.filter(x => x.r === 2); for (const x of L0) x.r = 1; m.r = 2;
+    (c.ldl = c.ldl || []).push({ t: now, f: L0[0] ? L0[0].id : "", to: m.id, own: 1 }); c.ldl = c.ldl.slice(-10);
+    await st.put("cl:" + c.id, c);
+    return J({ ok: 1, mem: c.mem.map(x => ({ nm: x.nm, fid: x.fid, r: x.r })) });
+  }
   if (action === "clreps") {   // 持ち主：クランのチャットの通報の一覧
     const denied = await ownerError(b.code); if (denied) return denied;
     return J({ reps: (await st.get("clrep")) || [] });
@@ -3139,6 +3152,7 @@ await dropReq(a.clq, t.id);
       if (action === "cl_lead") {   // リーダーを譲る：リーダーだけができる。譲った人は副リーダーになる
         if (role !== 2) return J({ err: "role" }, 403);
         m.r = 2; me.r = 1; role = 1;
+        (c.ldl = c.ldl || []).push({ t: now, f: a.id, to: m.id }); c.ldl = c.ldl.slice(-10);   // 譲った記録（12/21）：まちがえて譲った人から頼まれた時に、いつ・だれからだれへかを確かめるため
         await saveC(c); return out(c);
       }
       if (action === "cl_kick") {
