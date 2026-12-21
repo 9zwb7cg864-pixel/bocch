@@ -819,7 +819,7 @@ async function cwClaim(st, a, now) {
   a.gem = (a.gem | 0) + CW_GEM; return CW_GEM;
 }
 // 調整の公開時刻。日本時間の Date.parse("YYYY-MM-DDTHH:mm:ss+09:00") / 1000 を設定。0 は無効。
-const PROTECT_FROM = 0, PROTECT_N = 5;
+const PROTECT_FROM = 1797865200, PROTECT_N = 5;   // 2026-12-22 0:00（日本時間）：1.0.6 の調整
 /* 12/20：ランダム対戦（sq・dq）に入れる調整の版（bv）の下限。0＝古い版も入れる。1.0.6 を公開する時に 1 にして、調整前の古い版（bv を送らない）はランダム対戦に入れない。
    古い版のアプリは APP_VER を上げると止まり、開きっぱなしのウェブ版は SS_VER を上げると「新しい版があります」が出る */
 const SQ_MIN_BV = 1;
