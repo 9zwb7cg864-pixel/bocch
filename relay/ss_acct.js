@@ -40,6 +40,20 @@ export const SS_PACKS = {          // 値段（円）→ ジェム
   p120: { yen: 120, gem: 60 }, p610: { yen: 610, gem: 320 }, p1220: { yen: 1220, gem: 680 },
   p3060: { yen: 3060, gem: 1800 }, p6100: { yen: 6100, gem: 3800 }, pass: { yen: 480, gem: 0, sub: 1 }, bp960: { yen: 960, gem: 0, bpu: 1 },
 };
+// 有償ジェム（お金で買ったジェム）を無償と分けて数える（12/20。資金決済法の基準日未使用残高を出すため）。
+// gp＝持っているジェムのうち有償の個数、gy＝その円の値段。使う時は無償から先に減らすので、ジェムが gp より少なくなった分だけ有償が減る。
+// 配ったジェム（イベント・報酬・埋め合わせ）は無償のまま。試しの買い物（sb）・テストの支払い（live でない）は有償に数えない。
+// 月パスの毎日のジェム（10個）は、お金を払った人だけが受け取るので有償に数える（1個あたり 480円÷300個）。
+const PASS_GEM_YEN = 480 / 300;
+function paidInit(a) {
+  if (a.gp != null) return a;
+  let n = 0, y = 0;   // 前からある残高：買った記録から有償の分を出す（多めに見積もる＝残っているジェムを有償から数える）
+  for (const x of a.log || []) { const P = SS_PACKS[x?.pack]; if (!P || !P.gem || x.live === false || x.sb) continue; n += P.gem; y += +x.yen || P.yen; }
+  a.gp = Math.min(Math.max(0, a.gem | 0), n); a.gy = n ? Math.round(y * a.gp / n) : 0; return a;
+}
+function paidClamp(a) { paidInit(a); const g = Math.max(0, a.gem | 0); if (a.gp > g) { a.gy = a.gp ? Math.round(a.gy * g / a.gp) : 0; a.gp = g; } return a; }
+function paidAdd(a, n, yen) { paidInit(a); a.gp += n; a.gy = Math.round(a.gy + yen); return a; }
+export const ssPaid = { paidInit, paidClamp, paidAdd };
 // Stripe の支払いリンク（作ったら番号と URL をここに書く）。plink_… → パックの名前
 export const SS_PLINK = {
   plink_1UkMqHJtlikVXrFtUlvqef9E: "p120", plink_1UkMrMJtlikVXrFt9K3T60WB: "p610", plink_1UkMtZJtlikVXrFt7zi9vk2n: "p1220",
@@ -1292,7 +1306,8 @@ function accountView(a, now, cc, env) {
   const day = jstDay(now);
   return {
     ...Xmas.info(a, now, env, GEAR_DIRECT_END),
-    id: a.id, gem: a.gem | 0, spent: a.spent | 0, mon: (a.mon && a.mon[jstMon(now)]) | 0, age: a.age || "",
+    // gp＝持っているジェムのうち有償の個数（ゲームで有償・無償を分けて見せる）
+    id: a.id, gem: a.gem | 0, gp: paidInit(a).gp | 0, spent: a.spent | 0, mon: (a.mon && a.mon[jstMon(now)]) | 0, age: a.age || "",
     pass, passRenewing: subscriptions(a).some(p => needsCheck(p, now)), passEnd: (a.pass && a.pass.end) | 0, passCancel: !!(a.pass && a.pass.cancel),
     chars: a.chars || [], cos: cosOf(a, now), cgp: a.cgp | 0, gear: a.gear || {}, sr: a.spent >= SR_LINE && !a.srGot ? 1 : 0,
     srGift: a.srGift, srNotice: a.srGift && !a.srSeen ? 1 : 0,
@@ -1527,7 +1542,9 @@ export async function settle(st, now, order) {
       if (!ended(p) && !p.end) p.end = pass.end || now + 31 * 86400;
       a.pass = { ...p, sea };
     } else {
+      paidInit(a);   // 今回の買い物を記録に足す前に、前からの有償の残高を出しておく
       a.gem = (a.gem | 0) + P.gem;
+      if (P.gem && live && !sb) paidAdd(a, P.gem, yen);
       if (P.bpu) {
         a.bpu = sn;
         await tx.put(bpKey(id, sn), key);
@@ -2090,7 +2107,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const d0 = jstDay(now), d1 = jstDay(now - 86400), f = m => Object.entries(m || {}).map(([k, v]) => ({ k, ...v })).sort((x, y) => y.n - x.n);
     return J({ today: f(await st.get("sus:" + d0)), yday: f(await st.get("sus:" + d1)), ff: { today: (await st.get("ffs:" + d0)) || {}, yday: (await st.get("ffs:" + d1)) || {} }, sv: SRV_VER });
   }
-  if (action === "ofind" || action === "ocode" || action === "oadj" || action === "olv" || action === "odfl" || action === "ogd" || action === "oban" || action === "ogear" || action === "obk" || action === "olg" || action === "obps" || action === "odqfix" || action === "rpl" || action === "rpimg" || action === "rpst" || action === "svyl") {   // 持ち主：アカウントを名前で探す／そのアカウントの引き継ぎコードを作る（本人確認はDMで持ち主がする）
+  if (action === "ofind" || action === "ocode" || action === "oadj" || action === "olv" || action === "odfl" || action === "ogd" || action === "oban" || action === "ogear" || action === "obk" || action === "olg" || action === "obps" || action === "opaid" || action === "odqfix" || action === "rpl" || action === "rpimg" || action === "rpst" || action === "svyl") {   // 持ち主：アカウントを名前で探す／そのアカウントの引き継ぎコードを作る（本人確認はDMで持ち主がする）
     const denied = await ownerError(b.code); if (denied) return denied;
     if (action === "oban") {   // 持ち主：アカウントを停止する { id, on: 1, why } ／ 解く { id, on: 0 }。停止の時はランキングからも外す
       const t = await st.get("a:" + String(b.id || "")); if (!t) return J({ err: "none" }, 404);
@@ -2172,11 +2189,20 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     if (action === "ogear") {   // 持ち主：1つのアカウントのギアを全部なくし（キャラはそのまま）、ジェムを決めた数にする。端末の写しも書きかえて、次に開いたときに読み込ませる
       const t = await st.get("a:" + String(b.id || "")); if (!t) return J({ err: "none" }, 404);
       const before = { gem: t.gem | 0, gear: Object.fromEntries(Object.entries(t.gear || {}).map(([k, v]) => [k, (v || []).length])) };
-      t.gear = {}; if (b.gem != null) t.gem = Math.max(0, Math.min(999999, b.gem | 0));
+      t.gear = {}; if (b.gem != null) { t.gem = Math.max(0, Math.min(999999, b.gem | 0)); paidClamp(t); }
       if (t.p && t.p["ss-prof"]) { try { const pr = JSON.parse(t.p["ss-prof"]); pr.rk = { own: { 0: 1 }, eq: 0 }; if (pr.gr) for (const k of Object.keys(pr.gr)) pr.gr[k] = { own: { 0: 1 }, eq: 0 }; t.p["ss-prof"] = JSON.stringify(pr); } catch (e) {} }
       t.pt = now; t.pd = "srv"; (t.adj = t.adj || []).push({ t: now, gear: "clear", gem: t.gem, why: "owner test" }); t.adj = t.adj.slice(-20);
       await st.put("a:" + t.id, t);
       return J({ id: t.id, nm: t.nm || "", before, after: { gem: t.gem, gear: 0 }, chars: t.chars || [] });
+    }
+    if (action === "opaid") {   // 持ち主：有償ジェムの未使用残高を数える（資金決済法の基準日用）。start から2000件ずつ。全部足すと、全アカウントの合計。見るだけ（書きかえない）
+      let start = String(b.start || ""), n = 0, gp = 0, gy = 0, users = 0, more = 0, all = 0;   // all＝配った分も含めたジェム全部の合計
+      for (let g = 0; g < 4; g++) {
+        const m = await slowList(st, { prefix: "a:", startAfter: start || undefined, limit: 500 }); if (!m.size) break;
+        for (const [k, v] of m) { start = k; n++; if (!v) continue; all += Math.max(0, v.gem | 0); const c = paidInit({ gem: v.gem, log: v.log, gp: v.gp, gy: v.gy }); if (c.gp > 0) { users++; gp += c.gp; gy += c.gy; } }
+        more = m.size === 500 ? 1 : 0; if (!more) break;
+      }
+      return J({ n, users, gp, yen: gy, all, next: more ? start : "" });
     }
     if (action === "odfl") {   // 持ち主：2つのタブの不具合（12/16）で増えすぎた分を引く。dry で見るだけ。scan で探す（start から2000件ずつ）
       const now0 = now, since = Math.max(0, +b.since || 0);
@@ -3199,7 +3225,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       const ds = cs(b.ds, 100); if (ngBad(ds)) return J({ err: "ds" }, 400);
       c = { id, n, em: emOk(b.em), jm: Math.abs(b.jm | 0) % 3, ds, ic: rnd(6, CODE_A), mem: [m], req: [], t: now };
 await dropReq(a.clq);
-      a.gem -= COST; a.cl = id; delete a.clq; await st.put("a:" + a.id, a); await saveC(c);
+      a.gem -= COST; paidClamp(a); a.cl = id; delete a.clq; await st.put("a:" + a.id, a); await saveC(c);
       return J({ gem: a.gem | 0, clan: { id: c.id, n: c.n, em: c.em, jm: c.jm, rs: c.rs, ds: c.ds, ic: c.ic, r: 2, mem: [{ k: m.k, nm, r: 2, rt: m.rt, ch, fid: myFid, me: 1, on: "on" }], req: [] } });
     }
     if (action === "cl_join") {
@@ -3628,7 +3654,7 @@ await dropReq(a.clq, t.id);
         const price = sale ? Xmas.PRICE : GEAR_GEM.SR;
         if (current.gear?.[kind]?.includes(k) || lgProf(current.p)?.gr?.[kind]?.own?.[k]) return J({ err: "have" }, 409);
         if ((current.gem | 0) < price) return J({ err: "gem", need: price - (current.gem | 0) }, 402);
-        current.gem -= price;
+        current.gem -= price; paidClamp(current);
         ((current.gear ||= {})[kind] ||= []).push(k);
         if (sale) await Xmas.sold(tx, kind, k);
         await tx.put(accountKey, current);
@@ -3639,12 +3665,12 @@ await dropReq(a.clq, t.id);
     if (kind === "of") { const o = offers(jstDay(now))[b.k | 0]; if (!o || o.cur !== "gem") return J({ err: "bad" }, 400);
       if (a.gear && a.gear[o.kind] && a.gear[o.kind].includes(o.id)) return J({ err: "have" }, 409);
       if ((a.gem | 0) < o.price) return J({ err: "gem", need: o.price - (a.gem | 0) }, 402);
-      a.gem -= o.price; a.gear = a.gear || {}; (a.gear[o.kind] = a.gear[o.kind] || []).push(o.id); return put(); }
+      a.gem -= o.price; paidClamp(a); a.gear = a.gear || {}; (a.gear[o.kind] = a.gear[o.kind] || []).push(o.id); return put(); }
     if (kind === "ch") { if (!CHARS.includes(k)) return J({ err: "bad" }, 400); if (CH_SOON.includes(k)) return J({ err: "soon" }, 403); if ((a.chars || []).includes(k)) return J({ err: "have" }, 409); if (b.tk) { if ((a.cht | 0) < 1) return J({ err: "tk" }, 402); a.cht = (a.cht | 0) - 1; (a.chars = a.chars || []).push(k); return put(); } cost = CHAR_GEM; }   // キャラ引換券なら、ジェムを使わずに解放
     else if (Object.hasOwn(SS_GEAR, kind) && Object.hasOwn(SS_GEAR[kind], k)) { if (Xmas.clock(a, now, env) >= GEAR_DIRECT_END) return J({ err: "ended" }, 410); const r = SS_GEAR[kind][k]; if (!r) return J({ err: "bad" }, 400); if (a.gear && a.gear[kind] && a.gear[kind].includes(k)) return J({ err: "have" }, 409); cost = GEAR_GEM[r]; }
     else return J({ err: "bad" }, 400);
     if ((a.gem | 0) < cost) return J({ err: "gem", need: cost - (a.gem | 0) }, 402);
-    a.gem -= cost;
+    a.gem -= cost; paidClamp(a);
     if (kind === "ch") (a.chars = a.chars || []).push(k);
     else { a.gear = a.gear || {}; (a.gear[kind] = a.gear[kind] || []).push(k); }
     return put();
@@ -3656,7 +3682,9 @@ await dropReq(a.clq, t.id);
     let g = a.streak === 7 ? 10 : 0;
     const pass = a.pass && a.pass.end > now && ["active", "trialing", "past_due"].includes(a.pass.st || "active");
     if (pass) g += 10;
-    a.gem = (a.gem | 0) + g; a.dDay = day; a.dLast = day;
+    if (pass) paidInit(a);
+    a.gem = (a.gem | 0) + g;
+    if (pass) paidAdd(a, 10, 10 * PASS_GEM_YEN); a.dDay = day; a.dLast = day;
     gdCredit(a, [0, 50, 60, 70, 80, 90, 100][a.streak] || 0);   // 1〜6日目のコイン（ゲーム側で足して保存で届く）は、増えすぎ止めの使える分とは別に通す（12/19）
     const v = await put(); const o = await v.json(); return J({ ...o, got: g });
   }
@@ -3695,7 +3723,7 @@ await dropReq(a.clq, t.id);
     const roll = () => { const x = rnd01() * 100; return x < 75 ? "N" : x < 96 ? "R" : "SR"; };
     const got = [];
     for (let i = 0; i < n; i++) { let r = roll(); if (n === 10 && i === 9 && !got.some(g => g[1] !== "N") && r === "N") r = "R"; const L = by[r]; got.push([L[Math.floor(rnd01() * L.length)], r]); }
-    if (useT) a.gtk--; else a.gem -= cost; a.gear = a.gear || {}; const have = new Set(a.gear[kind] || []);
+    if (useT) a.gtk--; else { a.gem -= cost; paidClamp(a); } a.gear = a.gear || {}; const have = new Set(a.gear[kind] || []);
     for (const [id] of got) have.add(id); a.gear[kind] = [...have];
     (a.glog = a.glog || []).push({ t: now, kind, n }); a.glog = a.glog.slice(-50);
     if (a.gd && a.gd.v === GD_V) a.gd.gc = Math.min(60000, (+a.gd.gc || 0) + n * 280);   // かぶりのコイン（1回280まで）を、保存の使える分に足す（12/16）
@@ -3716,7 +3744,7 @@ await dropReq(a.clq, t.id);
       if (cur.ban) return { s: 403, j: { err: "ban" } };
       if (rk) { const done = await tx.get(rk); if (done) return { a: cur, got: done.got }; }
       if (useTk) { if (!Xmas.consumeCostumeTen(cur)) return { s: 402, j: { err: "tk" } }; }
-      else { const cost = COSGA.c1 * n; if ((cur.gem | 0) < cost) return { s: 402, j: { err: "gem", need: cost - (cur.gem | 0) } }; cur.gem -= cost; }
+      else { const cost = COSGA.c1 * n; if ((cur.gem | 0) < cost) return { s: 402, j: { err: "gem", need: cost - (cur.gem | 0) } }; cur.gem -= cost; paidClamp(cur); }
       const rnd01 = () => crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296;
       const roll = () => { let x = rnd01() * 100; for (const [r, p] of COSGA.odds) { if (x < p) return r; x -= p; } return "N"; };
       const got = [], had = new Set(cosOf(cur, now)); let p = Math.max(0, cur.cgp | 0);
