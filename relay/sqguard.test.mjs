@@ -26,13 +26,28 @@ async function fixture() {
       return p;
     }
   };
+  // 1.0.6 のサーバー（12/21）：ランダム対戦は新しい調整の版（bv:1）だけ・ランク戦はレベル5から・試合の登録は組まれた2人（sqLast）だけ。
+  // 本物の端末と同じ形にそろえる（このテストは組み合わせの手順ではなく、試合の後の決め方を調べる）
+  const pairSeed = (id, op, m) => {
+    const p = rows.get("sqLast:" + id), q = rows.get("sqLast:" + op);
+    if (p && q && p.op === op && q.op === id && p.code === q.code) return;
+    const code = "t" + String(m || "x").slice(0, 10), t = now;
+    rows.set("sqLast:" + id, { code, cs: false, t, op }); rows.set("sqLast:" + op, { code, cs: false, t, op: id });
+  };
+  const adapt = (action, data) => {
+    if ((action === "sq" || action === "dq") && data && data.bv === undefined && !data.x && !data.q) data = { ...data, bv: 1 };
+    if ((action === "rstart" || (action === "rate" && !data?.solo)) && data?.id && data?.op && !rows.get("rf:" + data.m) && !rows.get("rm:" + data.m)) pairSeed(data.id, data.op, data.m);
+    return data;
+  };
   const post = async (action, data) => {
+    data = adapt(action, data);
     const req = new Request("https://local.invalid/", { method: "POST", body: JSON.stringify(data), headers: { "X-CC": "JP" } });
     const res = await mod.ssAcct({ ctx: { storage }, env: {} }, req, {}, action, now);
     const j = await res.json(); j._s = res.status; return j;
   };
   const user = async () => {
     const { id, sec } = await post("new", {});
+    { const ac = rows.get("a:" + id); if (ac) { const pr = (() => { try { return JSON.parse(ac.p?.["ss-prof"] || "{}"); } catch { return {}; } })(); ac.p = { ...(ac.p || {}), "ss-prof": JSON.stringify({ ...pr, lv: Math.max(5, pr.lv | 0) }) }; } }
     const api = (action, data) => post(action, { id, sec, ...data });
     return { id, api, sq: (data = {}) => api("sq", { v: 2, ...data }), hb: (m, s) => post("rhb", { m, id, sec, s, sv: 1, q: 1 }) };
   };
