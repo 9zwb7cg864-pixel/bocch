@@ -25,14 +25,14 @@ function fixture(t) {
     const req = new Request("https://local.invalid/", { method: "POST", body: JSON.stringify(data) });
     return (await ssAcct(obj, req, {}, action, now)).json();
   };
-  const user = async (lv = 5) => {
+  const user = async (lv = 5, newer = false) => {
     const { id, sec } = await post("new", {});
     const read = () => storage.get("a:" + id);
     const api = (action, data) => post(action, { id, sec, ...data });
     const profile = { lv, games: 10, wins: 3, coin: 50, xp: 0, ms: { list: [{ id: "mt", p: 0 }] } };
     const p = pr => ({ "ss-prof": JSON.stringify(pr) });
     const a = await read();
-    Object.assign(a, { p: p(profile), rt: 1100, drt: 1100, cl: id, cww: { wk: "2026-12-19", cid: id, n: 0 } });
+    Object.assign(a, { p: p(profile), rt: 1100, drt: 1100, cl: id, cww: { wk: "2026-12-19", cid: id, n: 0 }, t: newer ? a.t : a.t - 86400 });   // ふつうは調整より前からあるアカウント（newer：調整の後に作った）
     await storage.put("a:" + id, a);
     await storage.put("cl:" + id, { mem: [{ id, t: 1 }] });
     const save = (m, win, dv = "device1") => api("save", { m, bs: p(profile), dv, nq: 1, p: p({ ...profile, games: 11, wins: 3 + win,
@@ -410,4 +410,23 @@ test("ランク保護中のシングルスで抜けた負けを rate で聞き�
   const j = await b.api("rate", { m, op: a.id, win: false });
   assert.equal(j.d, 0);
   assert.equal(j.pg, 1);
+});
+
+// 12/21：調整の後に作ったアカウントは守らない（わざと負けて別のアカウントのレートを上げる使い方を防ぐ）
+test("調整の後に作ったアカウントはランク保護の対象にしない", async t => {
+  const f = fixture(t);
+  f.protect();
+  const a = await f.user(), b = await f.user(5, true);
+  assert.deepEqual((await b.api("me")).prot, { s: 0, d: 0 });
+  assert.deepEqual((await a.api("me")).prot, { s: 5, d: 5 });
+  const q = { v: 2, bv: 1 };
+  assert.equal((await a.api("sq", q)).w, 1);
+  const { code } = (await b.api("sq", q)).m;
+  assert.equal((await a.api("sq", q)).m.code, code);
+  const { won, lost } = await finishSingles(f, a, b, null);
+  assert.ok(won.d > 0);
+  assert.equal(lost.d, -won.d);
+  assert.equal((await b.read()).rt, 1100 - won.d);
+  assert.equal((await b.read()).rateGuard, undefined);
+  assert.deepEqual((await a.api("me")).prot, { s: 4, d: 5 });   // 前からある側はふつうに枠を使う
 });
