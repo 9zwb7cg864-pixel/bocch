@@ -5,7 +5,7 @@ import { ssAcct, refJoin, refSettle } from "./ss_acct.js";
 
 let seq = 0;
 async function fixture() {
-  const rows = new Map(), env = {};
+  const rows = new Map(), env = { SS_REF: "1" };   // 審判を動かした時の決め方を調べる（本番はまだ止めている）
   let tail = Promise.resolve(), now = Math.floor(Date.parse("2026-12-19T20:00:00+09:00") / 1000) + (seq++) * 7200;
   const storage = {
     async get(k) { return structuredClone(rows.get(k)); },
@@ -687,4 +687,17 @@ test("終了後の偽の点で終了前の相手の11点目を食い違いにで
   await g.send(b, { end: 1, lastN: 20 });
   await g.send(b, { n: 20, s: [10, 10], sv: 1 });
   await checkEnd(g, t, false);
+});
+
+// 12/21：本番は審判を止めている（Worker に SS_REF がない）。審判に対応したアプリ同士でも、審判の部屋は作らない
+for (const size of [2, 4]) test("審判を止めている時は審判を通さない " + size + "人", async () => {
+  const f = await fixture(), q = size === 4 ? "dq" : "sq", users = [];
+  delete f.env.SS_REF;
+  let match;
+  for (let i = 0; i < size; i++) { const u = await f.user(); users.push(u); match = (await u.api(q, { v: 2, ref: 1 })).m; }
+  assert.ok(match, "組まれる");
+  const code = match.code ?? match.match?.code;
+  assert.ok(code);
+  assert.equal(match.ref ?? match.match?.ref, undefined);
+  assert.equal(f.rows.get("refRoom:" + code), undefined);
 });
