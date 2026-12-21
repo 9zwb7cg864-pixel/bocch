@@ -482,16 +482,18 @@ for (const same of [true, false]) test((same ? "rate_same" : "rate") + " 先に�
   checkLoss(f, l, await l.api("rate", { m, op: w.id, win: false }), false);
 });
 
-test("10-10 の同点で相手の「勝った」が先に届いても、そのままは負けにしない（12/21 くうさんの件）", async () => {
+test("10-10 の同点で相手の「勝った」が先に届いた時は、相手の勝ちのまま、申し出た側は守る負け（12/21 くうさんの件）", async () => {
   const f = await fixture(), a = await f.user(), b = await f.user(), m = mid();
   await a.api("rstart", { m, op: b.id, q: 1 }); await b.api("rstart", { m, op: a.id, q: 1 });
   for (let i = 1; i <= 10; i++) { f.tick(5); await a.hb(m, [i, i]); await b.hb(m, [i, i]); }
-  const rb0 = await b.rt();
-  const ra = a.api("rate", { m, op: b.id, win: true });   // a が 10-10 から勝ったと送る（b の画面は 10-10 のまま）
+  const ra0 = await a.rt(), rb0 = await b.rt();
+  const ra = a.api("rate", { m, op: b.id, win: true });   // a は 12-10 で勝ったと送る（b の画面は最後の2点が届かず 10-10・サーブ権あり）
   await new Promise(r => setTimeout(r, 50));
-  const j = await b.api("rff", { m, sc: [10, 10], sv: 0 });
-  assert.notEqual(f.rows.get("rf:" + m)?.y, "done_lose", "同点では done_lose にしない");
-  assert.ok(j.wait || !(j.d < 0) || j.prot, "b のレートはそのまま減らない: " + JSON.stringify(j));
+  const j = await b.api("rff", { m, sc: [10, 10], sv: 1 });
+  assert.equal(f.rows.get("rf:" + m)?.y, "done_tie");
+  assert.equal(j.d, 0); assert.equal(j.prot, 1); assert.equal(j.why, "done");
+  assert.equal(await b.rt(), rb0, "b のレートは減らない");
   await ra;
-  if (j.wait) assert.equal(await b.rt(), rb0);
+  assert.ok(await a.rt() > ra0, "結果を送った a の勝ちは消えない");
+  assert.ok((await a.api("rate", { m, op: b.id, win: true })).d > 0, "a が聞き直しても勝ち");
 });
