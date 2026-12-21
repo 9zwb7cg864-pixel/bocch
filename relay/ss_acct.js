@@ -279,7 +279,7 @@ const FQ_MOVE_END = Date.parse("2026-12-25T00:00:00+09:00") / 1000;   // 分け�
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
 const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = await st.get("rd:" + m); } catch (e) {} } return dn || null; };   // 結果（rate）で決まった試合か（メモリ → ストレージ。rd: は消さないので古い試合も分かる）
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
-const SRV_VER = "12/20-ref6";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/21-pre1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -3272,6 +3272,8 @@ await dropReq(a.clq, t.id);
       SQB.set(a.id, now); SQB.set(o.id, now);
       const ref = me.ref && o.ref ? 1 : undefined;
       if (ref) await st.put("refRoom:" + code, { teams: [[a.id], [o.id]], t: now });
+      // 12/21：組まれた2人を残す（1.0.6 のサーバーは、組まれた2人の試合だけ登録・結果を受け付ける。入れかえの直前に組まれた試合も、入れかえの後に結果が数えられるように先に入れる）
+      try { await st.put("sqLast:" + a.id, { code, cs: false, t: now, op: o.id }); await st.put("sqLast:" + o.id, { code, cs: false, t: now, op: a.id }); } catch (e) {}
       SQM.set(o.id, { code, host: 0, t: now, ref });
       return J({ m: { code, host: 1, ref } });
     }
