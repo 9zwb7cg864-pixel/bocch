@@ -292,16 +292,8 @@ const TURNC = {};
 const FQ_MOVE_END = Date.parse("2026-12-25T00:00:00+09:00") / 1000;   // 分ける前（12/18）の申請・さそいを ss-v1-acct から引き取るのはこの時まで
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
 const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = await st.get("rd:" + m); } catch (e) {} } return dn || null; };   // 結果（rate）で決まった試合か（メモリ → ストレージ。rd: は消さないので古い試合も分かる）
-<<<<<<< HEAD
-const GO_1219 = 1797606000;
-// 審判（ss-v1-ref）で試合を決めるか。12/21：まだ本番で動かしたことがないので止めておく（アプリ 1.0.6 ビルド60 は ref:1 を送るが、ふつうの決め方で組む）。
-// 動かす時は Worker の環境変数 SS_REF に "1" を入れる
-const REF_ON = env => env?.SS_REF === "1";   // 12/19 0:00（日本時間）
-const SRV_VER = "12/21-dt2";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
-=======
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
-const SRV_VER = "12/21-rel106j";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
->>>>>>> origin/main
+const SRV_VER = "12/21-dt2";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -3953,14 +3945,9 @@ await dropReq(a.clq, t.id);
     useProtection(W_, "s", r.started ?? r.t, protectFrom);
     let pgd = false;   // 負けた側が、ランク保護（調整の後の5試合）で守られたか
     if (await leadGuard(st, day, m, [lid], [wid], y, r, r)) {
-<<<<<<< HEAD
-      prot = 1; r.g = 1;
-    } else if (prot && y !== "done_tie") {   // done_tie は相手の端末がもう勝ちを送っていた時だけ＝わざと切って起こせないので数えない。「分からない」でレートを守るのは、1人1日2回まで（わざと試合の通信だけ切る人を止める。3回目からは点数が下の側の負け）
-=======
       prot = 1; r.g = 1;   // 点数でリードしていた側が負けにされた：負けた側のレートは減らさない（ランク保護の枠は使わない）
-    } else pgd = useProtection(L_, "s", r.started ?? r.t, protectFrom);
-    if (prot && !r.g) {   // 「分からない」でレートを守るのは、1人1日2回まで（わざと試合の通信だけ切る人を止める。3回目からは点数が下の側の負け）
->>>>>>> origin/main
+    } else if (y !== "done_tie") pgd = useProtection(L_, "s", r.started ?? r.t, protectFrom);   // done_tie はもう守る負けなので、ランク保護の枠を使わない
+    if (prot && !r.g && y !== "done_tie") {   // done_tie は相手の端末がもう勝ちを送っていた時だけ＝わざと切って起こせないので、1日2回の数に入れない   // 「分からない」でレートを守るのは、1人1日2回まで（わざと試合の通信だけ切る人を止める。3回目からは点数が下の側の負け）
       const pn = L_.dcp && L_.dcp.d === day ? L_.dcp.n | 0 : 0;
       if (pn >= 2) { prot = 0; await ffc("protect_over"); } else { L_.dcp = { d: day, n: pn + 1 }; await ffc("protect"); }
     }

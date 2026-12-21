@@ -502,7 +502,6 @@ for (const same of [true, false]) test((same ? "rate_same" : "rate") + " 先に�
   checkLoss(f, l, await l.api("rate", { m, op: w.id, win: false }), false);
 });
 
-<<<<<<< HEAD
 test("10-10 の同点で相手の「勝った」が先に届いた時は、相手の勝ちのまま、申し出た側は守る負け（12/21 くうさんの件）", async () => {
   const f = await fixture(), a = await f.user(), b = await f.user(), m = mid();
   await a.api("rstart", { m, op: b.id, q: 1 }); await b.api("rstart", { m, op: a.id, q: 1 });
@@ -517,7 +516,7 @@ test("10-10 の同点で相手の「勝った」が先に届いた時は、相�
   await ra;
   assert.ok(await a.rt() > ra0, "結果を送った a の勝ちは消えない");
   assert.ok((await a.api("rate", { m, op: b.id, win: true })).d > 0, "a が聞き直しても勝ち");
-=======
+});
 // 12/21（Codex の指摘）：今の本番（12/20-ref）で決まった試合の記録（loss が無い）に、新しいサーバーへ結果が送り直された時
 test("古い形の決まった記録（loss なし）の再送は、普通の負けとして返し、ランク保護の印を付けない", async () => {
   const f = await fixture(), a = await f.user(), b = await f.user(), m = mid();
@@ -535,5 +534,4 @@ test("古い形の始めの登録（started なし）は、2人目の登録で�
   await b.api("rstart", { m, op: a.id, q: 1 });
   assert.equal(f.rows.get("rf:" + m).started, t0);
   assert.equal(f.rows.get("rf:" + m).b, b.id);
->>>>>>> origin/main
 });
