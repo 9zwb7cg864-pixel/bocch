@@ -840,7 +840,7 @@ function useProtection(a, kind, started, from) {
 async function rematchStart(st, m, base, now) {
   const lunch = await st.get("lunchMatch:" + m);
   const beats = await st.get("hs:" + m);
-  const times = [...base.A, ...base.B].map(id => beats?.[id]?.first);
+  const times = [...base.A, ...base.B].map(id => beats?.[id]?.first ?? beats?.[id]?.t);   // 12/21：古い形の合図（first なし）は t を使う（入れかえの前から続いている再戦を、保護の対象にしない）
   if (lunch?.mode === "dq") times.push(lunch.start);
   return Math.min(now, ...times.filter(t => t >= base.t));
 }
@@ -3974,7 +3974,7 @@ await dropReq(a.clq, t.id);
     if (m.length < 8 || !op || op === a.id) return J({ err: "bad" }, 400);
     const rfx = await st.get("rf:" + m);
     if (rfx && !((rfx.a === a.id && rfx.op === op) || (rfx.a === op && rfx.op === a.id))) return J({ err: "match" }, 400);
-    if (rfx && (rfx.w || rfx.v)) return J({ ...view(a, now, CC), ...(rfx.p === a.id ? { d: 0, why: ffWhy(rfx.y), lg: 1 } : rfx.w ? { d: singlesDelta(rfx, a.id), pg: pgOf(rfx, a.id) } : {}), ...(rfx.cs ? { cs: 1 } : {}) });   // 途中抜けでもう決着した試合は、二重に数えない（決まった結果は返す）
+    if (rfx && (rfx.w || rfx.v)) return J({ ...view(a, now, CC), ...(rfx.p === a.id ? { d: 0, why: ffWhy(rfx.y), ...(rfx.g ? { lg: 1 } : {}) } : rfx.w ? { d: singlesDelta(rfx, a.id), pg: pgOf(rfx, a.id) } : {}), ...(rfx.cs ? { cs: 1 } : {}) });   // 途中抜けでもう決着した試合は、二重に数えない（決まった結果は返す）
     { let dn = RMD.get(m); if (!dn && m.length >= 8) { try { dn = await st.get("rd:" + m); } catch (e) {} } if (dn) return J({ ...view(a, now, CC), ...singlesResult(dn, a.id), cs: dn.cs ? 1 : 0 }); }   // もう決まった試合：決まった結果をそのまま返す（二重に数えない）。サーバーが入れかわっても、ストレージに残した結果で返す
     const mk = "rm:" + m, r = await st.get(mk);
     const pending = r && now - r.t <= 900;
