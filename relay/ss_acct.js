@@ -293,7 +293,8 @@ const FQ_MOVE_END = Date.parse("2026-12-25T00:00:00+09:00") / 1000;   // 分け�
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
 const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = await st.get("rd:" + m); } catch (e) {} } return dn || null; };   // 結果（rate）で決まった試合か（メモリ → ストレージ。rd: は消さないので古い試合も分かる）
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
-const SRV_VER = "12/22-dc1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const DELA_KEEP = 30 * 86400;   // 消したアカウントの持ち物の控え（dela:）を残す日数（12/22）
+const SRV_VER = "12/22-dg1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -2657,6 +2658,39 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     await st.put("cl:" + c.id, c);
     return J({ ok: 1, mem: c.mem.map(x => ({ nm: x.nm, fid: x.fid, r: x.r })) });
   }
+  if (action === "obpu" || action === "odrs") {   // 持ち主（12/22）：obpu＝1人のパスの有料の状態を見る { id, dry }・このシーズンの有料にする { id, on: 1, why }／odrs＝消したアカウントの持ち物の控え（dela:）を、作り直したアカウントへ移す { from, to, dry, why }
+    const denied = await ownerError(b.code); if (denied) return denied;
+    const sn = seaN(now), clean = x => String(x || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 20), ks = o => o && typeof o === "object" ? Object.keys(o).filter(k => o[k]).map(Number).sort((x, y) => x - y) : [];
+    const look = t => { const pr = lgProf(t.p) || {}, bp = pr.bp && typeof pr.bp === "object" && pr.bp.s === sn ? pr.bp : null, tier = bp ? Math.min(50, Math.floor((bp.p | 0) / 150)) : 0, srv = t.bpc && t.bpc.s === sn ? { f: t.bpc.f || [], p: t.bpc.p || [] } : { f: [], p: [] }, cp = ks(bp && bp.cp);
+      return { id: t.id, nm: t.nm || pr.name || "", fid: pr.fid || "", sn, bpu: t.bpu === sn ? 1 : 0, gem: t.gem | 0, tier, srv, cp, cf: ks(bp && bp.cf), canGem: [5, 10, 15, 20, 25, 30, 35, 40, 45].filter(x => x <= tier && !cp.includes(x) && !srv.p.includes(x)).length * 40 + (tier >= 50 && !cp.includes(50) && !srv.p.includes(50) ? 390 : 0) }; };   // canGem：有料にしたら、まだ受け取れる有料の列のジェム（端末の印かサーバーの印がある段は、画面で受け取れない）
+    if (action === "obpu") {
+      const id = clean(b.id);
+      return st.transaction(async tx => {
+        const t = await tx.get("a:" + id); if (!t) return J({ err: "none" }, 404);
+        if (b.dry || !b.on) return J(look(t));
+        if (t.bpu === sn) return J({ ok: 1, same: 1, ...look(t) });
+        t.bpu = sn; (t.adj = t.adj || []).push({ t: now, bpu: sn, why: String(b.why || "").slice(0, 60) }); t.adj = t.adj.slice(-20);
+        await tx.put("a:" + t.id, t); return J({ ok: 1, ...look(t) });
+      });
+    }
+    const from = clean(b.from), to = clean(b.to);
+    return st.transaction(async tx => {
+      const d = await tx.get("dela:" + from); if (!d) return J({ err: "none" }, 404);
+      const t = await tx.get("a:" + to); if (!t) return J({ err: "noto" }, 404);
+      if (d.used) return J({ ok: 1, same: 1, used: d.used });
+      const plan = { gem: d.gem | 0, bpu: d.bpu === sn && t.bpu !== sn ? 1 : 0, bpc: d.bpc && d.bpc.s === sn ? { f: d.bpc.f || [], p: d.bpc.p || [] } : null, gear: d.gear || {}, cos: d.cos || [], chars: d.chars || [], cht: d.cht | 0, gtk: d.gtk | 0 };
+      if (b.dry) return J({ dry: 1, from: { t: d.t, nm: d.nm, fid: d.fid, spent: d.spent | 0 }, plan, to: look(t) });
+      t.gem = (t.gem | 0) + plan.gem; t.cht = (t.cht | 0) + plan.cht; t.gtk = (t.gtk | 0) + plan.gtk;
+      if (plan.bpu) t.bpu = sn;
+      if (plan.bpc) { if (!t.bpc || t.bpc.s !== sn) t.bpc = { s: sn, f: [], p: [] }; for (const r of ["f", "p"]) for (const x of plan.bpc[r]) if (!t.bpc[r].includes(x)) t.bpc[r].push(x); }   // 前に受け取った段は、受け取り済みにする（ジェムは gem に入っているので、二重にしない）
+      t.gear = t.gear || {}; for (const [k, L] of Object.entries(plan.gear)) { if (!Array.isArray(L)) continue; const cur = Array.isArray(t.gear[k]) ? t.gear[k] : [], have = new Set(cur.map(String)); t.gear[k] = [...cur, ...L.filter(x => !have.has(String(x)))]; }
+      t.cos = [...new Set([...(t.cos || []), ...plan.cos])]; t.chars = [...new Set([...(t.chars || []), ...plan.chars])];
+      (t.adj = t.adj || []).push({ t: now, drs: from, gem: plan.gem, bpu: plan.bpu ? sn : 0, why: String(b.why || "").slice(0, 60) }); t.adj = t.adj.slice(-20);
+      d.used = { t: now, to };
+      await tx.put("a:" + t.id, t); await tx.put("dela:" + from, d);
+      return J({ ok: 1, plan, to: look(t) });
+    });
+  }
   if (action === "clreps") {   // 持ち主：クランのチャットの通報の一覧
     const denied = await ownerError(b.code); if (denied) return denied;
     return J({ reps: (await st.get("clrep")) || [] });
@@ -2699,7 +2733,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   // 外部の返事を待つ間に購入・連携解除・削除があり得る。保存前に本人確認もやり直す。
   const reloadAccount = async () => { a = await st.get(accountKey); return signedIn(a, hh); };
   // 旧アプリの adel は auth を削除成功として扱う。アカウントがない場合も端末のデータを残す。
-  if (!signedIn(a, hh)) { await new Promise(r => setTimeout(r, 300)); return J({ err: action === "adel" ? "verify" : "auth" }, 401); }
+  if (!signedIn(a, hh)) { await new Promise(r => setTimeout(r, 300)); return J({ err: action === "adel" ? "verify" : !a && action === "me" && (await st.get("dela:" + String(b.id || "").slice(0, 20)) || await st.get("del:" + String(b.id || "").slice(0, 20))) ? "gone" : "auth" }, 401); }   // gone（12/22）：このアカウントは削除ずみ（「別の端末に引き継がれました」と出さない）
   if (a.ban && BAN_NO.has(action)) return J({ err: "ban" }, 403);   // 停止したアカウント（持ち主の oban）：保存・ランダム対戦のレート・ごほうびの受け取り・ガチャを受け付けない（読み込み・購入・アカウント削除はできる）
   const put = async () => { await st.put("a:" + a.id, a); return J(view(a, now, CC)); };
   const day = jstDay(now);
@@ -2761,6 +2795,9 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       if (room) { await tx.delete("xm26:room:" + room); await tx.delete(slot); }
       if (a.code) await tx.delete("c:" + a.code);
       if ((a.spent | 0) > 0 || (a.log || []).length) await tx.put("del:" + a.id, { t: now, made: a.t || 0, spent: a.spent | 0, log: a.log || [] });
+      { const pr = lgProf(a.p) || {};   // 12/22：持ち物の控えを30日だけ残す（本人が消すつもりでなかった時に、作り直したアカウントへ運営が odrs で移せるように）。名前と番号のほかは、ゲームの持ち物だけ
+        await tx.put("dela:" + a.id, { t: now, nm: String(a.nm || pr.name || "").slice(0, 20), fid: String(pr.fid || ""), gem: a.gem | 0, bpu: a.bpu || 0, bpc: a.bpc || null, gear: a.gear || null, cos: a.cos || [], chars: a.chars || [], cht: a.cht | 0, gtk: a.gtk | 0, spent: a.spent | 0 });
+        const old = await tx.list({ prefix: "dela:", limit: 50 }); for (const [k, v] of old) if (!v || !(v.t > now - DELA_KEEP)) await tx.delete(k); }   // 30日すぎた控えは、次の削除のついでに消す
       if (a.g) await tx.delete("g:" + a.g);   // Google とのひもづけも消す
       if (a.ap) await tx.delete("ap:" + a.ap);   // Apple とのひもづけも消す
       for (const k of ["bk:", "pv:", "svy:", "rh:", "rht:", "lunch:", "lunchPlay:", "a:"]) await tx.delete(k + a.id);
