@@ -233,6 +233,9 @@ const SYSM = [
   { id: "s_t1inv2", t: 1797345259, g: 0, fids: ["81227103", "97318320", "36736346", "82191975", "11260824", "66838167"], ti: "調整の試験版 テストプレイのお願い",   // 同じ誘い。テストプレイに手を挙げてくれた人（フレンド番号）にだけ届く。人を足す時は fids に番号を足す
     bo: "いつもSausage Smashで遊んでいただき、ありがとうございます。\nこのメールは、テストプレイに手を挙げてくださった方にお送りしています。\n\nネット前の球が強すぎる今の状態を直す調整の「試験版」を作りました。本番に入れる前に、みなさんに遊んでもらい、手応えを教えてほしいです。\n\n【試験版で変えたところ】\n・ドロップとカット：軌道の低さはそのままで、少し遅くしました（落ちるまでが約0.1秒長くなります）\n・ネット（ふつうのネット前の球）：ネットの上を通る高さを16cm低くしました\n・ネット前で浮いた球（タイミングがずれた球、崩れた体勢で打った球など、1.65mより高い所で触れる球）は、強く叩けるようにしました（スマッシュの返しは今までどおりです）\n・ブロック（スマッシュを前に落とす返し）：落ちる場所を約40cm奥にしました。スマッシュを打った人が、前の球に間に合いやすくなります\n・スピンネット：試験版では無くしました。スピンネットの操作をすると、ふつうのネット前の球が出ます\n\n【スピンネットを無くした理由】\nスピンネットは白帯のすぐ上を通ってネットのすぐ近くに落ちるので、相手は叩けません。しかも、どの高さからでも打てます。そのため、ふつうのネット前を叩けるようにしても、スピンネットを打ち続ければリスクなしでネット前の打ち合いを続けられてしまいます。こちらの試しでも、打ち合いの中身はほとんどがスピンネットでした。「ネット前から抜け出せない」を直すために、試験版ではいったん無くして様子を見ます。無くして物足りないか、打ち合いが減ったかを、ぜひ教えてください。\n\nスマッシュ・クリア・ロブ・足の速さは変えていません。数値はまだ仮のもので、みなさんの声を見て決めます。\n\n【お礼】\nご協力いただいた方（試験版で対戦して、感想を送ってくれた方）には、お礼に300ジェムをプレゼントします。後日、ゲームの中のメールでお送りします。\n\n【参加のしかた】\n1. 公式Discordに入ってください：discord.gg/AusxzphP3Z\n2. 運営のアカウント（Sausagesmash.official）にDMで、このメールの画面の画像（スクリーンショット）と、ゲーム内の名前を送ってください\n3. 確認できたら、招待した方だけが入れる試験用のチャンネルにお招きします。試験版のアドレスと遊び方は、そこに置いてあります\n\n【試験版について】\n・本番とは別のページです。本番のレート・コイン・装備は変わりません\n・装備なしの最初の状態で始まります\n・対戦は、試験版を開いている人どうしだけで当たります。相手を探しやすいように、試験用のチャンネルで対戦の募集ができます。感想もそこに書けます\n\nよろしくお願いします。",
     tr: { en: { ti: "Invitation: playtest the balance test build", bo: "Thank you for playing Sausage Smash.\nThis mail is sent to players who offered to help with playtesting.\n\nWe made a test build of the fix for net shots being too strong. Before it goes into the real game, we would like you to try it and tell us how it feels.\n\n[What is changed in the test build]\n- Drops and cuts: the same low path, but a little slower (about 0.1 s longer until they land)\n- Net shot (the normal one): passes 16 cm lower over the net\n- A shuttle floating at the net (a mistimed shot, a shot hit off balance, and so on: one you can touch higher than 1.65 m) can now be hit down hard (returns of smashes are as before)\n- Block (the smash return dropped to the front): lands about 40 cm deeper, so the player who smashed can reach it more easily\n- Spin net: removed in the test build. The spin net input now gives a normal net shot\n\n[Why the spin net is removed]\nThe spin net passes just above the tape and lands right next to the net, so the opponent cannot hit it down. It can also be played from any height. So even if normal net shots can be hit down, a player can keep a net rally going with no risk by playing spin nets again and again. In our own trials, most shots in net rallies were spin nets. To fix \"you cannot get out of the net rally\", the test build removes it for now to see what happens. Please tell us whether the game feels lacking without it, and whether net rallies became fewer.\n\nSmash, clear, lob and movement speed are unchanged. The numbers are not final. We will decide after hearing from you.\n\n[Thank-you gift]\nPlayers who help (play matches in the test build and send us their thoughts) will receive 300 gems as thanks. We will send them later by in-game mail.\n\n[How to join]\n1. Join the official Discord: discord.gg/AusxzphP3Z\n2. Send a DM to the staff account (Sausagesmash.official) with a screenshot of this mail and your in-game name\n3. After we check it, we will invite you to a test channel that only invited players can enter. The address of the test build and how to play are posted there\n\n[About the test build]\n- It is a separate page. Your rating, coins and gear in the real game do not change\n- You start from scratch with no gear\n- You are matched only with other players who have the test build open. To make it easier to find an opponent, you can look for matches in the test channel. You can also write your thoughts there\n\nThank you!" } } },
+  { id: "s_t1gem", t: 1797920321, g: 300, fids: ["81227103", "17417481", "66838167", "85113962", "75254380", "81429008", "95083306"], ti: "テストプレイのお礼（300ジェム）",   // 試験版で対戦して感想を書き、Discord の試験用チャンネルにフレンド番号を書いた人にだけ届く。人を足す時は fids に番号を足す
+    bo: "試験版のテストプレイにご協力いただき、ありがとうございました。\n感想はこれからの調整に役立てます。\n\nお礼として300ジェムをお送りします。\n\nこれからもSausage Smashをよろしくお願いします。",
+    tr: { en: { ti: "Thanks for playtesting (300 gems)", bo: "Thank you for helping us playtest the test build.\nWe will use your feedback for future balance changes.\n\nAs thanks, here are 300 gems.\n\nThank you for playing Sausage Smash!" } } },
   { id: "s_v3", t: 1797399811, g: 0, ti: "調整は「なるべく早く」に決まりました",   // いつ調整するかの投票の結果（① 2,495票・② 562票）。全員に届く
     bo: "いつもSausage Smashで遊んでいただき、ありがとうございます。\n\n調整をいつ入れるかの投票は、12月15日 23:59に締め切りました。\n\n① なるべく早く調整する：2,495票\n② シーズンが終わるのを待つ：562票\n\nこの結果から、調整はシーズンの途中で、なるべく早く入れます。投票してくださったみなさん、ありがとうございました。\n\nいまは、ランキング上位の方々と一緒に調整を進めています。本番に入れる前の試験版を遊んでもらい、その手応えをもとに数値を決めてから入れます。入れる日が決まったら、またお知らせします。\n\n投票の時にお伝えしたとおり、調整のあとは次のようにします。\n・調整のすぐあとの数試合は、負けてもレートが下がらないようにします\n・レートが変わらない対戦も作り、新しい調整に慣れる練習ができるようにします\n\nこれからもSausage Smashをよろしくお願いします。",
     tr: { en: { ti: "The fix will come as soon as possible", bo: "Thank you for playing Sausage Smash.\n\nThe vote on when to make the fix closed on December 15 at 23:59 (Japan time).\n\n1. Fix it as soon as possible: 2,495 votes\n2. Wait until the season ends: 562 votes\n\nBased on this result, the fix will be made as soon as possible, during the season. Thank you to everyone who voted.\n\nWe are now working on the fix together with top-ranked players. They are playing a test build before it goes live, and we will set the numbers based on their feedback. We will let you know once the date is decided.\n\nAs promised when the vote started, after the fix:\n- For the first few matches right after the fix, your rating will not go down even if you lose\n- We will add matches where your rating does not change, so you can practice and get used to the new balance\n\nThank you for your continued support of Sausage Smash." } } },
@@ -294,7 +297,7 @@ const FQ_MOVE_END = Date.parse("2026-12-25T00:00:00+09:00") / 1000;   // 分け�
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
 const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = await st.get("rd:" + m); } catch (e) {} } return dn || null; };   // 結果（rate）で決まった試合か（メモリ → ストレージ。rd: は消さないので古い試合も分かる）
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
-const SRV_VER = "12/22-tn2";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/22-tn3";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -2888,11 +2891,50 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const sys = [];
     for (const m of SYSM) { if (m.t > now || now - m.t >= 30 * 86400) continue; if (m.fids && !(fid && m.fids.includes(fid))) continue; if (m.lst) { const L = await sysmList(st, m, now); if (!L || !L.ids.includes(a.id)) continue; } sys.push(m); }
     const mine = mine0.concat(sys).sort((x, y) => x.t - y.t);
-    if (action === "mclaim") {
-      const m = mine.find(x => x.id === String(b.mid || "")); if (!m || !m.g) return J({ err: "none" }, 404);
-      a.mc = a.mc || {}; if (a.mc[m.id]) return J({ err: "done", ...view(a, now, CC) }, 409);
-      a.mc[m.id] = 1; a.gem = (a.gem | 0) + m.g; await st.put("a:" + a.id, a);
-      return J({ ok: 1, got: m.g, ...view(a, now, CC) });
+    // 宛先の確認中に大会の預かり・返却・入賞があり得る。最新の残高と受取記録を一緒に更新する。
+    const needsCorrection = x => fid && x.mc?.s_t1gem && !x.mcdx;
+    if (action === "mclaim" || needsCorrection(a)) {
+      const reply = await st.transaction(async tx => {
+        const current = await tx.get(accountKey);
+        if (!signedIn(current, hh)) return J({ err: "auth" }, 401);
+        if (current.ban && BAN_NO.has(action)) return J({ err: "ban" }, 403);
+        // お礼300ジェムの重複分は最初の口座を残し、ほかの口座で一度だけ引く。
+        if (needsCorrection(current)) {
+          const fk = "mcf2:s_t1gem", FM = (await tx.get(fk)) || {};
+          if (!FM[fid]) { FM[fid] = current.id; await tx.put(fk, FM); }
+          if (FM[fid] === current.id) current.mcdx = 1;
+          else {
+            const g0 = current.gem | 0;
+            current.gem = Math.max(0, g0 - 300);
+            paidClamp(current);
+            current.mcdx = 2;
+            current.adj = [...(current.adj || []), { t: now, gem: current.gem - g0, why: "お礼300ジェムの2回目の受け取りを引く" }].slice(-20);
+          }
+          await tx.put(accountKey, current);
+        }
+        if (action !== "mclaim") return;
+        const m = mine.find(x => x.id === String(b.mid || ""));
+        if (!m || !m.g) return J({ err: "none" }, 404);
+        current.mc ||= {};
+        const done = () => J({ err: "done", ...view(current, now, CC) }, 409);
+        if (current.mc[m.id]) return done();
+        current.mc[m.id] = 1;
+        // フレンド番号あてのメールは同じ番号で1回だけ。
+        if (m.fids) {
+          const fk = "mcf2:" + m.id, FM = (await tx.get(fk)) || {};
+          if (FM[fid] && FM[fid] !== current.id) {
+            if (m.id === "s_t1gem") current.mcdx = 3;
+            await tx.put(accountKey, current);
+            return done();
+          }
+          FM[fid] = current.id;
+          await tx.put(fk, FM);
+        }
+        current.gem = (current.gem | 0) + m.g;
+        await tx.put(accountKey, current);
+        return J({ ok: 1, got: m.g, ...view(current, now, CC) });
+      });
+      if (reply) return reply;
     }
     // 言語ごとの版があればそれを返す（その言語がなければ、日本語以外の人には英語版）
     const ln = String(b.ln || "ja").replace(/[^A-Za-z-]/g, "").slice(0, 8);
@@ -3881,8 +3923,10 @@ await dropReq(a.clq, t.id);
       const pair = pending && pending.cs != null && now - pending.t <= 900 &&
         ((pending.id === a.id && pending.op === op) || (pending.id === op && pending.op === a.id))
         ? pending : await singlesPair(st, a.id, op, now);
-      if (!pair) return J({ err: "match" }, 400);
-      r = { a: a.id, op, t: now, started: pair.started ?? now, cs: pair.cs };
+      // 12/22：サーバーの列（sq）で組んだ記録が無い2人（列の問い合わせが失敗した時の古い待ち合わせ部屋 r0〜r5 で会った等）も、ランク戦として登録する。
+      // 前は 400 match で断っていて、勝ってもレートも勝ち数も動かなかった（za さんの報告）。決めるのは相手も同じ番号で登録した（b がある）時だけ（下の rate・rff）。
+      // 列を通らない試合はカジュアルを選べない（ゲームはカジュアルの時に古い部屋を使わない）ので、ランク戦として扱う。np：列で組んでいない印
+      r = pair ? { a: a.id, op, t: now, started: pair.started ?? now, cs: pair.cs } : { a: a.id, op, t: now, started: now, cs: false, np: 1 };
       ch = true;
     } else if (r.a === op && r.op === a.id && !r.b) { if (r.started == null) r.started = r.t; r.b = a.id; r.t = now; ch = true; }   // 12/21：古い形の登録（started なし）は、始めた時刻を残す（調整の前の試合を保護の対象にしない）
     if (b.q && (r.a === a.id || r.b === a.id) && !(r.q && r.q[a.id])) { r.q = r.q || {}; r.q[a.id] = 1; ch = true; }   // q：あとでランクを引く仕組み（lqa）を知っている版（合図が1回も届く前に抜けた時のため、ここでも覚える）
@@ -4041,7 +4085,7 @@ await dropReq(a.clq, t.id);
     const pending = r && now - r.t <= 900;
     if (pending && !((r.id === a.id && r.op === op) || (r.id === op && r.op === a.id))) return J({ err: "match" }, 400);
     const match = rfx || (pending ? r : await singlesPair(st, a.id, op, now));
-    if (!match) return J({ err: "match" }, 400);
+    if (!match || (match.np && !match.b)) return J({ err: "match" }, 400);   // 列で組んでいない試合（np）は、相手も同じ番号で登録していないと決めない（12/22）
     const cs = !!match.cs, started = match.started ?? match.t;
     if (!pending) {
       await st.put(mk, { id: a.id, op, win, cs, started, reported: typeof b.win === "boolean", t: now }); await st.put("a:" + a.id, a);

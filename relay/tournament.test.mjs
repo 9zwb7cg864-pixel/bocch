@@ -536,3 +536,63 @@ test("部屋を渡す途中で全員が更新したら組み直し、古い結�
   assert.equal((await b.res(id,m.gi,false)).ok,1);
   assert.equal((await a.get(id)).st,"done");
 });
+
+test("列を通さないランク戦の登録が両者から届いても、大会の部屋は大会だけで決着する",async()=>{
+  const f=fixture(), {id,ps:[a,b]}=await f.start({pz:90},2);
+  const {code:m,gi}=await room(id,a,b);
+  for (const [u,op] of [[a,b],[b,a]]) {
+    assert.equal((await u.call("rstart",{m,op:op.id,q:1})).err,"match");
+    assert.equal((await u.call("rhb",{m,s:[2,2]})).ok,1);
+  }
+  assert.equal((await a.call("rff",{m})).err,"match");
+  assert.equal((await b.call("rate",{m,op:a.id,win:true})).err,"match");
+  await a.res(id,gi,true); await b.res(id,gi,false);
+  assert.equal((await a.get(id)).st,"done");
+  assert.deepEqual([a.gem(),b.gem()],[690,600]);
+  for (const key of ["rf:"+m,"rm:"+m,"rd:"+m,"matchCounts","sqLast:"+a.id,"sqLast:"+b.id])
+    assert.equal(f.rows.has(key),false,key);
+});
+
+test("メールの重複分を引く処理と大会停止が重なっても返却済みの有償分を消さない",async()=>{
+  const f=fixture(), h=await f.user(), other=await f.user();
+  Object.assign(h.account(),{gp:400,gy:800,mc:{s_t1gem:1}});
+  f.rows.set("mcf2:s_t1gem",{[h.fid]:other.id});
+  const {id}=await h.mk({pz:400});
+  assert.deepEqual(balance(h),[200,200,400]);
+  const get=f.storage.get;
+  let stopped=false;
+  f.storage.get=async k=>{
+    if (k==="mails") {
+      f.storage.get=get;
+      assert.equal((await h.call("tnstop",{id})).ok,1);
+      assert.deepEqual(balance(h),[600,400,800]);
+      stopped=true;
+    }
+    return get(k);
+  };
+  await h.call("mail",{fid:h.fid});
+  assert.ok(stopped);
+  assert.deepEqual(balance(h),[300,300,600]);
+  await h.call("mail",{fid:h.fid});
+  assert.deepEqual(balance(h),[300,300,600]);
+  assert.equal(h.account().mcdx,2);
+});
+
+test("メール受取の途中に大会の入賞が確定しても両方を一度ずつ残す",async()=>{
+  const f=fixture(), {id,ps:[a,b]}=await f.start({pz:120},2);
+  const {gi}=await room(id,a,b);
+  f.tick(61);
+  await a.res(id,gi,true);
+  f.rows.set("mails",[{id:"gift",t:f.now,g:30,ti:"お礼",bo:"お礼"}]);
+  const get=f.storage.get;
+  f.storage.get=async k=>{
+    if (k==="mails") {
+      f.storage.get=get;
+      assert.equal((await b.res(id,gi,false)).ok,1);
+    }
+    return get(k);
+  };
+  assert.equal((await a.call("mclaim",{mid:"gift"})).got,30);
+  assert.equal((await a.call("mclaim",{mid:"gift"})).err,"done");
+  assert.deepEqual(balance(a),[750,0,0]);
+});
