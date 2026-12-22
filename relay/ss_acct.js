@@ -294,7 +294,7 @@ const RMD = new Map();   // 決まった試合の結果（試合の番号 → { 
 const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = await st.get("rd:" + m); } catch (e) {} } return dn || null; };   // 結果（rate）で決まった試合か（メモリ → ストレージ。rd: は消さないので古い試合も分かる）
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
 const DELA_KEEP = 30 * 86400;   // 消したアカウントの持ち物の控え（dela:）を残す日数（12/22）
-const SRV_VER = "12/22-dg2";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/22-dg3";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -2561,8 +2561,8 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const code = k.code, c = await st.get("c:" + code);
     if (!c || c.id !== k.c.id || c.ph !== k.c.ph) return J({ err: "wrong" }, 401);
     const a = await st.get("a:" + c.id); if (!a) return J({ err: "gone" }, 404);
-    a.shs = [...(a.shs || []), hash].slice(-120); await st.put("a:" + a.id, a);
-    await st.delete("ct:" + code);
+    a.shs = [...(a.shs || []), hash].slice(-120); if (a.code === code) delete a.code; await st.put("a:" + a.id, a);
+    await st.delete("ct:" + code); await st.delete("c:" + code);   // 12/22：引き継ぎのコードは1回使ったら無効（前は合言葉を知っていれば何度でも、ほかの人の端末にも入れられた）。次に移す時は「コードを出す」で新しいコードになる
     return J({ id: a.id, sec, ...view(a, now, CC) });
   }
   if (action === "subwait") {   // 半額カードの照合待ちでも契約は開始済み。付与は従来どおり settle だけ。
@@ -2733,7 +2733,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   // 外部の返事を待つ間に購入・連携解除・削除があり得る。保存前に本人確認もやり直す。
   const reloadAccount = async () => { a = await st.get(accountKey); return signedIn(a, hh); };
   // 旧アプリの adel は auth を削除成功として扱う。アカウントがない場合も端末のデータを残す。
-  if (!signedIn(a, hh)) { await new Promise(r => setTimeout(r, 300)); return J({ err: action === "adel" ? "verify" : !a && action === "me" && (await st.get("dela:" + String(b.id || "").slice(0, 20)) || await st.get("del:" + String(b.id || "").slice(0, 20))) ? "gone" : "auth" }, 401); }   // gone（12/22）：このアカウントは削除ずみ（「別の端末に引き継がれました」と出さない）
+  if (!signedIn(a, hh)) { await new Promise(r => setTimeout(r, 300)); return J({ err: action === "adel" ? "verify" : a && action === "me" && (a.outh || []).includes(hh) ? "out" : !a && action === "me" && (await st.get("dela:" + String(b.id || "").slice(0, 20)) || await st.get("del:" + String(b.id || "").slice(0, 20))) ? "gone" : "auth" }, 401); }   // gone（12/22）：このアカウントは削除ずみ（「別の端末に引き継がれました」と出さない）
   if (a.ban && BAN_NO.has(action)) return J({ err: "ban" }, 403);   // 停止したアカウント（持ち主の oban）：保存・ランダム対戦のレート・ごほうびの受け取り・ガチャを受け付けない（読み込み・購入・アカウント削除はできる）
   const put = async () => { await st.put("a:" + a.id, a); return J(view(a, now, CC)); };
   const day = jstDay(now);
@@ -3126,6 +3126,15 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     await st.delete("ct:" + code);   // 本人が合言葉を決め直したら、合わなかった数も消す（忘れて止まった人が、決め直してすぐ進める）
     a.code = code; await st.put("a:" + a.id, a);
     return J({ code });
+  }
+  if (action === "lout") {   // 12/22：ほかの端末をすべてログアウトする（この端末の鍵だけ残す）。外した鍵で開くと me が err "out" を返し、その端末は手元のデータを消して初めからになる
+    return st.transaction(async tx => {
+      const cur = await tx.get(accountKey); if (!signedIn(cur, hh)) return J({ err: "auth" }, 401);
+      const all = [...new Set([cur.sh, ...(cur.shs || [])].filter(Boolean))], gone = all.filter(x => x !== hh);
+      cur.sh = hh; cur.shs = []; cur.outh = [...new Set([...(cur.outh || []), ...gone])].slice(-200); cur.loutT = now;
+      if (cur.code) { await tx.delete("c:" + cur.code); await tx.delete("ct:" + cur.code); delete cur.code; }   // 出してあった引き継ぎコードも無効にする
+      await tx.put(accountKey, cur); return J({ ok: 1, n: gone.length });
+    });
   }
   if (action === "nm_set") {   // 名前を決める・変える：ほかの人が使っていたら断る
     const nm = String(b.nm || "").replace(/[<>&"'\n\r]/g, "").trim().slice(0, 12); if (!nm || ngBad(nm)) return J({ err: "name" }, 400);

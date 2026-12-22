@@ -36,3 +36,25 @@ test("削除の控えと戻す道具", async () => {
   assert.equal(M.has("dela:zzz"), false); assert.equal(M.has("dela:a000"), true);   // 後ろの期限切れも消え、期限内は残る
   const C = (await post("new", {})).j; const on2 = (await post("obpu", { code, id: C.id, on: 1, why: "t" })).j; assert.equal(on2.ok, 1); assert.equal(on2.bpu, 1); assert.equal(M.get("a:" + C.id).adj.at(-1).bpu, sn);
 });
+test("引き継ぎコードは1回だけ・ほかの端末をすべてログアウト", async () => {
+  const M = new Map(), c = v => v === undefined ? undefined : structuredClone(v);
+  const st = { get: async k => c(M.get(k)), put: async (k, v) => M.set(k, c(v)), delete: async k => M.delete(k),
+    list: async o => new Map([...M].filter(([k]) => k.startsWith(o.prefix || "") && (!o.startAfter || k > o.startAfter)).sort((x, y) => x[0] < y[0] ? -1 : 1).slice(0, o.limit || 1000).map(([k, v]) => [k, c(v)])), transaction: async f => f(st) };
+  const obj = { ctx: { storage: st }, env: {} }, NOW = 1797900000;
+  const post = async (a, b) => { const r = await ssAcct(obj, new Request("https://x/ss-v1-acct/" + a, { method: "POST", body: JSON.stringify(b) }), {}, a, NOW); return { s: r.status, j: await r.json() }; };
+  const o = (await post("new", {})).j;
+  const code = (await post("code", { id: o.id, sec: o.sec, pw: "abcd1234" })).j.code; assert.ok(code);
+  const t1 = await post("take", { code, pw: "abcd1234" }); assert.equal(t1.j.id, o.id);
+  const t2 = await post("take", { code, pw: "abcd1234" }); assert.equal(t2.s, 401);   // 2回目は使えない
+  assert.equal(M.get("a:" + o.id).code, undefined);
+  const code2 = (await post("code", { id: o.id, sec: o.sec, pw: "abcd1234" })).j.code; assert.ok(code2 && code2 !== code);   // 出し直すと新しいコード
+  const t3 = (await post("take", { code: code2, pw: "abcd1234" })).j;
+  // 端末は3つ（o・t1・t3）。o で「ほかをログアウト」
+  const L = await post("lout", { id: o.id, sec: o.sec }); assert.equal(L.j.ok, 1); assert.equal(L.j.n, 2);
+  assert.equal((await post("me", { id: o.id, sec: o.sec })).s, 200);
+  const m1 = await post("me", { id: o.id, sec: t1.j.sec }); assert.equal(m1.s, 401); assert.equal(m1.j.err, "out");
+  assert.equal((await post("adel", { id: o.id, sec: t3.sec })).s, 401);   // 外した鍵では削除もできない
+  assert.equal((await post("me", { id: o.id, sec: "zzzz" })).j.err, "auth");
+  const code3 = (await post("code", { id: o.id, sec: o.sec, pw: "abcd1234" })).j.code;
+  await post("lout", { id: o.id, sec: o.sec }); assert.equal((await post("take", { code: code3, pw: "abcd1234" })).s, 401);   // ログアウトで出してあったコードも無効
+});
