@@ -293,7 +293,7 @@ const FQ_MOVE_END = Date.parse("2026-12-25T00:00:00+09:00") / 1000;   // 分け�
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
 const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = await st.get("rd:" + m); } catch (e) {} } return dn || null; };   // 結果（rate）で決まった試合か（メモリ → ストレージ。rd: は消さないので古い試合も分かる）
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
-const SRV_VER = "12/22-dc1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/22-np1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -3846,8 +3846,10 @@ await dropReq(a.clq, t.id);
       const pair = pending && pending.cs != null && now - pending.t <= 900 &&
         ((pending.id === a.id && pending.op === op) || (pending.id === op && pending.op === a.id))
         ? pending : await singlesPair(st, a.id, op, now);
-      if (!pair) return J({ err: "match" }, 400);
-      r = { a: a.id, op, t: now, started: pair.started ?? now, cs: pair.cs };
+      // 12/22：サーバーの列（sq）で組んだ記録が無い2人（列の問い合わせが失敗した時の古い待ち合わせ部屋 r0〜r5 で会った等）も、ランク戦として登録する。
+      // 前は 400 match で断っていて、勝ってもレートも勝ち数も動かなかった（za さんの報告）。決めるのは相手も同じ番号で登録した（b がある）時だけ（下の rate・rff）。
+      // 列を通らない試合はカジュアルを選べない（ゲームはカジュアルの時に古い部屋を使わない）ので、ランク戦として扱う。np：列で組んでいない印
+      r = pair ? { a: a.id, op, t: now, started: pair.started ?? now, cs: pair.cs } : { a: a.id, op, t: now, started: now, cs: false, np: 1 };
       ch = true;
     } else if (r.a === op && r.op === a.id && !r.b) { if (r.started == null) r.started = r.t; r.b = a.id; r.t = now; ch = true; }   // 12/21：古い形の登録（started なし）は、始めた時刻を残す（調整の前の試合を保護の対象にしない）
     if (b.q && (r.a === a.id || r.b === a.id) && !(r.q && r.q[a.id])) { r.q = r.q || {}; r.q[a.id] = 1; ch = true; }   // q：あとでランクを引く仕組み（lqa）を知っている版（合図が1回も届く前に抜けた時のため、ここでも覚える）
@@ -4006,7 +4008,7 @@ await dropReq(a.clq, t.id);
     const pending = r && now - r.t <= 900;
     if (pending && !((r.id === a.id && r.op === op) || (r.id === op && r.op === a.id))) return J({ err: "match" }, 400);
     const match = rfx || (pending ? r : await singlesPair(st, a.id, op, now));
-    if (!match) return J({ err: "match" }, 400);
+    if (!match || (match.np && !match.b)) return J({ err: "match" }, 400);   // 列で組んでいない試合（np）は、相手も同じ番号で登録していないと決めない（12/22）
     const cs = !!match.cs, started = match.started ?? match.t;
     if (!pending) {
       await st.put(mk, { id: a.id, op, win, cs, started, reported: typeof b.win === "boolean", t: now }); await st.put("a:" + a.id, a);

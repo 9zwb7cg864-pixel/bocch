@@ -193,7 +193,9 @@ test("ダブルスのホスト離脱は対戦相手2人だけに加算", async t
 test("組んでいない2人の申告では決めない。カジュアルの単独報告でも動かない", async t => {
   const f = fixture(t), { a, m } = await singles(f, true), stranger = await f.user();
   const fake = { m: m + "x", op: stranger.id, win: true };
-  for (const action of ["rstart", "rate"]) assert.equal((await a.api(action, fake)).err, "match");
+  assert.equal((await a.api("rstart", fake)).ok, 1);   // 12/22：列で組んでいない登録は受けるが、相手が同じ番号で登録しないと決めない
+  assert.equal((await a.api("rate", fake)).err, "match");
+  assert.equal((await a.api("rate", { m: m + "y", op: stranger.id, win: true })).err, "match");   // 登録も無い番号
   assert.equal((await a.api("rate", { m, solo: 1, win: true })).d, 0);
   assert.equal((await a.read()).rt, 1100);
   assert.equal(f.rows.has("matchCounts"), false);
@@ -429,4 +431,37 @@ test("調整の後に作ったアカウントはランク保護の対象にし�
   assert.equal((await b.read()).rt, 1100 - won.d);
   assert.equal((await b.read()).rateGuard, undefined);
   assert.deepEqual((await a.api("me")).prot, { s: 4, d: 5 });   // 前からある側はふつうに枠を使う
+});
+
+test("列で組んでいない2人（古い待ち合わせ部屋）でも、両方が同じ番号で始めた試合はランク戦として決まる（12/22）", async t => {
+  const f = fixture(t), a = await f.user(), b = await f.user();
+  const m = "oldroom" + "abcde";
+  for (const [u, op] of [[a, b], [b, a]]) assert.equal((await u.api("rstart", { m, op: op.id, q: 1 })).ok, 1);
+  f.tick(90);
+  const first = a.api("rate", { m, win: true, op: b.id });
+  for (let i = 0; i < 100 && !f.rows.has("rm:" + m); i++) await new Promise(resolve => setTimeout(resolve, 5));
+  const second = await b.api("rate", { m, win: false, op: a.id });
+  assert.equal(second.d, -16);
+  assert.equal((await first).d, 16);
+  const A = await a.read(), B = await b.read();
+  assert.deepEqual([A.rt, A.rw, B.rt, B.rl], [1116, 1, 1084, 1]);
+  assert.equal((await f.modes()).ランク戦, 1);
+});
+
+test("列で組んでいない試合の途中抜けも、相手が登録していれば決まる・片方だけの登録では決めない（12/22）", async t => {
+  const f = fixture(t), a = await f.user(), b = await f.user(), c = await f.user();
+  const m = "oldroomffxx1";
+  for (const [u, op] of [[a, b], [b, a]]) await u.api("rstart", { m, op: op.id, q: 1 });
+  await b.api("rhb", { m, s: [2, 3] });
+  f.tick(20);
+  await a.api("rhb", { m, s: [3, 2] });
+  const r = await a.api("rff", { m });
+  assert.ok(r.d > 0, JSON.stringify(r));
+  const m2 = "oldroomffxx2";
+  await a.api("rstart", { m: m2, op: c.id, q: 1 });
+  f.tick(30);
+  await a.api("rhb", { m: m2, s: [3, 2] });
+  const r2 = await a.api("rff", { m: m2 });
+  assert.ok(!(r2.d > 0));
+  assert.equal((await c.read()).rt, 1100);
 });
