@@ -63,7 +63,7 @@ function fixture() {
     now+=60;
     return {h,id,ps};
   }
-  return {storage,rows,stats,user,start,code,now,post,tick:s=>now+=s,fail:k=>fail=k,
+  return {env:obj.env,storage,rows,stats,user,start,code,now,post,tick:s=>now+=s,fail:k=>fail=k,
     run:async()=>{ assert.ok(alarm && alarm<=now*1000); alarm=null; await ssTournamentAlarm(storage,now); }};
 }
 
@@ -239,7 +239,7 @@ test("固定ダブルスの相互申込・複のレート・4席と両チーム�
   const {id}=await h.mk({sg:0,pair:1,pz:99,rtMax:1200});
   assert.equal((await (await f.user(1000,5,1300)).join(id,{mate:b.fid})).err,"rate");
   assert.ok((await a.join(id,{mate:a.fid})).err);
-  assert.equal((await b.join(id,{mate:a.fid,bv:2})).err,"ver");
+  assert.equal((await b.join(id,{mate:a.fid,bv:0})).err,"ver");
   for(const [u,v] of [[a,b],[b,a],[c,d],[d,c]]) assert.equal((await u.join(id,{mate:v.fid})).ok,1);
   assert.equal((await h.get(id)).cnt,2);
   f.tick(60);
@@ -359,20 +359,83 @@ test("旧口座での賞金は無償、未受領分は有償を戻す。古い�
   }
 });
 
-test("主催者の出場・申込・準備・部屋の再取得で調整の版を照合する",async()=>{
+test("サムネは作成・一覧・詳細で一致し、指定なしや不正値は0",async()=>{
+  const f=fixture();
+  for (const th of [undefined,0,3,7,-1,8,2.5,"5",null]) {
+    const h=await f.user(), {id}=await h.mk({th});
+    const expected=th===3 || th===7 ? th : 0;
+    assert.equal(f.rows.get("tn:"+id).th,expected);
+    assert.equal((await h.get(id)).th,expected);
+    assert.equal((await h.call("tnls")).list.find(x=>x.id===id).th,expected);
+  }
+});
+
+test("申込時は現在の下限だけを確認。開催中の引き上げ後も更新して次のゲームに進める",async()=>{
   const f=fixture(), h=await f.user(), a=await f.user();
-  for (const bv of [undefined,0,100]) assert.equal((await h.mk({play:1,bv,pz:100})).err,"ver");
+  for (const bv of [undefined,0,1.5]) assert.equal((await h.mk({play:1,bv,pz:100})).err,"ver");
   assert.equal(h.gem(),600);
-  const {id}=await h.mk({play:1,bv:2});
-  for (const bv of [undefined,0,1,3]) assert.equal((await a.join(id,{bv})).err,"ver");
+  const {id}=await h.mk({play:1,bv:1,bo:[2,2],deadlines:[f.now+86400,f.now+172800]});
+  assert.equal(f.rows.get("tn:"+id).bv,undefined);
+  for (const bv of [undefined,0]) assert.equal((await a.join(id,{bv})).err,"ver");
   assert.equal((await a.join(id,{bv:2})).ok,1);
   f.tick(60);
-  const ready=u=>u.call("tnready",{id,bv:2});
-  assert.equal((await h.ready(id)).err,"ver");
-  assert.deepEqual(await ready(a),{w:1});
-  assert.ok((await ready(h)).m);
+  const ready=(u,bv)=>u.call("tnready",{id,bv});
+  assert.deepEqual(await ready(h,1),{w:1});
+  assert.deepEqual(await ready(a,2),{w:1});
+  assert.equal((await ready(h,1)).err,"ver");
+  const {m}=await ready(h,2);
+  assert.equal((await ready(a,2)).m.code,m.code);
+  assert.equal((await ready(h,1)).err,"ver");
+  assert.deepEqual(await ready(a,3),{w:1});
+  await h.res(id,m.gi,true); await a.res(id,m.gi,false);
+  assert.deepEqual(await ready(a,2),{w:1});
+  Object.assign(f.env,{SS_TEST_NOW:"1",SS_TEST_MIN_BV:3});
+  assert.equal((await ready(a,2)).err,"ver");
+  assert.equal((await ready(h,2)).err,"ver");
+  assert.deepEqual(await ready(h,3),{w:1});
+  const second=(await ready(a,3)).m;
+  assert.equal(second.gi,m.gi+1);
+  assert.equal((await ready(h,3)).m.code,second.code);
+  await h.res(id,second.gi,true); await a.res(id,second.gi,false);
+  assert.equal((await h.get(id)).st,"done");
+});
+
+test("受付中に下限が上がったら新しい版で申し込める。古い待機は10秒で失効",async()=>{
+  const f=fixture(), h=await f.user(), a=await f.user(), b=await f.user();
+  const {id}=await h.mk({bv:undefined});
+  Object.assign(f.env,{SS_TEST_NOW:"1",SS_TEST_MIN_BV:2});
+  assert.equal((await a.join(id)).err,"ver");
+  assert.equal((await a.join(id,{bv:2})).ok,1);
+  assert.equal((await b.join(id,{bv:3})).ok,1);
+  f.tick(60);
+  assert.deepEqual(await b.call("tnready",{id,bv:3}),{w:1});
+  f.tick(11);
+  assert.deepEqual(await a.call("tnready",{id,bv:2}),{w:1});
+  assert.ok((await b.call("tnready",{id,bv:2})).m);
+});
+
+test("ダブルスは4人の版がそろうまで待ち、低い側だけ更新を求める",async()=>{
+  const f=fixture(), {id,ps:[a,b,c,d]}=await f.start({sg:0,pair:0});
+  const ready=(u,bv)=>u.call("tnready",{id,bv});
+  for (const u of [a,b,c]) assert.deepEqual(await ready(u,2),{w:1});
+  assert.equal((await ready(d,1)).err,"ver");
+  assert.deepEqual(await ready(d,3),{w:1});
+  for (const u of [a,b,c]) assert.equal((await ready(u,2)).err,"ver");
+  assert.equal((await d.get(id)).next.playing,0);
+  for (const u of [a,b]) assert.deepEqual(await ready(u,3),{w:1});
+  const {m}=await ready(c,3);
+  for (const u of [a,b,c,d]) assert.equal((await ready(u,3)).m.code,m.code);
+});
+
+test("低い版のまま期限を過ぎた人は不戦敗",async()=>{
+  const f=fixture(), {id,ps:[a,b]}=await f.start({wait:1},2);
+  await a.ready(id);
+  assert.deepEqual(await b.call("tnready",{id,bv:2}),{w:1});
   assert.equal((await a.ready(id)).err,"ver");
-  assert.equal((await a.call("tnready",{id})).err,"ver");
+  f.tick(60); await f.run();
+  const v=await b.get(id);
+  assert.equal(v.matches[0].walkover,1);
+  assert.ok(v.teams[v.matches[0].win].includes(v.me));
 });
 
 for (const sg of [1,0]) test("大会ではランク保護・対戦数・直近の相手・成績・各報酬を動かさない "+(sg?"単":"複"),async()=>{
@@ -398,33 +461,78 @@ for (const sg of [1,0]) test("大会ではランク保護・対戦数・直近�
   assert.deepEqual(state(),before);
 });
 
+async function duringSave(f, u, settle) {
+  const get=f.storage.get;
+  const p=u.account().p;
+  let ran=false;
+  f.storage.get=async k=>{
+    if (k==="dl:"+u.id+":old") {
+      f.storage.get=get;
+      await settle();
+      ran=true;
+    }
+    return get(k);
+  };
+  assert.equal((await u.call("save",{p,bs:p,nq:1,dv:"old"})).ok,1);
+  assert.ok(ran);
+}
+
 test("保存が口座を読んだ後に預かり・返却・入賞があっても巻き戻さない",async()=>{
   const f=fixture(), h=await f.user();
   Object.assign(h.account(),{gp:400,gy:800});
-  const get=f.storage.get;
-  async function duringSave(u, settle) {
-    const p=u.account().p;
-    let ran=false;
-    f.storage.get=async k=>{
-      if (k==="dl:"+u.id+":old") {
-        f.storage.get=get;
-        await settle();
-        ran=true;
-      }
-      return get(k);
-    };
-    assert.equal((await u.call("save",{p,bs:p,nq:1,dv:"old"})).ok,1);
-    assert.ok(ran);
-  }
   let tid;
-  await duringSave(h, async()=>{ tid=(await h.mk({pz:300})).id; });
+  await duringSave(f,h, async()=>{ tid=(await h.mk({pz:300})).id; });
   assert.deepEqual(balance(h),[300,300,600]);
   assert.equal((await h.mk()).err,"daily");
-  await duringSave(h, ()=>h.call("tnstop",{id:tid}));
+  await duringSave(f,h, ()=>h.call("tnstop",{id:tid}));
   assert.deepEqual(balance(h),[600,400,800]);
   const {id,ps:[a,b]}=await f.start({pz:80},2);
   const {gi}=await room(id,a,b);
   await a.res(id,gi,true);
-  await duringSave(a, ()=>b.res(id,gi,false));
+  await duringSave(f,a, ()=>b.res(id,gi,false));
   assert.deepEqual(balance(a),[680,0,0]);
+});
+
+test("初回とシーズンのジェムは保存の再送でも一度だけ付く",async()=>{
+  const f=fixture(), a=await f.user(1400);
+  Object.assign(a.account(),{wel:0,rs:-1,rw:1,gp:100,gy:200});
+  const p=a.account().p;
+  for (const data of [{},{bs:p,nq:1},{}]) {
+    assert.equal((await a.call("save",{p,dv:"old",...data})).ok,1);
+    assert.deepEqual(balance(a),[710,100,200]);
+  }
+});
+
+for (const [action,amount] of [["lunchOpen",20],["me",40],["mission",2]]) {
+  test("保存中のジェムと受取済みの印を保持する "+action,async t=>{
+    const f=fixture(), a=await f.user();
+    f.tick(5*86400);
+    Object.assign(a.account(),{gp:100,gy:200});
+    if (action==="lunchOpen") {
+      f.rows.set("lunch:"+a.id,{earned:1,opened:0,rev:1});
+      t.mock.method(crypto,"getRandomValues",arr=>arr.fill(188));
+    }
+    const claim=()=>a.call(action,{no:1});
+    await duringSave(f,a,claim);
+    assert.deepEqual(balance(a),[600+amount,100,200]);
+    await claim();
+    assert.deepEqual(balance(a),[600+amount,100,200]);
+  });
+}
+
+test("部屋を渡す途中で全員が更新したら組み直し、古い結果は受け取らない",async()=>{
+  const f=fixture(), {id,ps:[a,b]}=await f.start({},2);
+  const first=await room(id,a,b);
+  const ready=(u,bv)=>u.call("tnready",{id,bv});
+  assert.deepEqual(await ready(b,2),{w:1});
+  assert.equal((await a.ready(id)).err,"ver");
+  const {m}=await ready(a,2);
+  assert.notEqual(m.code,first.code);
+  assert.equal(m.gi,first.gi+1);
+  assert.equal((await ready(b,2)).m.code,m.code);
+  assert.equal((await a.res(id,first.gi,false)).err,"game");
+  assert.equal((await a.res(id,m.gi,true)).ok,1);
+  for (const u of [a,b]) assert.deepEqual(await ready(u,3),{w:1});
+  assert.equal((await b.res(id,m.gi,false)).ok,1);
+  assert.equal((await a.get(id)).st,"done");
 });

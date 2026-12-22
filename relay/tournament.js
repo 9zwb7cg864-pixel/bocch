@@ -36,7 +36,8 @@ function settings(b, now, bad) {
     if (![0,1,true,false].includes(v)) return error(k);
     flags[k] = Number(v);
   }
-  return { n, ds, ...flags, cap, min, t0, wait, watch, pz, rtMax, deadlines, bo, split, pw: pw ? 1 : 0 };
+  const th = between(b.th, 0, 7) ? b.th : 0;
+  return { n, ds, th, ...flags, cap, min, t0, wait, watch, pz, rtMax, deadlines, bo, split, pw: pw ? 1 : 0 };
 }
 
 function enter(t, a, mate, deps, now) {
@@ -296,10 +297,20 @@ async function act(tx, t, action, b, a, owner, now, deps) {
   const m = next(t, p?.k);
   if (!m?.called) return error("match");
   if (action === "tnready") {
-    if (!m.room) {
-      m.ready[p.k] = now;
-      if (!members(t, m).every(k => m.ready[k] != null && now - m.ready[k] <= 10)) return { w: 1 };
-      m.room = { code: "tn" + deps.random(9), gi: ++t.gi, reports: {}, until: now + 900 };
+    const { bv } = deps;
+    const keys = members(t, m);
+    const fresh = k => now - m.ready[k]?.t <= 10;
+    const roomBv = m.room?.bv ?? t.bv; // 変更前に発行済みの部屋だけ旧記録を参照
+    if (m.room && bv < roomBv) return error("ver");
+    if (keys.some(k => k !== p.k && fresh(k) && m.ready[k].bv > bv)) return error("ver");
+    if (!m.room || bv !== roomBv) {
+      // 結果が届いたゲームは決着を待つ。全員が更新した場合だけ新しい番号で組み直す。
+      if (m.room?.first) return { w: 1 };
+      for (const k of keys) if (fresh(k) && m.ready[k].bv < bv) delete m.ready[k];
+      m.ready[p.k] = { t:now, bv };
+      if (!keys.every(k => fresh(k) && m.ready[k].bv === bv)) return { w: 1 };
+      if (m.room) await tx.delete("hs:" + m.room.code);
+      m.room = { code: "tn" + deps.random(9), gi: ++t.gi, bv, reports: {}, until: now + 900 };
     }
     const { code, gi } = m.room;
     return { m: { code, gi, host: Number(seat(t,m)[0] === p.k) } };
@@ -321,7 +332,7 @@ async function act(tx, t, action, b, a, owner, now, deps) {
 
 function summary(t) {
   const {id,n,sg,cap,st,t0,pw,rtMax,pz,off,host} = t;
-  return {id,n,sg,cap,cnt:count(t),st,t0,pw,rtMax,pz,off,host};
+  return {id,n,th:t.th ?? 0,sg,cap,cnt:count(t),st,t0,pw,rtMax,pz,off,host};
 }
 
 function view(t, uid) {
@@ -384,7 +395,7 @@ export async function tournament(st, action, b, account, owner, now, deps) {
   if (action === "tnls") {
     const q = clean(b.q).toLowerCase();
     const list = [...(await st.list({prefix:"tnList:"})).values()].filter(x => x.n.toLowerCase().includes(q));
-    return { list:list.sort((a,b) => b.off - a.off || a.t0 - b.t0) };
+    return { list:list.map(x => ({ th:0, ...x })).sort((a,b) => b.off - a.off || a.t0 - b.t0) };
   }
   const create = action === "tnmk";
   if (!create && (typeof id !== "string" || !/^[a-z0-9]{12}$/.test(id))) return error("id");
@@ -397,11 +408,9 @@ export async function tournament(st, action, b, account, owner, now, deps) {
   const opts = create && settings(b, now, deps.bad);
   if (opts?.err) return opts;
   if (opts.off && !owner) return error("auth");
-  if (create || action === "tnjoin" || action === "tnready") {
-    const bv = create && !opts.play && b.bv === undefined ? deps.minBv : b.bv;
-    if (!between(bv, deps.minBv, 99)) return error("ver");
-    if (create) opts.bv = bv;
-  }
+  const bv = b.bv ?? 0;
+  if ((opts.play || action === "tnjoin" || action === "tnready") &&
+      (!Number.isSafeInteger(bv) || bv < deps.minBv)) return error("ver");
   const tid = create ? deps.random(12) : id;
   const digest = b.pw && typeof b.pw === "string" ? await deps.hash(tid + ":" + b.pw) : undefined;
   return st.transaction(async tx => {
@@ -441,11 +450,10 @@ export async function tournament(st, action, b, account, owner, now, deps) {
     }
     const t = await tx.get("tn:" + id);
     if (!t) return error("id");
-    if ((action === "tnjoin" || action === "tnready") && b.bv !== t.bv) return error("ver");
     const old = { ...summary(t), due:t.due };
     const due = active(t) && now >= t.due;
     if (due) await advance(tx,t,now,deps);
-    const result = await act(tx,t,action,b,a,owner,now,{ ...deps, digest, mate:mateId });
+    const result = await act(tx,t,action,b,a,owner,now,{ ...deps, digest, mate:mateId, bv });
     if (due || (result && !result.err)) {
       if (t.st === "live") await advance(tx,t,now,deps);
       await save(tx,t,old);
