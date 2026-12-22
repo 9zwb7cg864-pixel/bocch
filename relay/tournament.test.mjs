@@ -41,13 +41,13 @@ function fixture() {
   async function user(rt=1000, lv=5, drt=rt) {
     const {id,sec} = await post("new",{});
     const a = rows.get("a:"+id), fid = String(10000000+users.length);
-    Object.assign(a,{gem:600,rt,drt,nm:"選手"+users.length,p:{"ss-prof":JSON.stringify({fid,lv})}});
+    Object.assign(a,{gem:600,gp:0,gy:0,rt,drt,nm:"選手"+users.length,p:{"ss-prof":JSON.stringify({fid,lv})}});
     rows.set("fx:"+fid,id);
     const call = (action,b={}) => post(action,{id,sec,...(b.id ? {aid:id} : {}),...b});
     const u = {call,id,fid,account:()=>rows.get("a:"+id), gem:()=>u.account().gem,
-      mk:(opts={})=>call("tnmk",{n:"大会",cap:4,t0:now+60,seed:1,...opts}),
-      join:(id,b={})=>call("tnjoin",{id,...b}), get:id=>call("tnget",{id}),
-      ready:id=>call("tnready",{id}), res:(id,gi,win,pts=win?[11,2]:[2,11])=>call("tnres",{id,gi,win,pts})};
+      mk:(opts={})=>call("tnmk",{bv:1,n:"大会",cap:4,t0:now+60,seed:1,...opts}),
+      join:(id,b={})=>call("tnjoin",{id,bv:1,...b}), get:id=>call("tnget",{id}),
+      ready:id=>call("tnready",{id,bv:1}), res:(id,gi,win,pts=win?[11,2]:[2,11])=>call("tnres",{id,gi,win,pts})};
     users.push(u);
     return u;
   }
@@ -63,7 +63,7 @@ function fixture() {
     now+=60;
     return {h,id,ps};
   }
-  return {rows,stats,user,start,code,now,post,tick:s=>now+=s,fail:k=>fail=k,
+  return {storage,rows,stats,user,start,code,now,post,tick:s=>now+=s,fail:k=>fail=k,
     run:async()=>{ assert.ok(alarm && alarm<=now*1000); alarm=null; await ssTournamentAlarm(storage,now); }};
 }
 
@@ -239,6 +239,7 @@ test("固定ダブルスの相互申込・複のレート・4席と両チーム�
   const {id}=await h.mk({sg:0,pair:1,pz:99,rtMax:1200});
   assert.equal((await (await f.user(1000,5,1300)).join(id,{mate:b.fid})).err,"rate");
   assert.ok((await a.join(id,{mate:a.fid})).err);
+  assert.equal((await b.join(id,{mate:a.fid,bv:2})).err,"ver");
   for(const [u,v] of [[a,b],[b,a],[c,d],[d,c]]) assert.equal((await u.join(id,{mate:v.fid})).ok,1);
   assert.equal((await h.get(id)).cnt,2);
   f.tick(60);
@@ -306,4 +307,124 @@ test("ダブルスで主催者が2人目でも、自分のペアの結果は変�
   const {gi}=await room(id,h,mate,...foe);
   await mate.res(id,gi,true); await foe[1].res(id,gi,false);
   assert.equal((await h.call("tnfix",{id,match:next.id,win:opponent})).err,"self");
+});
+
+const balance = u => {
+  const {gem,gp,gy} = u.account();
+  return [gem,gp,gy];
+};
+
+test("預かりは無償優先。停止・人数不足では有償の端数まで元に戻す", async()=>{
+  for (const stop of [true,false]) {
+    const f=fixture(), h=await f.user();
+    Object.assign(h.account(),{gp:320,gy:610});
+    const {id}=await h.mk({pz:500});
+    assert.deepEqual(balance(h),[100,100,191]);
+    const t=f.rows.get("tn:"+id);
+    assert.deepEqual([t.gp,t.gy],[220,419]);
+    if (stop) await f.post("tnstop",{id,code:f.code});
+    else { f.tick(60); await f.run(); }
+    assert.equal((await h.call("tnstop",{id})).err,"closed");
+    assert.deepEqual(balance(h),[600,320,610]);
+    const {list}=await f.post("otnlog",{id,code:f.code});
+    assert.deepEqual(list.map(x=>[x.amount,x.gp,x.gy]),[[500,220,419],[-500,-220,-419]]);
+  }
+});
+
+test("旧口座での賞金は無償、未受領分は有償を戻す。古い保存の再送で残高もコイン枠も変えない",async()=>{
+  const f=fixture(), h=await f.user(), a=await f.user(), b=await f.user(1000,4);
+  for (const u of [h,a]) {
+    const x=u.account();
+    delete x.gp; delete x.gy;
+    x.log=[{pack:"p610"}];
+    x.gd={v:11,t:f.now,gc:7};
+  }
+  a.account().gem=30;
+  const old=[h,a].map(u=>({dv:"old",p:u.account().p,bs:u.account().p,nq:1,gem:u.gem(),gp:0,gy:0}));
+  const {id}=await h.mk({pz:500,split:[70,30]});
+  assert.deepEqual(balance(h),[100,100,191]);
+  await a.join(id); await b.join(id);
+  f.tick(60); await play(id,a,b);
+  for (const [i,u] of [h,a].entries()) {
+    const expected=i?[380,30,57]:[250,250,477];
+    assert.deepEqual(balance(u),expected);
+    assert.equal(u.account().gd.gc,7);
+    for (const data of [old[i],old[i],{...old[i],bs:undefined}]) {
+      const r=await u.call("save",data);
+      assert.equal(r.ok,1);
+      assert.equal(r.cut,undefined);
+      assert.deepEqual(balance(u),expected);
+      assert.equal(u.account().gd.gc,7);
+    }
+  }
+});
+
+test("主催者の出場・申込・準備・部屋の再取得で調整の版を照合する",async()=>{
+  const f=fixture(), h=await f.user(), a=await f.user();
+  for (const bv of [undefined,0,100]) assert.equal((await h.mk({play:1,bv,pz:100})).err,"ver");
+  assert.equal(h.gem(),600);
+  const {id}=await h.mk({play:1,bv:2});
+  for (const bv of [undefined,0,1,3]) assert.equal((await a.join(id,{bv})).err,"ver");
+  assert.equal((await a.join(id,{bv:2})).ok,1);
+  f.tick(60);
+  const ready=u=>u.call("tnready",{id,bv:2});
+  assert.equal((await h.ready(id)).err,"ver");
+  assert.deepEqual(await ready(a),{w:1});
+  assert.ok((await ready(h)).m);
+  assert.equal((await a.ready(id)).err,"ver");
+  assert.equal((await a.call("tnready",{id})).err,"ver");
+});
+
+for (const sg of [1,0]) test("大会ではランク保護・対戦数・直近の相手・成績・各報酬を動かさない "+(sg?"単":"複"),async()=>{
+  const f=fixture(), {id,ps}=await f.start({sg,pair:0},sg?2:4);
+  f.rows.set("matchCounts",{ranked:6,casual:4});
+  for (const u of ps) {
+    Object.assign(u.account(),{rateGuard:{from:f.now,s:1,d:2},cl:"club"});
+    f.rows.set("sqLast:"+u.id,{code:"previous",t:f.now});
+  }
+  const state=()=>structuredClone([...f.rows].filter(([k])=>!k.startsWith("tn")));
+  const before=state(), {code,gi}=await room(id,...ps);
+  const a=ps[0];
+  assert.equal((await a.call("rhb",{m:code,s:[9,1]})).ok,1);
+  for (const op of ["rate","rff","rate2","dqff","rstart","save","mission","lunchStart","lunchPlay","lunchEnd","xmstart","xmplay","xmfinish"])
+    assert.equal((await a.call(op,{m:code,code,win:true})).err,"match");
+  assert.deepEqual(await a.call("matchReward",{m:code}),{reward:0});
+  const v=await a.get(id);
+  for (const u of ps) {
+    const {me}=await u.get(id);
+    await u.res(id,gi,v.teams[v.next.a].includes(me));
+  }
+  assert.equal((await a.get(id)).st,"done");
+  assert.deepEqual(state(),before);
+});
+
+test("保存が口座を読んだ後に預かり・返却・入賞があっても巻き戻さない",async()=>{
+  const f=fixture(), h=await f.user();
+  Object.assign(h.account(),{gp:400,gy:800});
+  const get=f.storage.get;
+  async function duringSave(u, settle) {
+    const p=u.account().p;
+    let ran=false;
+    f.storage.get=async k=>{
+      if (k==="dl:"+u.id+":old") {
+        f.storage.get=get;
+        await settle();
+        ran=true;
+      }
+      return get(k);
+    };
+    assert.equal((await u.call("save",{p,bs:p,nq:1,dv:"old"})).ok,1);
+    assert.ok(ran);
+  }
+  let tid;
+  await duringSave(h, async()=>{ tid=(await h.mk({pz:300})).id; });
+  assert.deepEqual(balance(h),[300,300,600]);
+  assert.equal((await h.mk()).err,"daily");
+  await duringSave(h, ()=>h.call("tnstop",{id:tid}));
+  assert.deepEqual(balance(h),[600,400,800]);
+  const {id,ps:[a,b]}=await f.start({pz:80},2);
+  const {gi}=await room(id,a,b);
+  await a.res(id,gi,true);
+  await duringSave(a, ()=>b.res(id,gi,false));
+  assert.deepEqual(balance(a),[680,0,0]);
 });

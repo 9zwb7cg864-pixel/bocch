@@ -123,9 +123,15 @@ async function finish(tx, t, now, st, deps) {
   if (st === "done") t.ranks = standings(t);
   if (!t.held) return;
   const credit = async (a, amount, kind) => {
+    // 配布には無償から充てる。返す有償の円換算額は預かった時の比率で戻す。
+    const gp = kind === "refund" ? Math.min(amount, t.gp || 0) : 0;
+    const gy = gp ? Math.round(t.gy * gp / t.gp) : 0;
+    // 旧口座の有償分は加算前に確定。gdCredit は端末で足すコイン専用。
+    deps.paidInit(a);
     a.gem = (a.gem || 0) + amount;
+    if (gp) deps.paidAdd(a, gp, gy);
     await tx.put("a:" + a.id, a);
-    await log(tx, t, now, { kind, uid: a.id, amount });
+    await log(tx, t, now, { kind, uid: a.id, amount, gp, gy });
     t.held -= amount;
   };
   if (st === "done") {
@@ -391,6 +397,11 @@ export async function tournament(st, action, b, account, owner, now, deps) {
   const opts = create && settings(b, now, deps.bad);
   if (opts?.err) return opts;
   if (opts.off && !owner) return error("auth");
+  if (create || action === "tnjoin" || action === "tnready") {
+    const bv = create && !opts.play && b.bv === undefined ? deps.minBv : b.bv;
+    if (!between(bv, deps.minBv, 99)) return error("ver");
+    if (create) opts.bv = bv;
+  }
   const tid = create ? deps.random(12) : id;
   const digest = b.pw && typeof b.pw === "string" ? await deps.hash(tid + ":" + b.pw) : undefined;
   return st.transaction(async tx => {
@@ -415,14 +426,22 @@ export async function tournament(st, action, b, account, owner, now, deps) {
         if (joined.err) return joined;
       }
       a.tnDay = day;
-      a.gem = (a.gem || 0) - t.held;
+      if (t.held) {
+        deps.paidInit(a);
+        const { gp, gy } = a;
+        a.gem -= t.held;
+        deps.paidClamp(a);
+        t.gp = gp - a.gp;
+        t.gy = gy - a.gy;
+      }
       await tx.put("a:" + a.id, a);
-      if (t.held) await log(tx,t,now,{ kind:"hold", uid:a.id, amount:-t.held });
+      if (t.held) await log(tx,t,now,{ kind:"hold", uid:a.id, amount:-t.held, gp:-t.gp, gy:-t.gy });
       await save(tx,t);
       return { id:tid };
     }
     const t = await tx.get("tn:" + id);
     if (!t) return error("id");
+    if ((action === "tnjoin" || action === "tnready") && b.bv !== t.bv) return error("ver");
     const old = { ...summary(t), due:t.due };
     const due = active(t) && now >= t.due;
     if (due) await advance(tx,t,now,deps);
