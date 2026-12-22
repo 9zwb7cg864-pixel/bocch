@@ -250,7 +250,9 @@ async function slowList(st, o) {
     const m = await st.list(q); let last;
     for (const [k, v] of m) { out.set(k, v); last = k; }
     if (m.size < n || out.size >= lim) return out;
-    q = Object.assign({}, o); delete q.start; q.startAfter = last;
+    q = Object.assign({}, o);
+    if (o.reverse) q.end = last;   // 降順では前のページの末尾を含めず、それより古いキーへ
+    else { delete q.start; q.startAfter = last; }
     await nap();
   }
 }
@@ -298,7 +300,7 @@ const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = awai
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
 const DELA_KEEP = 30 * 86400;
 const delaRest = a => { const { sh, shs, outh, code, p, glog, log, req, adj, gem, gp, gy, bpu, bpc, gear, cos, chars, cht, gtk, ctk10, cgp, spent, titles, srGot, xg, ...r } = a || {}; return r; };   // 控え dela: の rest（12/22）   // 消したアカウントの持ち物の控え（dela:）を残す日数（12/22）
-const SRV_VER = "12/22-dg8";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/22-dr2";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -1341,7 +1343,7 @@ function accountView(a, now, cc, env) {
 }
 
 // 不具合の報告の一覧：bug:<id>。はじめ rp:<id> に入れていた分も読む（rp:<日付>:… はレートの対戦回数の記録なので除く）
-async function bugList(st) { const a = [...(await slowList(st, { prefix: "bug:", limit: 500 })).values()], b = [...(await slowList(st, { start: "rp:a", end: "rp:{", limit: 500 })).values()].filter(r => r && typeof r === "object" && r.txt); return a.concat(b).sort((x, y) => y.t - x.t); }
+async function bugList(st) { const a = [...(await slowList(st, { prefix: "bug:", reverse: true, limit: 500 })).values()], b = [...(await slowList(st, { start: "rp:a", end: "rp:{", reverse: true, limit: 500 })).values()].filter(r => r && typeof r === "object" && r.txt); return a.concat(b).sort((x, y) => y.t - x.t); }
 // ---- 記録：アカウントごとに「いつ・何が増減したか」と保存のたびの中身、控えの世代を残す（申告に頼らず確かめるため）----
 // lg:<id> = { day, days:[日ごとの控えの日付], pw:上書き前の控えの通し番号, e:[{ t, a:受け口, ... }] }（直近 LG_MAX 件）
 // hd:<id>:<日付> = その日の最初の保存の直前の中身（LG_DAYS 日分）／ pw:<id>:<0〜4> = 別の端末・持ち主の操作で置きかわる直前の中身（5世代）
