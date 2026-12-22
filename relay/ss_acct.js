@@ -1,3 +1,4 @@
+import * as Week from "./weekrank.js";
 import { matchPattern, won } from "./referee.js";
 import {business, ingest} from "./business.js";
 import { titleIndex } from "./titles.js";
@@ -293,7 +294,7 @@ const FQ_MOVE_END = Date.parse("2026-12-25T00:00:00+09:00") / 1000;   // 分け�
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
 const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = await st.get("rd:" + m); } catch (e) {} } return dn || null; };   // 結果（rate）で決まった試合か（メモリ → ストレージ。rd: は消さないので古い試合も分かる）
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
-const SRV_VER = "12/22-dc1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/22-rk1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -308,15 +309,17 @@ async function singlesPair(st, id, op, now) {
 }
 const waiting = (queue, cs) => Array.from(queue.values()).filter(v => v.cs === cs).length;
 // 決着と利用状況を一緒に保存し、同じ試合を再送で数え直さない。
-async function recordResult(st, key, result) {
-  await st.transaction(async tx => {
+const rankClock = now => ({ now, wk: jstWeek(now), today: jstDay(now), sea: seaN(now), season });
+async function recordResult(st, key, result, inTx) {
+  const save = async tx => {
     const prev = await tx.get(key);
     if (prev?.done || prev?.w) return;
     const counts = await tx.get("matchCounts") || { ranked: 0, casual: 0 };
     counts[result.cs ? "casual" : "ranked"]++;
     await tx.put(key, result);
     await tx.put("matchCounts", counts);
-  });
+  };
+  return inTx ? save(st) : st.transaction(save);
 }
 
 // 結果の確定前に通常保存に混ぜないよう、画面からも保存時にも同じ判定を使う。
@@ -2796,6 +2799,13 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
 
   if (!a.wel) { a.wel = 1; a.gem = (a.gem | 0) + WEL; await st.put("a:" + a.id, a); }
   if (season(a, now)) await st.put("a:" + a.id, a);
+  const ranking = env.SS_RANK === "1";
+  const rankApi = ranking && { profile: lgProf, gear: SS_GEAR, safe: ngSafe, char: profileChar, pk: pkOf };
+  if (ranking && ["rk", "rkseen", "rkw"].includes(action)) {
+    if (a.ban) return J({ err: "ban" }, 403);
+    const data = await Week.read(st, action, b, a.id, rankClock(now), rankApi);
+    return J(data, data.err === "none" ? 404 : data.err ? 400 : 200);
+  }
   const checkBP = action === "me" || (action === "bpc" && b.row === "p") ||
     ((action === "iapchk" || action === "link") && String(b.pack || "") === "bp960");
   const sn = seaN(now);
@@ -3511,7 +3521,12 @@ await dropReq(a.clq, t.id);
     return J({ w: waiting(DQ, cs) });
   }
   // ダブルスのランダムマッチの結果：両チームから1人ずつ、食い違わない結果が届いたら4人のレートを動かす
-  if (action === "rate2") {
+  const settleMatch = async run => (await Week.settle(st, ranking, async tx => {
+    a = await tx.get(accountKey);
+    return signedIn(a, hh) && !a.ban;
+  }, run)) ?? J({ err: "auth" }, 401);
+  const delta = r => ranking && r.week?.[a.id] ? { rkd: r.week[a.id] } : {};
+  if (action === "rate2") return settleMatch(async st => {
     // 「もう一度」で続けた試合（12/13）：前は同じ番号を使い回していて、2試合目からは「もう決まった試合」としてレートが動かなかった。
     // n＝その部屋で何試合目か（0＝最初）。2試合目からは、前の試合に結果が1つでも届いていれば、同じ4人の新しい記録を作る（30試合まで）
     const code = String(b.code || "").replace(/[^a-z0-9]/g, "").slice(0, 12), rn = Math.max(0, Math.min(30, b.n | 0)), rk = rn ? code + "r" + rn : code;
@@ -3523,7 +3538,8 @@ await dropReq(a.clq, t.id);
     const side = x.A.includes(a.id) ? "A" : x.B.includes(a.id) ? "B" : ""; if (!side) return J({ err: "bad" }, 400);
     a.nm = ngSafe(String(b.nm || "").replace(/[<>&"'\n\r]/g, "").slice(0, 12)); if (b.ch) a.ch = profileChar(b.ch);
     // レートは両チームから1件ずつで確定する。結晶は4席とも本人の一致した報告が必要。
-    const snowDoubles = async () => {
+    const doublesReply = () => J({ ...view(a, now, CC), ...delta(x), ...doublesResult(x, a.id), cs: x.cs ? 1 : 0, pg: x.pg && x.pg[a.id] ? 1 : 0 });
+    const snowDoubles = async st => {
       if (x.one || x.bad || x.lv || x.xmInvalid || !x.xmAt || now - x.xmAt > 120 || !(Xmas.active(now) || env.SS_TEST_NOW === "1")) return;
       const w = x.rp[x.A[0]];
       if (w == null || !x.A.every(i => x.rp[i] === w) || !x.B.every(i => x.rp[i] === 1 - w)) return;
@@ -3535,10 +3551,14 @@ await dropReq(a.clq, t.id);
       if (!x.one && !x.lv && !x.bad && x.rp[a.id] == null && typeof b.win === "boolean") {
         x.rp[a.id] = b.win ? 1 : 0;
         await st.put("dqx:" + rk, x);
-        await snowDoubles();
+        return async st => {
+          await snowDoubles(st);
+          try { await st.delete("hs:" + rk); } catch (e) {}
+          return doublesReply();
+        };
       }
       try { await st.delete("hs:" + rk); } catch (e) {}
-      return J({ ...view(a, now, CC), ...doublesResult(x, a.id), cs: x.cs ? 1 : 0, pg: x.pg && x.pg[a.id] ? 1 : 0 });   // 12/20：決まった後に聞きに来た人にも、種類と保護の印を返す
+      return doublesReply();   // 12/20：決まった後に聞きに来た人にも、種類と保護の印を返す
     }
     if (x.rp[a.id] == null) {
       if (typeof b.win !== "boolean") x.xmInvalid = true;
@@ -3587,6 +3607,7 @@ await dropReq(a.clq, t.id);
       if (await leadGuard(st, day, rk, L, W, route)) { x.g = 1; x.p = L; }   // 点数でリードしていた側が負けにされた：負けた側のレートも負け数も動かさない
       for (const i of W) await doublesRating(st, x, acc[i], d, now, protectFrom);
       for (const i of L) { if (x.g) { x.d[i] = 0; continue; } await doublesRating(st, x, acc[i], -d, now, protectFrom); }
+      if (ranking) await Week.match(st, x, acc, W, L, !x.one, rankClock(now));
       for (const o of Object.values(acc)) { lb[o.id] = [o.drt ?? RT0, o.nm || "", o.ch || "", o.drw | 0, o.drl | 0]; await st.put("a:" + o.id, o); }
       const ks = Object.keys(lb); if (ks.length > 1600) { ks.sort((p, q) => lb[q][0] - lb[p][0]).slice(1500).forEach(k => delete lb[k]); }
       // パーティで組んだ2人組の順位表（表示だけ）。相手がパーティでなければ、相手2人のレートの平均を相手の強さとみる
@@ -3594,16 +3615,18 @@ await dropReq(a.clq, t.id);
       await st.put(lk, lb);
     } else await st.put("a:" + a.id, a);
     if (Xmas.active(now) || env.SS_TEST_NOW === "1") x.xmAt = now;
-    x.done = 1; await recordResult(st, "dqx:" + rk, x); try { await st.delete("hs:" + rk); } catch (e) {}
-    await snowDoubles();
-    if (!x.one) await lunchRated(st, rk, a.id, now);
-    return J({ ...view(a, now, CC), ...doublesResult(x, a.id), cs: x.cs ? 1 : 0, pg: x.pg && x.pg[a.id] ? 1 : 0 });
-  }
+    x.done = 1; await recordResult(st, "dqx:" + rk, x, ranking); try { await st.delete("hs:" + rk); } catch (e) {}
+    return async st => {
+      await snowDoubles(st);
+      if (!x.one) await lunchRated(st, rk, a.id, now);
+      return doublesReply();
+    };
+  });
   // ダブルスのランダムで、部屋を作った人（席0＝A[0]）が試合の途中で抜けた時（12/13、ひろとさんの判断「抜けた人だけ負け」）。
   // 前は試合が無かったことになり、負けそうな時に部屋を作った人が抜ければレートが減らなかった。
   // 残った人が申し出る。部屋を作った人の合図が12秒より長く止まっていれば、その人だけ負け（レート減）、相手チームは勝ち、残された味方は動かさない。
   // 合図が続いている（つながりだけ切れた）時は決めない＝今までどおり無効。合図が一度も無い相手（古い版）は、味方と相手チームの両方から申し出があった時だけ決める
-  if (action === "dqff") {
+  if (action === "dqff") return settleMatch(async st => {
     const code = String(b.code || "").replace(/[^a-z0-9]/g, "").slice(0, 12), rn = Math.max(0, Math.min(30, b.n | 0)), rk = rn ? code + "r" + rn : code;
     let x = code && await st.get("dqx:" + rk);
     if (!x && code && rn) { const base = await st.get("dqx:" + code), pv = rn > 1 ? await st.get("dqx:" + code + "r" + (rn - 1)) : base;
@@ -3611,7 +3634,7 @@ await dropReq(a.clq, t.id);
     if (!x || now - x.t > 3 * 3600) return J({ err: "bad" }, 400);
     const host = x.A[0], mate = x.A[1], inA = x.A.includes(a.id), inB = x.B.includes(a.id);
     if ((!inA && !inB) || a.id === host) return J({ err: "bad" }, 400);
-    if (x.done) return J({ ...view(a, now, CC), done: 1, lv: x.lv ? 1 : 0, mate: x.lv && a.id === mate ? 1 : 0, ...doublesResult(x, a.id), ...(x.cs ? { cs: 1 } : {}), pg: x.pg && x.pg[a.id] ? 1 : 0 });
+    if (x.done) return J({ ...view(a, now, CC), done: 1, lv: x.lv ? 1 : 0, mate: x.lv && a.id === mate ? 1 : 0, ...delta(x), ...doublesResult(x, a.id), ...(x.cs ? { cs: 1 } : {}), pg: x.pg && x.pg[a.id] ? 1 : 0 });
     if (Object.keys(x.rp || {}).length) return J({ ...view(a, now, CC), void: 1 });   // もう結果が届き始めている試合は、ふつうの決め方に任せる
     const hb = RHB.get(rk) || {}, me = hb[a.id], hh = hb[host];
     const meGap = !me || hbEl(me, now) > 12 || (me.g && now - me.g <= 25);   // 申し出た本人の合図が止まっていた＝本人の通信が切れていたのかもしれない
@@ -3636,11 +3659,13 @@ await dropReq(a.clq, t.id);
     if (!leave) { await st.put("dqx:" + rk, x); return J(now - x.lf.t >= 24 ? { ...view(a, now, CC), void: 1 } : { wait: 1 }); }
     if (x.cs) {
       Object.assign(x, { done: 1, lv: host, d: {} });
-      await recordResult(st, "dqx:" + rk, x);
+      await recordResult(st, "dqx:" + rk, x, ranking);
       await st.delete("hs:" + rk);
-      await forfeitRewards(st, rk, x.B, now, env);
-      if (!await reloadAccount()) return J({ err: "auth" }, 401);
-      return J({ ...view(a, now, CC), done: 1, lv: 1, mate: a.id === mate ? 1 : 0, d: 0, cs: 1 });
+      return async st => {
+        await forfeitRewards(st, rk, x.B, now, env);
+        if (!await reloadAccount()) return J({ err: "auth" }, 401);
+        return J({ ...view(a, now, CC), done: 1, lv: 1, mate: a.id === mate ? 1 : 0, d: 0, cs: 1 });
+      };
     }
     const acc = {}; for (const i of [host, ...x.B]) { const o = i === a.id ? a : await st.get("a:" + i); if (o) { if (o !== a) season(o, now); acc[i] = o; } }
     const tr = T => T.reduce((t, i) => t + ((acc[i] && acc[i].drt) || RT0), 0) / T.length;
@@ -3650,11 +3675,12 @@ await dropReq(a.clq, t.id);
     if (await leadGuard(st, day, rk, x.A, x.B, "dq_leave", null, x.lf)) { x.g = 1; x.p = [host]; x.d[host] = 0; }
     else { await doublesRating(st, x, acc[host], -d, now, protectFrom); if (hh?.q && !(x.pg && x.pg[host])) lqAdd(acc[host], rk, now); }   // 12/20：ランク保護で守った負けは、あとでランクも減らさない（シングルスと同じ）
     x.d[mate] = 0;
+    if (ranking) await Week.match(st, x, acc, x.B, x.A, false, rankClock(now));
     for (const o of Object.values(acc)) { lb[o.id] = [o.drt ?? RT0, o.nm || "", o.ch || "", o.drw | 0, o.drl | 0]; await st.put("a:" + o.id, o); }
-    await st.put(lk, lb); x.done = 1; x.lv = host; await recordResult(st, "dqx:" + rk, x); try { await st.delete("hs:" + rk); } catch (e) {}
+    await st.put(lk, lb); x.done = 1; x.lv = host; await recordResult(st, "dqx:" + rk, x, ranking); try { await st.delete("hs:" + rk); } catch (e) {}
     try { const fk = "ffs:" + day, f = (await st.get(fk)) || {}; f.dq_leave = (f.dq_leave | 0) + 1; await st.put(fk, f); } catch (e) {}
-    return J({ ...view(a, now, CC), done: 1, lv: 1, mate: a.id === mate ? 1 : 0, ...doublesResult(x, a.id), pg: x.pg && x.pg[a.id] ? 1 : 0 });
-  }
+    return J({ ...view(a, now, CC), done: 1, lv: 1, mate: a.id === mate ? 1 : 0, ...delta(x), ...doublesResult(x, a.id), pg: x.pg && x.pg[a.id] ? 1 : 0 });
+  });
   if (action === "link") {
     const pk = String(b.pack || ""), P = SS_PACKS[pk];
     if (!P || !SS_LINKS[pk] || NO_SELL.includes(CC)) return J({ err: "not ready" }, 503);
@@ -3857,11 +3883,11 @@ await dropReq(a.clq, t.id);
     }   // 対戦が始まった：列から外し、この試合の間は別の人と組まない（12/19）
     return J({ ok: 1 });
   }
-  if (action === "rff") {
+  if (action === "rff") return settleMatch(async (st, after) => {
     const m = String(b.m || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 24), k = "rf:" + m, r = await st.get(k);
     resultMatch = m;
     // もう結果（rate）で決まった試合（12/19）：申し出で決め直さず、決まった結果を返す。rate で決まると rf は消えるので、rf を見る前に調べる（12/21、Codex の指摘：前は 404 になり、勝ったのに結果が出なかった）
-    { const dn = await rdGet(st, m); if (dn) { if (dn.w !== a.id && dn.l !== a.id) return J({ err: "no" }, 404); return J({ ...view(a, now, CC), ...(dn.g && dn.l === a.id ? guarded : { d: singlesDelta(dn, a.id), pg: pgOf(dn, a.id), prot: 0 }), cs: dn.cs ? 1 : 0, win: dn.w === a.id ? 1 : 0 }); } }
+    { const dn = await rdGet(st, m); if (dn) { if (dn.w !== a.id && dn.l !== a.id) return J({ err: "no" }, 404); return J({ ...view(a, now, CC), ...delta(dn), ...(dn.g && dn.l === a.id ? guarded : { d: singlesDelta(dn, a.id), pg: pgOf(dn, a.id), prot: 0 }), cs: dn.cs ? 1 : 0, win: dn.w === a.id ? 1 : 0 }); } }
     if (!r || now - r.t > 3600) return J({ err: "no" }, 404);
     if (!r.b) {   // 片方の「試合を始めた」登録が届いていない（12/19）：届いていない側の、本人の鍵つきの合図がこの試合に来ていれば、2人で試合をしていた証拠として登録を埋める
       const h0 = RHB.get(m) || {}, miss = r.a === a.id ? r.op : r.op === a.id ? a.id : "", hv = miss ? h0[miss] : null;
@@ -3870,7 +3896,7 @@ await dropReq(a.clq, t.id);
     }
     if (r.a !== a.id && r.b !== a.id) return J({ err: "no" }, 404);
     if (r.v) return J({ ...view(a, now, CC), void: 1 });
-    if (r.w) return J({ ...view(a, now, CC), d: singlesDelta(r, a.id), prot: r.p === a.id ? 1 : 0, cap: r.d ? 0 : 1, why: ffWhy(r.y), cs: r.cs ? 1 : 0, win: r.w === a.id ? 1 : 0, pg: pgOf(r, a.id) });
+    if (r.w) return J({ ...view(a, now, CC), ...delta(r), d: singlesDelta(r, a.id), prot: r.p === a.id ? 1 : 0, cap: r.d ? 0 : 1, why: ffWhy(r.y), cs: r.cs ? 1 : 0, win: r.w === a.id ? 1 : 0, pg: pgOf(r, a.id) });
     // どちらが抜けたかは、申し出の早さではなく「サーバーへの合図（rhb、5秒おき）が途切れていたか」で決める。
     // 回線を切った側は、その間サーバーにも合図を送れない。切られた側は送り続けている
     const hb = RHB.get(m) || {}, stale = x => !!x && hbEl(x, now) > 12, oid = r.a === a.id ? r.b : r.a;   // 「切った」のは、いま合図が止まっている人だけ（過去の一瞬の途切れや、サーバーの入れかえで記録が消えたことでは決めない）
@@ -3938,7 +3964,7 @@ await dropReq(a.clq, t.id);
       // 両方の点数がある時は、点の合計が少ない方（＝切れる前の、両方が認めている所）。合計が同じで中身が違えば、試合を先に届けた側（ふつうは部屋を作った側＝点数の正）
       const va = sOf(a.id), vo = sOf(oid), ma = va ? { my: va.s[0], op: va.s[1], sv: va.sv } : null, mo = vo ? { my: vo.s[1], op: vo.s[0], sv: vo.sv ? 0 : 1 } : null;
       const sc = ma && mo ? (ma.my + ma.op < mo.my + mo.op ? ma : ma.my + ma.op > mo.my + mo.op ? mo : r.a === a.id ? ma : mo) : ma || mo;
-      if (!sc) { r.v = 1; await st.put(k, r); sqDone(m, [r.a, r.b], now); await ffc("void_noinfo"); return J({ ...view(a, now, CC), void: 1 }); }   // 点数がどこにも無い（まず起きない）
+      if (!sc) { r.v = 1; await st.put(k, r); await after(() => sqDone(m, [r.a, r.b], now)); await ffc("void_noinfo"); return J({ ...view(a, now, CC), void: 1 }); }   // 点数がどこにも無い（まず起きない）
       const aw = sc.my > sc.op || (sc.my === sc.op && sc.sv);
       if (!aw) { wid = oid; lid = a.id; } prot = 1;   // どちらが切ったか分からない時は、点数が下だった側もレートは減らさない（残った側を守る。他の対戦ゲームと同じ）
       y = sc.my === sc.op ? "score_serve" : "score"; await ffc(y);
@@ -3948,10 +3974,12 @@ await dropReq(a.clq, t.id);
     season(o, now);
     if (r.cs) {
       Object.assign(r, { w: wid, d: 0, y, e: now });
-      await recordResult(st, k, r); sqDone(m, [a.id, oid], now);
-      await forfeitRewards(st, m, [wid], now, env);
-      if (!await reloadAccount()) return J({ err: "auth" }, 401);
-      return J({ ...view(a, now, CC), d: 0, prot: 0, why: ffWhy(y), cs: 1, win: wid === a.id ? 1 : 0 });   // カジュアル：勝ち負けはゲームに伝える（レートは動かさない）
+      await recordResult(st, k, r, ranking); await after(() => sqDone(m, [a.id, oid], now));
+      return async st => {
+        await forfeitRewards(st, m, [wid], now, env);
+        if (!await reloadAccount()) return J({ err: "auth" }, 401);
+        return J({ ...view(a, now, CC), d: 0, prot: 0, why: ffWhy(y), cs: 1, win: wid === a.id ? 1 : 0 });
+      };   // カジュアル：勝ち負けはゲームに伝える（レートは動かさない）
     }
     const fpk = "rw:" + day + ":" + wid + ">" + lid, fpn = (await st.get(fpk)) | 0;
     await st.put(fpk, fpn + 1);
@@ -3968,13 +3996,14 @@ await dropReq(a.clq, t.id);
     const d = Math.max(1, Math.round(RK * (1 - 1 / (1 + Math.pow(10, (rl - rw) / 400)))));
     W_.rt = rw + d; peak(W_); if (!prot) { L_.rt = pgd ? rl : Math.max(0, rl - d); L_.rl = (L_.rl | 0) + 1; if (!pgd && ((r.q && r.q[lid]) || (hb[lid] && hb[lid].q))) lqAdd(L_, m, now); } W_.rw = (W_.rw | 0) + 1;   // ランク保護で守った負けは、あとでランクも減らさない。   // lqAdd：負けた側が結果の画面を見ないまま閉じていた時に、あとでランクを引くための控え
     await cwWin(st, W_, now);
-    { const lb = await lbGet(st, "lb:" + seaN(now)); for (const x of [a, o]) lb[x.id] = [x.rt ?? RT0, x.nm || "", x.ch || "", x.rw | 0, x.rl | 0]; lbTrim(lb); lbDirty(st); }
+    await after(async st => { const lb = await lbGet(st, "lb:" + seaN(now)); for (const x of [a, o]) lb[x.id] = [x.rt ?? RT0, x.nm || "", x.ch || "", x.rw | 0, x.rl | 0]; lbTrim(lb); lbDirty(st); });
     await susNote(st, day, W_, L_, fpn + 1, now);
-    r.w = wid; r.l = lid; r.d = d; r.loss = prot || pgd ? 0 : -d; if (prot) r.p = lid; r.y = y; r.e = now; await recordResult(st, k, r); sqDone(m, [a.id, oid], now);   // y・e：決まった道と時刻（あとから「なぜ負けになったか」を記録で答えられるように）
+    if (ranking) await Week.match(st, r, [a, o], [wid], [lid], y.startsWith("done_"), rankClock(now));
+    r.w = wid; r.l = lid; r.d = d; r.loss = prot || pgd ? 0 : -d; if (prot) r.p = lid; r.y = y; r.e = now; await recordResult(st, k, r, ranking); await after(() => sqDone(m, [a.id, oid], now));   // y・e：決まった道と時刻（あとから「なぜ負けになったか」を記録で答えられるように）
     await st.put("a:" + o.id, o); await st.put("a:" + a.id, a);
-    return J({ ...view(a, now, CC), d: singlesDelta(r, a.id), prot: r.p === a.id ? 1 : 0, why: ffWhy(y), win: wid === a.id ? 1 : 0, pg: pgOf(r, a.id) });
-  }
-  if (action === "rate") {
+    return J({ ...view(a, now, CC), ...delta(r), d: singlesDelta(r, a.id), prot: r.p === a.id ? 1 : 0, why: ffWhy(y), win: wid === a.id ? 1 : 0, pg: pgOf(r, a.id) });
+  });
+  if (action === "rate") return settleMatch(async (st, after) => {
     const m = String(b.m || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 24), op = String(b.op || "").slice(0, 20); let win = !!b.win;
     resultMatch = m;
     // 対戦中の合図（点数・離れていたか）：メモリに無ければ（サーバーが入れかわった）、ストレージに残した分を使う
@@ -4000,8 +4029,8 @@ await dropReq(a.clq, t.id);
     if (m.length < 8 || !op || op === a.id) return J({ err: "bad" }, 400);
     const rfx = await st.get("rf:" + m);
     if (rfx && !((rfx.a === a.id && rfx.op === op) || (rfx.a === op && rfx.op === a.id))) return J({ err: "match" }, 400);
-    if (rfx && (rfx.w || rfx.v)) return J({ ...view(a, now, CC), ...(rfx.p === a.id ? { d: 0, why: ffWhy(rfx.y), ...(rfx.g ? { lg: 1 } : {}) } : rfx.w ? { d: singlesDelta(rfx, a.id), pg: pgOf(rfx, a.id) } : {}), ...(rfx.cs ? { cs: 1 } : {}) });   // 途中抜けでもう決着した試合は、二重に数えない（決まった結果は返す）
-    { let dn = RMD.get(m); if (!dn && m.length >= 8) { try { dn = await st.get("rd:" + m); } catch (e) {} } if (dn) return J({ ...view(a, now, CC), ...singlesResult(dn, a.id), cs: dn.cs ? 1 : 0 }); }   // もう決まった試合：決まった結果をそのまま返す（二重に数えない）。サーバーが入れかわっても、ストレージに残した結果で返す
+    if (rfx && (rfx.w || rfx.v)) return J({ ...view(a, now, CC), ...delta(rfx), ...(rfx.p === a.id ? { d: 0, why: ffWhy(rfx.y), ...(rfx.g ? { lg: 1 } : {}) } : rfx.w ? { d: singlesDelta(rfx, a.id), pg: pgOf(rfx, a.id) } : {}), ...(rfx.cs ? { cs: 1 } : {}) });   // 途中抜けでもう決着した試合は、二重に数えない（決まった結果は返す）
+    { let dn = RMD.get(m); if (!dn && m.length >= 8) { try { dn = await st.get("rd:" + m); } catch (e) {} } if (dn) return J({ ...view(a, now, CC), ...delta(dn), ...singlesResult(dn, a.id), cs: dn.cs ? 1 : 0 }); }   // もう決まった試合：決まった結果をそのまま返す（二重に数えない）。サーバーが入れかわっても、ストレージに残した結果で返す
     const mk = "rm:" + m, r = await st.get(mk);
     const pending = r && now - r.t <= 900;
     if (pending && !((r.id === a.id && r.op === op) || (r.id === op && r.op === a.id))) return J({ err: "match" }, 400);
@@ -4012,12 +4041,14 @@ await dropReq(a.clq, t.id);
       await st.put(mk, { id: a.id, op, win, cs, started, reported: typeof b.win === "boolean", t: now }); await st.put("a:" + a.id, a);
       // 先に送った側（ふつうは部屋を作った側）は、前は「待ち」だけ返されて、22秒後の聞き直しまでレートの増減が結果画面に出なかった。
       // 相手の結果はふつう1秒以内に届くので、ここで4秒まで待ち、決まったらその結果を返す（a は古くなるので読み直す。ここから先は a を書かない）
-      for (let i = 0; i < 8; i++) {
-        await new Promise(r2 => setTimeout(r2, 500));
-        const dn = RMD.get(m);
-        if (dn) { const a2 = (await st.get("a:" + a.id)) || a; return J({ ...view(a2, now, CC), ...singlesResult(dn, a.id), cs: dn.cs ? 1 : 0 }); }   // 12/20：種類と保護も返す（前は先に送った側だけ「ランク保護中」が出なかった）
-      }
-      return J({ ...view(a, now, CC), wait: 1 });
+      return async st => {
+        for (let i = 0; i < 8; i++) {
+          await new Promise(r2 => setTimeout(r2, 500));
+          const dn = RMD.get(m);
+          if (dn) { const a2 = (await st.get("a:" + a.id)) || a; return J({ ...view(a2, now, CC), ...delta(dn), ...singlesResult(dn, a.id), cs: dn.cs ? 1 : 0 }); }   // 12/20：種類と保護も返す（前は先に送った側だけ「ランク保護中」が出なかった）
+        }
+        return J({ ...view(a, now, CC), wait: 1 });
+      };
     }
     // 相手の結果が届かない時（負けた相手がすぐゲームを閉じた等）：同じ人が20秒以上あとにもう一度送ってきたら、片方の結果だけで決める。
     // ・この2人が本当に試合を始めた記録（rf）があること
@@ -4067,30 +4098,34 @@ await dropReq(a.clq, t.id);
       else { loss = useProtection(L_, "s", started, protectFrom) ? 0 : -d; L_.rt = Math.max(0, rl + loss); L_.rl = (L_.rl | 0) + 1; }
       W_.rt = rw + d; peak(W_); W_.rw = (W_.rw | 0) + 1;
       await cwWin(st, W_, now);
+      if (ranking) await Week.match(st, result, [a, o], [W_.id], [L_.id], route === "rate" || route === "rate_single_lose", rankClock(now));
       await st.put(pk, pn + 1); await susNote(st, day, W_, L_, pn + 1, now);
-      { const lb = await lbGet(st, "lb:" + seaN(now)); for (const x of [a, o]) lb[x.id] = [x.rt ?? RT0, x.nm || "", x.ch || "", x.rw | 0, x.rl | 0]; lbTrim(lb); lbDirty(st); }
+      await after(async st => { const lb = await lbGet(st, "lb:" + seaN(now)); for (const x of [a, o]) lb[x.id] = [x.rt ?? RT0, x.nm || "", x.ch || "", x.rw | 0, x.rl | 0]; lbTrim(lb); lbDirty(st); });
     }
     await st.delete(mk);
     if (RMD.size > 4000) { for (const [k, v] of RMD) if (now - v.t > 900) RMD.delete(k); }
     result.d = d; result.loss = loss;
     if (result.g) await st.put("rf:" + m, { a: a.id, op, ...start, ...result, p: result.l, y: "score", e: now });   // a・op：あとから届いた再送も、この2人の試合として照らし合わせる
-    RMD.set(m, result);   // 決まった結果をしばらく覚えておく（先に送って待っていた側が、あとで聞き直した時に返す）
-    sqDone(m, [a.id, op], now);   // 結果が決まった：すぐ次の相手を探せる（12/19）
-    await recordResult(st, "rd:" + m, result);
+    await after(() => RMD.set(m, result));   // 決まった結果をしばらく覚えておく（先に送って待っていた側が、あとで聞き直した時に返す）
+    await after(() => sqDone(m, [a.id, op], now));   // 結果が決まった：すぐ次の相手を探せる（12/19）
+    await recordResult(st, "rd:" + m, result, ranking);
     try { await st.delete("hs:" + m); } catch (e) {}   // サーバーが入れかわっても返せるように、ストレージにも残す
     await st.put("a:" + o.id, o); await st.put("a:" + a.id, a);
-    if (confirmed && (Xmas.active(now) || env.SS_TEST_NOW === "1")) {
-      await Xmas.rated(st, m, [win ? a.id : op], [win ? op : a.id], now, env);
-      if (!await reloadAccount()) return J({ err: "auth" }, 401);
-    }
-    if (both) await lunchRated(st, m, a.id, now, [win ? a.id : op, win ? op : a.id]);
-    return J({ ...view(a, now, CC), ...singlesResult(result, a.id), cap: !cs && pn >= PAIR_MAX ? 1 : 0, cs: cs ? 1 : 0 });
-  }
+    return async st => {
+      if (confirmed && (Xmas.active(now) || env.SS_TEST_NOW === "1")) {
+        await Xmas.rated(st, m, [win ? a.id : op], [win ? op : a.id], now, env);
+        if (!await reloadAccount()) return J({ err: "auth" }, 401);
+      }
+      if (both) await lunchRated(st, m, a.id, now, [win ? a.id : op, win ? op : a.id]);
+      return J({ ...view(a, now, CC), ...delta(result), ...singlesResult(result, a.id), cap: !cs && pn >= PAIR_MAX ? 1 : 0, cs: cs ? 1 : 0 });
+    };
+  });
   if (action === "lb" && b.k === "p") {
     const pl = (await st.get("lbp:" + seaN(now))) || {}, all = Object.entries(pl).sort((p, q) => q[1][0] - p[1][0]);
     const i = all.findIndex(x => x[0].split("+").includes(a.id)), off = Math.max(0, Math.min(all.length, b.off | 0));
     const pg = all.slice(off, off + 100), title = await titleIndex(st, pg.flatMap(([id]) => id.split("+")));
-    return J({ off, top: pg.map(([id, v]) => ({ title: title(id.split("+")[0]), title2: title(id.split("+")[1]), me: id.split("+").includes(a.id) ? 1 : 0, rt: v[0], nm: ngSafe(v[1] || ""), nm2: ngSafe(v[2] || ""), ch: profileChar(v[3]), ch2: profileChar(v[4]), w: v[5], l: v[6] })), my: i < 0 ? 0 : i + 1, n: all.length, band: [], ...view(a, now, CC) });
+    const hd = ranking && await Week.outfits(st, pg.flatMap(([id]) => id.split("+")), rankApi);
+    return J({ off, top: pg.map(([id, v]) => ({ ...(ranking && { hd: hd(id.split("+")[0]), hd2: hd(id.split("+")[1]) }), title: title(id.split("+")[0]), title2: title(id.split("+")[1]), me: id.split("+").includes(a.id) ? 1 : 0, rt: v[0], nm: ngSafe(v[1] || ""), nm2: ngSafe(v[2] || ""), ch: profileChar(v[3]), ch2: profileChar(v[4]), w: v[5], l: v[6] })), my: i < 0 ? 0 : i + 1, n: all.length, band: [], ...view(a, now, CC) });
   }
   if (action === "lb") {
     const lb = b.k === "d" ? (await st.get("lbd:" + seaN(now))) || {} : await lbGet(st, "lb:" + seaN(now));
@@ -4099,7 +4134,8 @@ await dropReq(a.clq, t.id);
     const off = Math.max(0, Math.min(all.length, b.off | 0));
     const pg = all.slice(off, off + 100), pks = await Promise.all(pg.map(([id]) => pkOf(st, id)));
     const title = await titleIndex(st, pg.map(([id]) => id));
-    return J({ off, top: pg.map(([id, v], n) => ({ title: title(id), me: id === a.id ? 1 : 0, rt: v[0], nm: ngSafe(v[1] || ""), ch: profileChar(v[2]), w: v[3], l: v[4], pk: pks[n] })), my: i < 0 ? 0 : i + 1, n: all.length, band: RBAND, ...view(a, now, CC) });
+    const hd = ranking && await Week.outfits(st, pg.map(([id]) => id), rankApi);
+    return J({ off, ...(ranking && { myGr: Week.grade(i + 1) }), top: pg.map(([id, v], n) => ({ ...(ranking && { hd: hd(id), gr: Week.grade(off + n + 1) }), title: title(id), me: id === a.id ? 1 : 0, rt: v[0], nm: ngSafe(v[1] || ""), ch: profileChar(v[2]), w: v[3], l: v[4], pk: pks[n] })), my: i < 0 ? 0 : i + 1, n: all.length, band: RBAND, ...view(a, now, CC) });
   }
   if (action === "bpc") {   // バトルパス：段のジェム・チケット・シューズ／ガットを受け取る（1段1回。有料の列はアップグレードしたシーズンだけ）。コインと経験値はゲーム側
     const t = b.t | 0, row = b.row === "p" ? "p" : "f", sn = seaN(now);
@@ -4234,6 +4270,8 @@ export async function refSettle(st, m, s, verdict, env, now = Math.floor(Date.no
       const after = a?.[rt] ?? RT0;
       result[id] = { m, d: after - before, rt: after, win: !!valid && winner, prot: protect };
       if (a && valid) {
+        if (env?.SS_RANK === "1" && !room.cs && !(host && id === L[1]) && !a.ban)
+          result[id].rkd = await Week.score(tx, a, dbl ? "d" : "s", before, winner ? L : W, winner, finish, rankClock(now));
         lb[id] = [after, a.nm || "", a.ch || "", a[rw] | 0, a[rl] | 0];
         await tx.put("a:" + id, a);
       }
@@ -4267,6 +4305,9 @@ export async function refSettle(st, m, s, verdict, env, now = Math.floor(Date.no
     if (dbl || record.end - record.t >= 10) await Xmas.rated(st, m, winners, losers, now, env);
     await lunchRated(st, m, ids[0], now, dbl ? undefined : [...winners, ...losers]);
   }
+  if (env?.SS_RANK !== "1" && record.result) {
+    for (const row of Object.values(record.result)) delete row.rkd;
+  }
   return record.result;
 }
 
@@ -4280,4 +4321,10 @@ async function pairRating(st, x, W, L, aw, tr, acc, now) {
       const pks = Object.keys(pl); if (pks.length > 900) pks.sort((p, q) => pl[q][0] - pl[p][0]).slice(800).forEach(k => delete pl[k]);
       await st.put(pk, pl);
     }
+}
+
+// 管理用。日本時間で今日を含む7日。空いていることを毎回確認できる時だけ読む。
+export function rankingSurvey(st, now, quiet) {
+  const days = Array.from({ length: 7 }, (_, i) => jstDay(now - i * 86400));
+  return Week.survey(options => slowList(st, options), quiet, seaN(now), days);
 }

@@ -79,7 +79,8 @@
   rt, line: {4,3,2,1},     // 自分のレート、部の線
   up,                      // この組で昇格する人数
   ps: [{pk, me, nm, ch, hd, title, p, d}],   // 順位の順。p＝点、d＝今日の0時からの順位の変化
-  last }                   // 前の週の結果。まだ見せていない時だけ {wk, lv, pos, n, to, why: "rate" | "top"}
+  last }                   // 前の週の結果。まだ見せていない時だけ {wk, lv, pos, n, to, why?: "rate" | "top"}
+  // ［仮］残留・シーズン切替では why を省略。残留は to = lv。
 ```
 
 ### `rkseen {k, wk}`
