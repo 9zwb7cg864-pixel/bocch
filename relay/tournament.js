@@ -16,11 +16,12 @@ const seat = (t, m) => [t.teams[m.a][0], t.teams[m.b][0], t.teams[m.a][1], t.tea
 const next = (t, k) => t.st === "live" ? round(t).find(m => m.win == null && members(t, m).includes(k)) : null;
 
 function settings(b, now, bad) {
-  const { cap, min = 2, t0, wait = 5, watch = 0, pz = 0, rtMax = 0, deadlines = [], bo = [] } = b;
+  const { cap, min = 2, t0, wait = 5, watch = 0, pz = 0, rtMin = 0, rtMax = 0, deadlines = [], bo = [] } = b;
   const n = clean(b.n), ds = clean(b.ds ?? ""), pw = b.pw ?? "";
   if (!n || [...n].length > 20 || [...ds].length > 200 || bad(n) || bad(ds)) return error("name");
   if (typeof pw !== "string" || (pw && !between([...pw].length, 4, 12))) return error("pw");
-  if (!between(cap, 4, 32) || !between(min, 2, cap) || !between(rtMax, 0, 1e9)) return error("cap");
+  if (!between(cap, 4, 32) || !between(min, 2, cap) ||
+      !between(rtMin, 0, 1e9) || !between(rtMax, 0, 1e9) || (rtMax && rtMin >= rtMax)) return error("cap");
   const rounds = Math.ceil(Math.log2(cap));
   if (!between(t0, now + 1, 253402300799) || !between(wait, 1, 10) || !between(watch, 0, rounds) ||
       !Array.isArray(deadlines) || (deadlines.length && deadlines.length !== rounds) ||
@@ -37,7 +38,7 @@ function settings(b, now, bad) {
     flags[k] = Number(v);
   }
   const th = between(b.th, 0, 7) ? b.th : 0;
-  return { n, ds, th, ...flags, cap, min, t0, wait, watch, pz, rtMax, deadlines, bo, split, pw: pw ? 1 : 0 };
+  return { n, ds, th, ...flags, cap, min, t0, wait, watch, pz, rtMin, rtMax, deadlines, bo, split, pw: pw ? 1 : 0 };
 }
 
 function enter(t, a, mate, deps, now) {
@@ -46,9 +47,13 @@ function enter(t, a, mate, deps, now) {
   const copy = { ...a };
   deps.season(copy, now);
   const rt = (t.sg ? copy.rt : copy.drt) || deps.base;
+  if (t.rtMin && rt < t.rtMin) return error("low");
   if (t.rtMax && rt > t.rtMax) return error("rate");
   const profile = deps.profile(a.p) || {};
-  const p = { k: ++t.seq, uid: a.id, nm: clean(a.nm || profile.name).slice(0, 12) || "NONAME", rt };
+  const ch = deps.profileChar(profile.ch?.eq);
+  const key = profile.cos?.eq?.[ch];
+  const cs = typeof key === "string" && key.startsWith(ch + "_") && deps.cosOf(a, now).includes(key) ? key : "";
+  const p = { k: ++t.seq, uid: a.id, ch, cs, nm: clean(a.nm || profile.name).slice(0, 12) || "NONAME", rt };
   if (count(t) >= t.cap) return error("full");
   if (!t.sg && t.pair) {
     if (!mate || mate === a.id || (!t.play && mate === t.owner)) return error("mate");
@@ -332,13 +337,32 @@ async function act(tx, t, action, b, a, owner, now, deps) {
 
 function summary(t) {
   const {id,n,sg,cap,st,t0,pw,rtMax,pz,off,host} = t;
-  return {id,n,th:t.th ?? 0,sg,cap,cnt:count(t),st,t0,pw,rtMax,pz,off,host};
+  const per = t.deadlines?.length ? Math.max(1, Math.round((t.deadlines[0] - t0) / 86400)) : 0;
+  return {id,n,th:t.th ?? 0,sg,cap,cnt:count(t),st,t0,per,pw,rtMin:t.rtMin ?? 0,rtMax,pz,off,host};
+}
+
+// 一覧の内容が変わる時だけ書く。準備の再送や片方だけの結果報告では書き直さない。
+const playing = t => t.matches.filter(m => m.room && m.win == null).slice(0, 16);
+const listState = t => ({ id:t.id, due:t.due, st:t.st, cnt:count(t), round:t.round,
+  games:playing(t).map(m => m.id).join(",") });
+
+function listing(t) {
+  const row = summary(t);
+  if (t.st !== "live") return row;
+  const players = new Map(t.players.map(p => [p.k, p]));
+  const team = i => t.teams[i].map(k => players.get(k));
+  const name = ps => ps.map(p => p.nm).join("・");
+  const pl = playing(t).map(m => {
+    const a = team(m.a), b = team(m.b);
+    return { id:m.id, a:name(a), b:name(b), ca:a[0].ch ?? "sausage", cb:b[0].ch ?? "sausage" };
+  });
+  return { ...row, round:t.round, rounds:Math.ceil(Math.log2(t.teams.length)), pl };
 }
 
 function view(t, uid) {
   const me = player(t,uid)?.k ?? null;
   const { ds,pair,min,seed,bo,third,fixed,deadlines,wait,watch,split,play,teams,ranks,changes } = t;
-  const players = t.players.map(({k,nm,rt,partner}) => ({k,nm,rt,partner}));
+  const players = t.players.map(({k,nm,rt,partner,ch="sausage",cs=""}) => ({k,nm,rt,partner,ch,cs}));
   const matches = t.matches.map(({room,ready,...m}) => ({
     ...m, ready:Object.keys(ready).map(Number), playing:room ? 1 : 0
   }));
@@ -349,8 +373,11 @@ function view(t, uid) {
 
 async function save(tx, t, old) {
   await tx.put("tn:" + t.id, t);
-  if (!active(t) || !old || old.st !== t.st || old.cnt !== count(t)) {
-    if (active(t)) await tx.put("tnList:" + t.id, summary(t));
+  const state = listState(t);
+  const changed = !active(t) || !old || old.st !== t.st || old.cnt !== state.cnt ||
+    old.round !== state.round || old.games !== state.games;
+  if (changed) {
+    if (active(t)) await tx.put("tnList:" + t.id, listing(t));
     else await tx.delete("tnList:" + t.id);
   }
   if (old && (!active(t) || old.due !== t.due)) await tx.delete(timer(old));
@@ -359,12 +386,68 @@ async function save(tx, t, old) {
     const alarm = await tx.getAlarm();
     if (!alarm || alarm > t.due * 1000) await tx.setAlarm(t.due * 1000);
   }
+  return changed;
+}
+
+// 検索語にかかわらず一覧を共有し、一覧の変更が確定した時点で破棄する。
+const listCache = new WeakMap();
+async function update(st, fn) {
+  let changed = false;
+  const result = await st.transaction(tx => fn(tx, async (t, old) => {
+    changed = await save(tx, t, old);
+  }));
+  if (changed) listCache.delete(st);
+  return result;
+}
+
+async function readList(st, now) {
+  const cached = listCache.get(st);
+  if (cached?.rows && now >= cached.at && now - cached.at < 3) return cached.rows;
+  const entry = { at:now, rows:loadList(st) };
+  listCache.set(st, entry);
+  try { return await entry.rows; }
+  catch (e) {
+    if (listCache.get(st) === entry) listCache.delete(st);
+    throw e;
+  }
+}
+
+async function loadList(st) {
+  const list = [...(await st.list({prefix:"tnList:"})).values()];
+  // 旧一覧には期限や部屋の情報がない。初回だけ本体から補い、1回の負荷を制限する。
+  const legacy = list.filter(x => x.per == null || (x.st === "live" && !x.pl)).slice(0, 8);
+  if (legacy.length) {
+    const restored = await st.transaction(async tx => {
+      const rows = [];
+      for (const x of legacy) {
+        const t = await tx.get("tn:" + x.id);
+        if (!t || !active(t)) continue;
+        const row = listing(t);
+        await tx.put("tnList:" + x.id, row);
+        rows.push(row);
+      }
+      return rows;
+    });
+    const byId = new Map(restored.map(x => [x.id, x]));
+    for (const x of legacy) Object.assign(x, byId.get(x.id));
+  }
+  for (const x of list) {
+    x.th ??= 0;
+    x.rtMin ??= 0;
+    x.per ??= 0;
+    if (x.st === "live") {
+      x.round ??= 1;
+      x.rounds ??= Math.ceil(Math.log2(Math.max(2, x.cnt)));
+      x.pl ??= [];
+    }
+  }
+  return list.sort((a,b) => b.off - a.off || a.t0 - b.t0);
 }
 
 // 1件ずつ取引を閉じ、同時刻に多数の大会があっても他の要求を通す。
 export async function tournamentAlarm(st, now, deps) {
   for (let i = 0; i < 32; i++) {
-    const more = await st.transaction(async tx => {
+    const more = await update(st, async (tx, persist) => {
       const [entry] = await tx.list({ prefix:"tnDue:", limit:1 });
       if (!entry) return false;
       const [key, id] = entry, due = Number(key.split(":")[1]);
@@ -372,9 +455,9 @@ export async function tournamentAlarm(st, now, deps) {
       const t = await tx.get("tn:" + id);
       if (!t || !active(t) || timer(t) !== key) await tx.delete(key);
       else {
-        const old = { ...summary(t), due };
+        const old = listState(t);
         await advance(tx, t, now, deps);
-        await save(tx, t, old);
+        await persist(t, old);
       }
       return true;
     });
@@ -394,8 +477,8 @@ export async function tournament(st, action, b, account, owner, now, deps) {
   }
   if (action === "tnls") {
     const q = clean(b.q).toLowerCase();
-    const list = [...(await st.list({prefix:"tnList:"})).values()].filter(x => x.n.toLowerCase().includes(q));
-    return { list:list.map(x => ({ th:0, ...x })).sort((a,b) => b.off - a.off || a.t0 - b.t0) };
+    const rows = await readList(st, now);
+    return { list:q ? rows.filter(x => x.n.toLowerCase().includes(q)) : rows };
   }
   const create = action === "tnmk";
   if (!create && (typeof id !== "string" || !/^[a-z0-9]{12}$/.test(id))) return error("id");
@@ -413,7 +496,7 @@ export async function tournament(st, action, b, account, owner, now, deps) {
       (!Number.isSafeInteger(bv) || bv < deps.minBv)) return error("ver");
   const tid = create ? deps.random(12) : id;
   const digest = b.pw && typeof b.pw === "string" ? await deps.hash(tid + ":" + b.pw) : undefined;
-  return st.transaction(async tx => {
+  return update(st, async (tx, persist) => {
     const a = account && await tx.get("a:" + account.id);
     if (account && (!deps.valid(a) || a.ban)) return error("auth");
     let mateId;
@@ -445,18 +528,18 @@ export async function tournament(st, action, b, account, owner, now, deps) {
       }
       await tx.put("a:" + a.id, a);
       if (t.held) await log(tx,t,now,{ kind:"hold", uid:a.id, amount:-t.held, gp:-t.gp, gy:-t.gy });
-      await save(tx,t);
+      await persist(t);
       return { id:tid };
     }
     const t = await tx.get("tn:" + id);
     if (!t) return error("id");
-    const old = { ...summary(t), due:t.due };
+    const old = listState(t);
     const due = active(t) && now >= t.due;
     if (due) await advance(tx,t,now,deps);
     const result = await act(tx,t,action,b,a,owner,now,{ ...deps, digest, mate:mateId, bv });
     if (due || (result && !result.err)) {
       if (t.st === "live") await advance(tx,t,now,deps);
-      await save(tx,t,old);
+      await persist(t,old);
     }
     return result ?? view(t, a.id);
   });

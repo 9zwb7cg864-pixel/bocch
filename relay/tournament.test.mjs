@@ -596,3 +596,131 @@ test("メール受取の途中に大会の入賞が確定しても両方を一�
   assert.equal((await a.call("mclaim",{mid:"gift"})).err,"done");
   assert.deepEqual(balance(a),[750,0,0]);
 });
+
+test("レートの下限と上限は種目別。境界値は参加可、主催者も同じ条件",async()=>{
+  const f=fixture(), h=await f.user(900);
+  for (const rtMin of [-1,1.5,"900",1200,1201])
+    assert.ok((await h.mk({rtMin,rtMax:1200})).err);
+  assert.equal((await h.mk({play:1,rtMin:1000,pz:100})).err,"low");
+  assert.equal(h.gem(),600);
+  for (const sg of [1,0]) {
+    const host=sg?h:await f.user();
+    const {id}=await host.mk({sg,rtMin:1000,rtMax:1200,pair:0});
+    for (const [rt,err] of [[999,"low"],[1201,"rate"],[1000],[1200]]) {
+      const u=sg?await f.user(rt,5,800):await f.user(800,5,rt);
+      assert.deepEqual(await u.join(id),err?{err}:{ok:1});
+    }
+    for (const row of [await host.get(id),(await host.call("tnls")).list.find(x=>x.id===id)])
+      assert.deepEqual([row.rtMin,row.rtMax],[1000,1200]);
+  }
+});
+
+test("各自方式の日数は最初の期限だけで四捨五入し、一斉方式は0",async()=>{
+  const f=fixture();
+  for (const [seconds,per] of [[0,0],[1,1],[129599,1],[129600,2],[259200,3]]) {
+    const h=await f.user(), t0=f.now+80000;
+    const {id}=await h.mk({t0,deadlines:seconds?[t0+seconds,t0+900000]:[]});
+    assert.equal((await h.get(id)).per,per);
+    assert.equal((await h.call("tnls")).list.find(x=>x.id===id).per,per);
+  }
+});
+
+function equip(u,ch,key,owned=[]) {
+  u.account().cos=owned;
+  u.account().p["ss-prof"]=JSON.stringify({fid:u.fid,lv:5,ch:{eq:ch},
+    cos:{eq:{[ch]:key},own:{[key]:1}},coin:1234});
+}
+
+test("申込時のキャラと所持衣装だけを公開し、他のプロフィール項目を含めない",async()=>{
+  const f=fixture(), h=await f.user(), {id}=await h.mk({cap:8});
+  for (const [ch,key,owned,expected] of [
+    ["frank","frank_king",["frank_king"],"frank_king"],
+    ["frank","frank_king",[],""],
+    ["frank","sausage_hero",["sausage_hero"],""],
+    ["unknown","unknown_hat",["unknown_hat"],""],
+    ["frank","frank_santa",[],"frank_santa"]
+  ]) {
+    const u=await f.user();
+    equip(u,ch,key,owned);
+    if (key==="frank_santa") Object.assign(u.account(),{bpu:1,bpc:{s:1,p:[50]}});
+    assert.equal((await u.join(id)).ok,1);
+    equip(u,"wiener","",[]);
+    const p=(await h.get(id)).players.at(-1);
+    assert.deepEqual(Object.keys(p).sort(),["ch","cs","k","nm","rt"]);
+    assert.deepEqual([p.ch,p.cs],[ch==="unknown"?"sausage":ch,expected]);
+  }
+});
+
+test("開催中の一覧は実際の回戦数と対戦中のペア名・先頭キャラだけを返す",async()=>{
+  const f=fixture(), h=await f.user(), {id}=await h.mk({sg:0,pair:1,cap:16,bo:[1,1,1,2]});
+  const a=await f.user(1500), b=await f.user(), c=await f.user(), d=await f.user();
+  equip(a,"frank","frank_king",["frank_king"]); equip(c,"chorizo","");
+  const list=async()=>(await h.call("tnls")).list;
+  assert.equal("pl" in (await list())[0],false);
+  for (const [u,v] of [[a,b],[b,a],[c,d],[d,c]]) assert.equal((await u.join(id,{mate:v.fid})).ok,1);
+  f.tick(60); await f.run();
+  const [row]=await list();
+  assert.deepEqual([row.round,row.rounds,row.pl],[1,1,[]]);
+  const m=await room(id,a,b,c,d);
+  const active=(await list())[0];
+  assert.deepEqual(active.pl,[{id:(await a.get(id)).next.id,a:"選手1・選手2",b:"選手3・選手4",ca:"frank",cb:"chorizo"}]);
+  assert.ok(!JSON.stringify(active).includes(m.code));
+  await a.res(id,m.gi,true);
+  assert.deepEqual((await list())[0].pl,active.pl);
+  await c.res(id,m.gi,false);
+  assert.deepEqual((await list())[0].pl,[]);
+  const second=await room(id,a,b,c,d);
+  assert.equal((await list())[0].pl.length,1);
+  await a.res(id,second.gi,true); await c.res(id,second.gi,false);
+  assert.deepEqual(await list(),[]);
+});
+
+test("16試合同時でも一覧は個別に読まず、検索と再取得で共有し、次の回戦に更新する",async()=>{
+  const f=fixture(), {h,id,ps}=await f.start({cap:32},32);
+  for (let i=0;i<12;i++) await (await f.user()).mk({n:"別の大会"});
+  const view=await h.get(id), games=[];
+  for (const m of view.matches) {
+    const [a,b]=[m.a,m.b].map(i=>ps[view.teams[i][0]-1]);
+    games.push([a,b,await room(id,a,b)]);
+  }
+  const before={...f.stats};
+  const list=async()=> (await h.call("tnls")).list.find(x=>x.id===id);
+  const [row,again]=await Promise.all([list(),list()]);
+  assert.deepEqual(again,row);
+  assert.deepEqual([row.round,row.rounds,row.pl.length],[1,5,16]);
+  assert.deepEqual(row.pl.map(m=>m.id),view.matches.map(m=>m.id));
+  assert.equal((await h.call("tnls",{q:"別の"})).list.length,12);
+  assert.deepEqual(await list(),row);
+  assert.deepEqual(f.stats,{...before,reads:before.reads+4,scans:before.scans+1});
+  for (const [a,b,m] of games) { await a.res(id,m.gi,true); await b.res(id,m.gi,false); }
+  const next=await list();
+  assert.deepEqual([next.round,next.rounds,next.pl],[2,5,[]]);
+});
+
+test("旧記録でも下限なし・標準キャラ・空の衣装と試合一覧で表示できる",async()=>{
+  const f=fixture(), {id,h,ps}=await f.start({},2);
+  await f.run();
+  const t=f.rows.get("tn:"+id), row=f.rows.get("tnList:"+id);
+  delete t.rtMin;
+  for (const p of t.players) { delete p.ch; delete p.cs; }
+  for (const k of ["rtMin","per","round","rounds","pl"]) delete row[k];
+  const v=await h.get(id);
+  assert.deepEqual([v.rtMin,v.per,v.players[0].ch,v.players[0].cs],[0,0,"sausage",""]);
+  const [old]=(await h.call("tnls")).list;
+  assert.deepEqual([old.rtMin,old.per,old.round,old.rounds,old.pl],[0,0,1,1,[]]);
+  await room(id,...ps);
+  assert.equal((await h.call("tnls")).list[0].pl[0].ca,"sausage");
+});
+
+test("旧一覧にない日数と対戦中の部屋は本体から一度だけ補う",async()=>{
+  const f=fixture(), {id,h,ps}=await f.start({deadlines:[f.now+172860,f.now+345660]},2);
+  await room(id,...ps);
+  const row=f.rows.get("tnList:"+id);
+  for (const k of ["per","round","rounds","pl"]) delete row[k];
+  const [restored]=(await h.call("tnls")).list;
+  assert.deepEqual([restored.per,restored.pl.length],[2,1]);
+  f.tick(4);
+  const before={...f.stats};
+  assert.deepEqual((await h.call("tnls")).list,[restored]);
+  assert.deepEqual(f.stats,{...before,reads:before.reads+1,scans:before.scans+1});
+});
