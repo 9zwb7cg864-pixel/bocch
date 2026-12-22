@@ -296,7 +296,7 @@ const FQ_MOVE_END = Date.parse("2026-12-25T00:00:00+09:00") / 1000;   // 分け�
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
 const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = await st.get("rd:" + m); } catch (e) {} } return dn || null; };   // 結果（rate）で決まった試合か（メモリ → ストレージ。rd: は消さないので古い試合も分かる）
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
-const SRV_VER = "12/22-gm3";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/22-rc1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -2646,6 +2646,24 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     c.nfx = { t: now, old: c.n }; c.n = n; c.nt = 0; c.pin = { nm: "運営", m: CL_FIX_MSG, t: now };   // リーダーはすぐ付け直せる。クランの画面の上に運営からの知らせを出す
     await st.put("cl:" + c.id, c); if (I[c.id]) { I[c.id][0] = n; await st.put("clidx", I); }
     return J({ ok: 1, n });
+  }
+  if (action === "orkc") {   // 持ち主（12/22）：今シーズンにランク戦をした人を、レート10ごとに数える（ランキングの部の線を決めるため）。見るだけ・何も書かない。数えた中身は人数だけで、名前や番号は入れない（next は続きを読むための目印）。{ start } から1000件ずつ。next が空になるまで呼び、足し合わせる
+    const denied = await ownerError(b.code); if (denied) return denied;
+    const sn = seaN(now), GM = [4, 9, 19, 49, 99, Infinity], one = () => ({ n: 0, act: 0, by: {}, byAct: {}, gm: GM.map(() => 0) }), o = { s: one(), d: one() };   // by＝全員、byAct＝直近7日に保存があった人、gm＝今シーズンの試合数（1〜4・5〜9・10〜19・20〜49・50〜99・100〜）
+    let start = String(b.start || ""), read = 0, more = 0;
+    for (let g = 0; g < 10; g++) {
+      const m = await slowList(st, { prefix: "a:", startAfter: start || undefined, limit: 100 }); if (!m.size) { more = 0; break; }
+      for (const [k, v] of m) { start = k; read++;
+        if (!v || v.rs !== sn || v.ban) continue;
+        for (const [K, rt, w, l] of [["s", v.rt, v.rw, v.rl], ["d", v.drt, v.drw, v.drl]]) {
+          const c = (w | 0) + (l | 0); if (!c) continue;
+          const x = o[K], q = Math.floor((+rt || RT0) / 10) * 10; x.n++; x.by[q] = (x.by[q] | 0) + 1; x.gm[GM.findIndex(y => c <= y)]++;
+          if (now - (v.pt | 0) < 7 * 86400) { x.act++; x.byAct[q] = (x.byAct[q] | 0) + 1; }
+        }
+      }
+      more = m.size === 100 ? 1 : 0; if (!more) break; await nap();
+    }
+    return J({ sea: sn, read, ...o, next: more ? start : "" });
   }
   if (action === "ocld") {   // 持ち主（12/21）：クランのリーダーを運営が付けかえる（まちがえて譲った時の戻し）。{ cid, fid（8けたのフレンド番号）, dry } dry なら見るだけ。前のリーダーは副リーダーにする
     const denied = await ownerError(b.code); if (denied) return denied;
