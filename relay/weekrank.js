@@ -1,11 +1,19 @@
-// ［仮］実測後に種目別に調整する。
-export const lines = {
-  s: { 4: 1050, 3: 1120, 2: 1200, 1: 1280 },
-  d: { 4: 1050, 3: 1120, 2: 1200, 1: 1280 }
-};
+// 部の線。人数を先に決め、今のレートの並びからその人数になる所に引く（2026-12-23 の集計：7日以内に遊んだ人）。
+// シーズンの変わり目に数え直し、from（始めるシーズン）を付けて下に足す。途中のシーズンの線は動かさない。
+const TABLE = [{
+  from: 1,
+  s: { 7: 940, 6: 980, 5: 1020, 4: 1080, 3: 1160, 2: 1280, 1: 1500 },
+  d: { 7: 970, 6: 990, 5: 1010, 4: 1020, 3: 1040, 2: 1080, 1: 1200 }
+}];
+export const LOWEST = 8;
+export const lines = (k, sea) => (TABLE.findLast(x => sea >= x.from) || TABLE[0])[k];
 const SIZE = 20, GAP = 150, OPEN = 5, DAILY = 10, SAME = 3, HISTORY = 12;
 const WIN = 3, LOSS = 1, LEFT = 0, TOP = 5, PER = 4;
-const division = (k, rt) => [1, 2, 3, 4].find(l => rt >= lines[k][l]) ?? 5;
+const division = (k, rt, sea) => {
+  const line = lines(k, sea);
+  for (let l = 1; l < LOWEST; l++) if (rt >= line[l]) return l;
+  return LOWEST;
+};
 const up = (lv, n) => lv === 1 ? 0 : Math.min(TOP, Math.floor(n / PER));
 const rate = (a, k) => a[k === "s" ? "rt" : "drt"] ?? 1000;
 export const grade = pos => pos > 0 ? ["S","A","B","C","D","E"][[20,60,150,300,600,1000].findIndex(n => pos <= n)] || "" : "";
@@ -42,7 +50,7 @@ async function state(tx, a, k, before, { sea, wk, today }) {
   const states = a.weekRank ||= {};
   let r = states[k];
   if (!r || r.sea !== sea || r.wk !== wk) {
-    const initial = division(k, before);
+    const initial = division(k, before, sea);
     const last = r?.no ? await close(tx, k, r, a.id, sea, initial) : r?.last;
     const lv = r?.sea === sea ? (last && r.no ? last.to : r.lv) : initial;
     r = states[k] = { wk, sea, lv, no: 0, go: 0, h: r?.h || [], last };
@@ -67,6 +75,16 @@ async function join(tx, k, r, id, rt, today) {
   await tx.put(name, index);
   g.rows.push({ id, p: 0, seq: ++g.serial, joined: today });
   return g;
+}
+
+// 部ごとの人数（組に入った人）。週の初めは少ないので、先週と今週の多い方を出す。
+async function people(tx, k, r) {
+  const levels = Array.from({ length: LOWEST }, (_, i) => i + 1);
+  const name = (wk, lv) => pool(k, { sea: r.sea, wk, lv });
+  const found = await tx.get(levels.flatMap(lv => [name(r.wk, lv), name(r.wk - 7, lv)]));
+  const size = x => x ? (x.serial - x.open.length) * SIZE + x.open.reduce((n, g) => n + g.n, 0) : 0;
+  return Object.fromEntries(levels.map(lv =>
+    [lv, Math.max(size(found.get(name(r.wk, lv))), size(found.get(name(r.wk - 7, lv))))]));
 }
 
 // レート変更前の値で初期所属を決め、変更後の値で昇格を判定する。
@@ -100,8 +118,8 @@ export async function score(tx, a, k, before, foes, win, finished, clock) {
     row.seq = ++g.serial;
   }
   await tx.put(key(k, r), g);
-  const goNew = division(k, rt) < (r.go || r.lv) ? 1 : 0;
-  if (goNew) r.go = division(k, rt);
+  const reached = division(k, rt, r.sea), goNew = reached < (r.go || r.lv) ? 1 : 0;
+  if (goNew) r.go = reached;
   if (r.h.at(-1)?.[0] === wk) r.h.pop();
   r.h.push([wk, rt]);
   if (r.h.length > HISTORY) r.h.shift();
@@ -158,7 +176,7 @@ export async function read(st, action, b, id, clock, api) {
       return { id: row.id, me: +(row.id === id), ...player(a, api), p: row.p, d: start < 0 ? 0 : start - i };
     });
     return { k, wk, end: (wk + 7) * 86400 - 32400, in: +!!no, lv, no, go, day, dayMax: DAILY,
-      rt, line: lines[k], up: up(lv, ps.length), ps, ...(last && { last }) };
+      rt, line: lines(k, r.sea), cnt: await people(tx, k, r), up: up(lv, ps.length), ps, ...(last && { last }) };
   });
   if (result.ps) result.ps = await Promise.all(result.ps.map(async ({ id, ...row }) => ({ ...row, pk: await api.pk(st, id) })));
   return result;
@@ -193,61 +211,4 @@ export async function outfits(st, ids, api) {
     for (const [key, a] of page) out.set(key.slice(2), outfit(a, api));
   }
   return id => out.get(id) || "0";
-}
-
-// 管理用の読み取り専用集計。公開 API には接続しない。日別の勝者→敗者の回数は
-// シングルスのみ。ダブルスの開始日時を決着日時の代用にはしない。
-const TARGET = [45, 70, 85, 95];
-function summary(ratings) {
-  const by50 = {}, line = {}, n = ratings.length;
-  ratings.sort((a, b) => a - b);
-  for (const rt of ratings) {
-    const low = Math.floor(rt / 50) * 50;
-    by50[low] = (by50[low] || 0) + 1;
-  }
-  // 同じレートは分けず、各境界の累積人数が目標に最も近くなる線を選ぶ。
-  if (n) for (const [i, pct] of TARGET.entries()) {
-    let best = 0;
-    for (let j = 1; j < n; j++) {
-      if (ratings[j] !== ratings[j - 1] && Math.abs(100*j - pct*n) < Math.abs(100*best - pct*n)) best = j;
-    }
-    line[4 - i] = ratings[best];
-  }
-  return { n, by50, line, seven: null };
-}
-
-export async function survey(list, quiet, sea, days) {
-  const singles = new Map(), doubles = [], counts = new Map();
-  async function scan(prefix, visit) {
-    let startAfter;
-    for (;;) {
-      if (!await quiet()) throw Error("集計を中断");
-      const rows = await list({ prefix, startAfter, limit: 25 });
-      for (const [key, value] of rows) {
-        startAfter = key;
-        visit(key, value);
-      }
-      if (rows.size < 25) break;
-      await new Promise(resolve => setTimeout(resolve, 250));
-    }
-  }
-  await scan("a:", (key, a) => {
-    if (a.rs !== sea) return;
-    if ((a.rw | 0) + (a.rl | 0)) singles.set(key.slice(2), rate(a, "s"));
-    if ((a.drw | 0) + (a.drl | 0)) doubles.push(rate(a, "d"));
-  });
-  for (const day of days) {
-    const prefix = "rw:" + day + ":";
-    await scan(prefix, (key, n) => {
-      for (const id of key.slice(prefix.length).split(">"))
-        if (singles.has(id)) counts.set(id, (counts.get(id) || 0) + n);
-    });
-  }
-  const s = summary([...singles.values()]), bins = [0, 0, 0, 0, 0, 0];
-  for (const id of singles.keys()) {
-    const n = counts.get(id) || 0;
-    bins[[0, 4, 9, 29, 69, Infinity].findIndex(max => n <= max)]++;
-  }
-  s.seven = { active: s.n - bins[0], bins };
-  return { s, d: summary(doubles) };
 }

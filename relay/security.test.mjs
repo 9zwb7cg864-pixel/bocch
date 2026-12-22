@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import { ssAcct } from "./ss_acct.js";
 import { checkPass, digest, reportImage } from "./security.js";
 
+const NOW = Date.parse("2026-12-20T12:00:00+09:00") / 1000;   // 期間限定の配布で結果が変わらないよう、時刻を固定する
+
 function fixture() {
   const rows = new Map();
   const st = {
@@ -20,7 +22,7 @@ function fixture() {
   const post = async (action, data, status = 200) => {
     const req = new Request("https://local.invalid/", { method: "POST", body: JSON.stringify(data) });
     const env = { OWNER_HASH: await digest("ss-owner:" + code) };
-    const res = await ssAcct({ ctx: { storage: st }, env }, req, {}, action, Math.floor(Date.now() / 1000));
+    const res = await ssAcct({ ctx: { storage: st }, env }, req, {}, action, NOW);
     assert.equal(res.status, status, action);
     return res.json();
   };

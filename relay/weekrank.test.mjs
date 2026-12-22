@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ssAcct, refSettle, rankingSurvey } from "./ss_acct.js";
-import { grade, score } from "./weekrank.js";
+import { ssAcct, refSettle } from "./ss_acct.js";
+import { grade, lines, score } from "./weekrank.js";
 
 const code = () => crypto.randomUUID().replaceAll("-", "").slice(0, 10);
 function fixture(t, enabled = true) {
@@ -52,7 +52,7 @@ function fixture(t, enabled = true) {
 }
 
 test("同時報告と再送、保護負け、初戦で線を越える。歩みには公開鍵だけを使う", async t => {
-  const f = fixture(t), a = await f.user(1049), b = await f.user(), m = code();
+  const f = fixture(t), a = await f.user(1079), b = await f.user(), m = code();
   b.read().t -= 86400;
   f.env.SS_TEST_NOW = "1";
   f.env.SS_TEST_PROTECT_FROM = f.now() - 60;
@@ -175,22 +175,23 @@ test("20人目と21人目、同点、5人昇格、飛び級の維持、遅れて
   assert.equal(r.ps[0].me, 1);
   const lone = (await us[20].rk()).no === r.no ? us[19] : us[20];
   assert.equal((await lone.rk()).up, 0);
-  assert.equal((await enter(f, a, true, 1210)).goNew, 1);
+  assert.equal((await enter(f, a, true, 1290)).goNew, 1);
   assert.equal((await enter(f, a, false, 1010)).go, 2);
-  assert.equal((await a.rk()).lv, 5);
+  assert.equal((await a.rk()).lv, 6);
+  assert.equal((await a.rk()).cnt[6], 21);
   f.tick(6.5 * 86400);
   const sixth = await us[5].rk();
-  assert.equal(sixth.lv, 5);
+  assert.equal(sixth.lv, 6);
   assert.equal(sixth.last.pos, 6);
-  assert.equal((await us[4].rk()).lv, 4);
+  assert.equal((await us[4].rk()).lv, 5);
   const next = await a.rk();
-  assert.deepEqual(next.last, { wk: r.wk, pos: 1, n: 20, lv: 5, to: 2, why: "rate" });
+  assert.deepEqual(next.last, { wk: r.wk, pos: 1, n: 20, lv: 6, to: 2, why: "rate" });
   assert.deepEqual(await a.rk(), next);
   await a.api("rkseen", { k: "s", wk: r.wk });
   assert.ok(!("last" in await a.rk()));
   f.tick(14 * 86400);
   assert.equal((await us[1].rk()).last.pos, 2);
-  assert.equal((await us[1].rk()).lv, 4);
+  assert.equal((await us[1].rk()).lv, 5);
 });
 
 test("少人数、停止・削除、0点、1部の上限と日付変更時の順位差", async t => {
@@ -206,11 +207,11 @@ test("少人数、停止・削除、0点、1部の上限と日付変更時の順
   assert.equal(r.ps.length, 4);
   assert.equal(r.up, 1);
   assert.equal((await us[3].api("rkw", { pk: r.ps[0].pk, k: "s" })).games, 0);
-  const top = await f.user(1300);
+  const top = await f.user(1500);
   await enter(f, top);
   assert.equal((await top.rk()).up, 0);
   f.tick(7 * 86400);
-  assert.equal((await us[2].rk()).lv, 5);
+  assert.equal((await us[2].rk()).lv, 6);
   assert.equal((await top.rk()).lv, 1);
   await enter(f, us[2]);
   await enter(f, us[3]);
@@ -231,7 +232,7 @@ test("シーズンをまたぐ週は途中で閉じ、半分に戻した後に�
   const before = await a.rk();
   assert.equal(before.in, 0);
   assert.equal(before.wk, r.wk + 14);
-  assert.equal(before.lv, [1,2,3,4].find(i => before.rt >= before.line[i]) ?? 5);
+  assert.equal(before.lv, [1,2,3,4,5,6,7].find(i => before.rt >= before.line[i]) ?? 8);
 });
 
 test("組の保存が失敗した時はレート・決着も戻し、再送時に一度だけ付ける", async t => {
@@ -251,25 +252,29 @@ test("組の保存が失敗した時はレート・決着も戻し、再送時�
   assert.equal((await send()).rkd.p, 1);
 });
 
-test("級の境界と、少量ずつ読み人数だけを出す集計", async () => {
+test("級の境界", () => {
   assert.deepEqual([0,1,20,21,60,61,150,151,300,301,600,601,1000,1001].map(grade),
     ["","S","S","A","A","B","B","C","C","D","D","E","E",""]);
-  const rows = new Map();
-  for (let i = 0; i < 100; i++) rows.set("a:" + i, { rs: 1, rw: 1, rt: 1000 + i, drl: +(i < 2), drt: 1100 });
-  rows.set("a:old", { rs: 0, rw: 1 });
-  rows.set("rw:2026-12-21:0>1", 4);
-  const st = { list: async ({ prefix, startAfter, limit }) => {
-    assert.ok(limit <= 25);
-    return new Map([...rows].filter(([k]) => k.startsWith(prefix) && (!startAfter || k > startAfter))
-      .sort(([a], [b]) => a < b ? -1 : 1).slice(0, limit));
-  } };
-  const now = Date.parse("2026-12-21T12:00:00+09:00") / 1000;
-  await assert.rejects(rankingSurvey(st, now, () => false), /中断/);
-  const { s, d } = await rankingSurvey(st, now, () => true);
-  assert.deepEqual(s, { n: 100, by50: { 1000: 50, 1050: 50 }, line: { 4: 1045, 3: 1070, 2: 1085, 1: 1095 },
-    seven: { active: 2, bins: [98, 2, 0, 0, 0, 0] } });
-  assert.equal(d.n, 2);
-  assert.equal(d.seven, null);
+});
+
+test("8つの部の線は種目別。負けていても下の部に置き、部の人数は先週と今週の多い方", async t => {
+  const f = fixture(t);
+  for (const [rt, lv] of [[939,8],[940,7],[979,7],[980,6],[1020,5],[1080,4],[1160,3],[1280,2],[1499,2],[1500,1]]) {
+    const r = await (await f.user(rt)).rk();
+    assert.equal(r.lv, lv, String(rt));
+    assert.equal(Object.keys(r.cnt).length, 8);
+  }
+  assert.notDeepEqual(lines("s", 1), lines("d", 1));
+  assert.deepEqual(lines("s", 99), lines("s", 1));
+  const us = [];
+  for (let i = 0; i < 23; i++) { us.push(await f.user()); await enter(f, us[i]); }
+  assert.equal((await us[0].rk()).cnt[6], 23);
+  assert.equal((await us[0].rk()).cnt[1], 0);
+  f.tick(7 * 86400);
+  await enter(f, us[22]);
+  assert.equal((await us[22].rk()).cnt[6], 23);
+  f.tick(7 * 86400);
+  assert.equal((await us[22].rk()).cnt[6], 1);
 });
 
 test("月曜をまたぐ試合は決着した週、木曜のシーズン替わりでは昇格を取り消す", async t => {
@@ -286,7 +291,7 @@ test("月曜をまたぐ試合は決着した週、木曜のシーズン替わ�
   assert.ok(!("rkd" in (await f.ref(a, b, m))[a.id]));
   f.env.SS_RANK = "1";
   f.tick((13 * 7 + 2) * 86400);
-  await enter(f, a, true, 1300);
+  await enter(f, a, true, 1500);
   const old = await a.rk();
   assert.equal(old.go, 1);
   a.read().rw = 1;
@@ -294,7 +299,7 @@ test("月曜をまたぐ試合は決着した週、木曜のシーズン替わ�
   const current = await a.rk();
   assert.equal(current.wk, old.wk);
   assert.equal(current.in, 0);
-  assert.equal(current.rt, 1150);
+  assert.equal(current.rt, 1250);
   assert.equal(current.lv, 3);
   assert.equal(current.go, 0);
   assert.equal(current.last.why, undefined);
@@ -302,10 +307,10 @@ test("月曜をまたぐ試合は決着した週、木曜のシーズン替わ�
 
 test("同じ部の空き組は平均が近い方を選び、空き組が5つなら離れていても入れる", async t => {
   const f = fixture(t);
-  for (const rt of [1300,1450,1600,1750,1900,2200,1455]) {
+  for (const rt of [1500,1650,1800,1950,2100,2400,1655]) {
     const a = await f.user(rt);
     await enter(f, a);
     const { no } = await a.rk();
-    assert.equal(no, rt === 2200 ? 5 : rt === 1455 ? 2 : 1 + (rt - 1300) / 150);
+    assert.equal(no, rt === 2400 ? 5 : rt === 1655 ? 2 : 1 + (rt - 1500) / 150);
   }
 });
