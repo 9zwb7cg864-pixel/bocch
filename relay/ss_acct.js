@@ -296,7 +296,7 @@ const FQ_MOVE_END = Date.parse("2026-12-25T00:00:00+09:00") / 1000;   // 分け�
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
 const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = await st.get("rd:" + m); } catch (e) {} } return dn || null; };   // 結果（rate）で決まった試合か（メモリ → ストレージ。rd: は消さないので古い試合も分かる）
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
-const SRV_VER = "12/22-gm2";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/22-gm3";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -2861,13 +2861,19 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const sys = [];
     for (const m of SYSM) { if (m.t > now || now - m.t >= 30 * 86400) continue; if (m.fids && !(fid && m.fids.includes(fid))) continue; if (m.lst) { const L = await sysmList(st, m, now); if (!L || !L.ids.includes(a.id)) continue; } sys.push(m); }
     const mine = mine0.concat(sys).sort((x, y) => x.t - y.t);
+    // 12/22：s_t1gem（お礼300ジェム）を同じフレンド番号の2つ目のアカウントでも受け取れていた分を、先に記録された1つを残して引く（1回だけ。0より下にはしない）
+    if (fid && a.mc && a.mc.s_t1gem && !a.mcdx) { const fk = "mcf2:s_t1gem", FM = (await st.get(fk)) || {};
+      if (!FM[fid]) { FM[fid] = a.id; await st.put(fk, FM); a.mcdx = 1; await st.put("a:" + a.id, a); }
+      else if (FM[fid] === a.id) { a.mcdx = 1; await st.put("a:" + a.id, a); }
+      else { const g0 = a.gem | 0; a.gem = Math.max(0, g0 - 300); paidClamp(a); a.mcdx = 2;
+        (a.adj = a.adj || []).push({ t: now, gem: a.gem - g0, why: "お礼300ジェムの2回目の受け取りを引く" }); a.adj = a.adj.slice(-20); await st.put("a:" + a.id, a); } }
     if (action === "mclaim") {
       const m = mine.find(x => x.id === String(b.mid || "")); if (!m || !m.g) return J({ err: "none" }, 404);
       a.mc = a.mc || {}; if (a.mc[m.id]) return J({ err: "done", ...view(a, now, CC) }, 409);
       // フレンド番号あてのメール（fids）は、同じ番号では1回だけ（同じ番号のアカウントが2つあっても2回受け取れない。12/22）
-      const fk = m.fids ? "mcf:" + m.id : "", FL = fk ? ((await st.get(fk)) || []) : null;
-      if (FL && FL.includes(fid)) { a.mc[m.id] = 1; await st.put("a:" + a.id, a); return J({ err: "done", ...view(a, now, CC) }, 409); }
-      if (FL) { FL.push(fid); await st.put(fk, FL); }
+      if (m.fids) { const fk = "mcf2:" + m.id, FM = (await st.get(fk)) || {};
+        if (FM[fid] && FM[fid] !== a.id) { a.mc[m.id] = 1; if (m.id === "s_t1gem") a.mcdx = 3; await st.put("a:" + a.id, a); return J({ err: "done", ...view(a, now, CC) }, 409); }
+        FM[fid] = a.id; await st.put(fk, FM); }
       a.mc[m.id] = 1; a.gem = (a.gem | 0) + m.g; await st.put("a:" + a.id, a);
       return J({ ok: 1, got: m.g, ...view(a, now, CC) });
     }
