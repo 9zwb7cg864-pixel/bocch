@@ -155,11 +155,17 @@ async function honor(tx, t, now, deps) {
   if (!seen.has(host)) await write(host, { played:false, official:!!t.off, place:0, host:true, entrants, cup:0 });
 }
 
+const badResult = b => typeof b.win !== "boolean" || !Array.isArray(b.pts) || b.pts.length !== 2 || b.pts.some(v => !between(v,0,99));
+
 // 決着のあとに届いた結果：勝ち負けは変えず、打った人の名簿にだけ足す（ダブルスは両チームの1人ずつで決着するため）。
 // 大会が終わったあとなら、その人の「初めて出た」と、人数が足りて付くようになった優勝の称号を渡す。
-async function lateResult(tx, t, p, gi, now, deps) {
-  const m = p && t.matches.find(m => members(t, m).includes(p.k) && [...m.games, ...(m.redo || [])].some(g => g.gi === gi));
+// 部屋は全員がコートに来た時だけ作るので、来ていない人の分は入らない。形・勝ち負け・時間も、ふつうの結果と同じように確かめる。
+async function lateResult(tx, t, p, b, now, deps) {
+  if (badResult(b)) return false;
+  const m = p && t.matches.find(m => members(t, m).includes(p.k) && [...m.games, ...(m.redo || [])].some(g => g.gi === b.gi));
   if (!m) return false;
+  const g = m.games.find(g => g.gi === b.gi), r = g || m.redo.find(g => g.gi === b.gi);
+  if (now - r.t > 1800 || g && t.teams[g.win].includes(p.k) !== b.win) return false;
   if ((t.on || []).includes(p.k)) return false;   // もう数えた人の送り直しは、今までどおり断る
   (t.on ||= []).push(p.k);
   if (t.st !== "done" || !deps.titles) return true;
@@ -362,7 +368,7 @@ function fix(t, b, now) {
 async function act(tx, t, action, b, a, owner, now, deps) {
   if (action === "tnget") return;
   if (action === "tnres" && Number.isInteger(b.gi) && (t.st === "live" || t.st === "done") &&
-      await lateResult(tx, t, player(t, a.id), b.gi, now, deps)) return ok;
+      await lateResult(tx, t, player(t, a.id), b, now, deps)) return ok;
   if (!active(t)) return error("closed");
   if (action === "tnstop") {
     if (!owner && a.id !== t.owner) return error("host");
@@ -423,8 +429,7 @@ async function act(tx, t, action, b, a, owner, now, deps) {
   if (action === "tnres") {
     const r = m.room;
     if (!r || r.gi !== b.gi) return error("game");
-    if (typeof b.win !== "boolean" || !Array.isArray(b.pts) || b.pts.length !== 2 ||
-        b.pts.some(v => !between(v,0,99))) return error("result");
+    if (badResult(b)) return error("result");
     if (!r.reports[p.k]) {
       r.reports[p.k] = { win: b.win, pts: b.pts };
       if (!r.first) { r.first = now; r.until = now + 20; }
