@@ -891,6 +891,6 @@ test("サーバーが止まって処理が遅れても、まとめて不戦敗�
   await f.run(); assert.equal((await h.get(id)).matches.length,2);
   f.tick(900); await f.run();                             // 呼び出しの途中で15分止まった
   const t=await h.get(id); assert.equal(t.st,"live"); assert.ok(t.matches.every(m=>m.win==null));
-  f.tick(200); await f.run().catch(()=>{}); f.tick(1); await f.run().catch(()=>{});
+  f.tick(61); await f.run();
   assert.ok((await h.get(id)).matches[0].win!=null);
 });
