@@ -23,7 +23,15 @@ async function fixture(count = 2) {
       return p;
     }
   };
+  // 1.0.6 のサーバー（12/21）：シングルスの試合の登録（rstart・rate）は組まれた2人（sqLast）だけ。本物の端末と同じく、組まれた記録を先に置く
+  const pairSeed = (id, op, m) => {
+    const p = rows.get("sqLast:" + id), q = rows.get("sqLast:" + op);
+    if (p && q && p.op === op && q.op === id && p.code === q.code) return;
+    const code = "t" + String(m || "x").slice(0, 10);
+    rows.set("sqLast:" + id, { code, cs: false, t: now, op }); rows.set("sqLast:" + op, { code, cs: false, t: now, op: id });
+  };
   const post = async (action, data, status = 200) => {
+    if ((action === "rstart" || (action === "rate" && !data?.solo)) && data?.id && data?.op && !rows.get("rf:" + data.m) && !rows.get("rm:" + data.m)) pairSeed(data.id, data.op, data.m);
     const req = new Request("https://local.invalid/", { method: "POST", body: JSON.stringify(data) });
     const res = await ssAcct({ ctx: { storage }, env: { SS_GO_EARLY: "1" } }, req, {}, action, now);
     const j = await res.json();
@@ -102,7 +110,7 @@ test("不正な点数・食い違い・期限切れ・試合の重複を除外�
   const broken = await start();
   await end(broken, 0, { sc: [6, 8], broken: true });
   await end(broken, 1, { sc: [8, 6], broken: true });
-  assert.equal((await a.state()).points, 4);
+  assert.equal((await a.state()).points, 6);   // back は相手の結果が間に合わなくても、a が次の試合を始めた時に a の分だけ数える（12/20）
 });
 
 test("10点ごとに1箱。端数と未開封分を保ち、5箱の獲得枠だけ日本時間0時に復活", async () => {
@@ -121,9 +129,18 @@ test("10点ごとに1箱。端数と未開封分を保ち、5箱の獲得枠だ�
   assert.equal((await b.state()).points, 1);
 });
 
+async function rankedPair(a, b) {
+  for (const u of [a, b]) {
+    await u.api("save", { p: profile(20, 5) });
+    await u.api("sq", { v: 2, bv: 1 });
+  }
+  assert.ok((await a.api("sq", { v: 2, bv: 1 })).m);
+}
+
 test("ランダムは両者の開始とレートの通常決着が必要。旧版の単独送信は従来通り", async () => {
   const { users: [a, b], start, end } = await fixture();
   const m = "matches12345";
+  await rankedPair(a, b);
   await a.api("rstart", { m, op: b.id });
   await b.api("rstart", { m, op: a.id });
   await start("rand", m);
@@ -138,13 +155,14 @@ test("ランダムは両者の開始とレートの通常決着が必要。旧�
   assert.equal((await end(m, 0)).added, 2);
   assert.equal((await end(m, 1)).added, 1);
   const solo = await a.api("rate", { m: "oldsingle123", solo: 1, win: true });
-  assert.ok(solo.d > 0);
+  assert.equal(solo.d, 0);   // 12/21（1.0.6）：単独報告ではレートを動かさない
   assert.equal((await a.state()).points, 2);
 });
 
 test("ランダムは相手が旧版（箱の開始・終了を送らない）でも、両方の結果がそろえば一度だけ加点", async () => {
   const { users: [a, b] } = await fixture();
   const m = "oldopp123456";
+  await rankedPair(a, b);
   await a.api("rstart", { m, op: b.id });
   await b.api("rstart", { m, op: a.id });
   const first = a.api("rate", { m, op: b.id, win: false });
@@ -156,11 +174,11 @@ test("ランダムは相手が旧版（箱の開始・終了を送らない）�
   await b.api("rate", { m, op: a.id, win: true }, 409).catch(() => {});
   assert.equal((await b.state()).points, 2);   // 送り直しで増えない
   const solo = await a.api("rate", { m: "oldsingle999", solo: 1, win: true });
-  assert.ok(solo.d > 0);
+  assert.equal(solo.d, 0);   // 12/21（1.0.6）：単独報告ではレートを動かさない
   assert.equal((await a.state()).points, 1);   // 片方だけの報告では付かない
 });
 
-test("ダブルスは席と両チームの勝敗を照合。片方の報告・途中抜けは無効", async () => {
+test("ダブルスは席と両チームの勝敗を照合。途中抜け・食い違いは無効、片方のチームの報告欠けは結果を送った人だけ数える", async () => {
   const { users, start, end, storage } = await fixture(4);
   const [a, b, c, d] = users.map(u => u.id);
   const code = "q23456789a";
@@ -178,7 +196,8 @@ test("ダブルスは席と両チームの勝敗を照合。片方の報告・�
     for (const i of [0, 1, 2]) await end(m, i);
     await end(m, 3, {}, 409);
   }
-  assert.deepEqual(await Promise.all(users.map(async u => (await u.state()).points)), [2, 1, 2, 1]);
+  // one（片方のチームのレート報告だけ）は、次の試合を始めた時に結果を送った人の分を数える。lv・bad は数えない
+  assert.deepEqual(await Promise.all(users.map(async u => (await u.state()).points)), [4, 2, 4, 2]);
 });
 
 test("抽選の境界、全報酬の残高と開封統計。連打・再送でも同じ番号だけ消費", async t => {
@@ -276,4 +295,94 @@ test("紫は旧版だけ虹で表示。新旧どちらから開けても記録�
     assert.equal((await storage.get("lunchGift:" + a.id + ":" + no)).color, "purple");
     assert.deepEqual((await storage.get("lunchStats")).all, { purple: no });
   }
+});
+
+test("12/20 相手の報告が欠けても、自分の結果を送って8秒たてば自分の分だけ数える。重ねて数えない", async () => {
+  const { users: [a, b], start, end, advance } = await fixture();
+  const m = await start();
+  assert.equal((await end(m, 0)).wait, 1);
+  advance(7);
+  assert.equal((await end(m, 0)).wait, 1);
+  advance(1);
+  assert.equal((await end(m, 0)).added, 2);
+  assert.equal((await end(m, 0)).added, 2);   // 再送で増えない
+  assert.equal((await a.state()).points, 2);
+  assert.equal((await b.state()).points, 0);
+  assert.equal((await end(m, 1)).added, 1);   // あとから相手の結果が届いたら、相手の分だけ
+  assert.equal((await a.state()).points, 2);
+  assert.equal((await b.state()).points, 1);
+  const n = await start();
+  await end(n, 1);
+  advance(8);
+  assert.equal((await end(n, 1)).added, 1);
+  await end(n, 0, { sc: [9, 11], win: false }, 409);   // 勝敗が食い違えば閉じる
+  assert.equal((await a.state()).points, 2);
+  assert.equal((await b.state()).points, 2);
+});
+
+test("12/20 相手が開始を登録していない・途中の点数がない試合は、待っても数えない", async () => {
+  const { users: [a, b], end, advance } = await fixture();
+  const { m } = await a.api("lunchStart", { mode: "friend", mask: 3, seat: 0 });
+  advance(8);
+  await a.api("lunchPlay", { m, seat: 0, sc: [2, 0] });
+  advance(40);
+  assert.equal((await end(m, 0)).wait, 1);
+  advance(20);
+  assert.equal((await end(m, 0)).wait, 1);
+  const { m: n } = await a.api("lunchStart", { mode: "friend", mask: 3, seat: 0 });
+  await b.api("lunchStart", { mode: "friend", mask: 3, m: n, seat: 1 });
+  advance(48);
+  await end(n, 0, {}, 409);
+  advance(20);
+  await end(n, 0, {}, 409);
+  assert.equal((await a.state()).points, 0);
+});
+
+test("12/20 ランダム：途中抜けで決まった試合・レートと逆の勝敗は数えない。レートの相手の記録があれば相手の開始が欠けても数える", async () => {
+  const { users: [a, b], start, end, advance, storage } = await fixture();
+  const m = "lenient12345";
+  await a.api("rstart", { m, op: b.id });
+  await b.api("rstart", { m, op: a.id });
+  await start("rand", m);
+  await end(m, 0);
+  await storage.put("rf:" + m, { ...(await storage.get("rf:" + m)), w: a.id, d: 10 });
+  advance(10);
+  assert.equal((await end(m, 0)).wait, 1);
+  assert.equal((await a.state()).points, 0);
+  const n = "lenient67890";
+  await a.api("rstart", { m: n, op: b.id });
+  await b.api("rstart", { m: n, op: a.id });
+  await start("rand", n);
+  await storage.put("rd:" + n, { t: 1e12, both: false, w: b.id, l: a.id });
+  await end(n, 0);
+  advance(10);
+  assert.equal((await end(n, 0)).wait, 1);
+  assert.equal((await a.state()).points, 0);
+  const o = "lenientabcde";
+  await a.api("rstart", { m: o, op: b.id });
+  await b.api("rstart", { m: o, op: a.id });
+  advance(10);
+  await a.api("lunchStart", { mode: "rand", mask: 3, m: o, seat: 0 });   // b の開始登録は落ちた
+  advance(8);
+  await a.api("lunchPlay", { m: o, seat: 0, sc: [2, 0] });
+  advance(40);
+  await end(o, 0);
+  advance(8);
+  assert.equal((await end(o, 0)).added, 2);
+  assert.equal((await b.state()).points, 0);
+  // あとでレートが両方そろっても a に重ねない
+  const first = a.api("rate", { m: o, op: b.id, win: true });
+  await new Promise(resolve => setTimeout(resolve, 30));
+  await b.api("rate", { m: o, op: a.id, win: false });
+  await first;
+  assert.equal((await a.state()).points, 2);
+  assert.equal((await b.state()).points, 1);
+});
+
+test("12/20 甘めに数えても1日5箱まで", async () => {
+  const { users: [a], start, end, advance } = await fixture();
+  for (let i = 0; i < 30; i++) { const m = await start(); await end(m, 0); advance(8); await end(m, 0); }
+  const s = await a.state();
+  assert.equal(s.today, 5);
+  assert.equal(s.count, 5);
 });

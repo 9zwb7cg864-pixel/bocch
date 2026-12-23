@@ -634,3 +634,26 @@ test("50段目を受け取っていない人・アップグレードしていな
     const a = await f.read(); assert.equal(JSON.parse(a.p["ss-prof"]).rk.own[100], undefined); assert.equal(a.rkLim, undefined);
   }
 });
+
+test("有償ジェム：買った分だけ有償に数え、使う時は無償から先に減らす。試しの買い物は数えない", async () => {
+  const f = await fixture();
+  await f.give("paid1", { pack: "p610" });
+  let a = await f.read();
+  assert.equal(a.gem, 60 + 320);   // はじめましての60（無償）＋買った320（有償）
+  assert.equal(a.gp, 320); assert.equal(a.gy, 610);
+  assert.equal((await f.api("me")).gp, 320);
+  await f.api("cosga", { n: 1, ch: "frank" });   // 40個使う → 無償の60から減る
+  a = await f.read(); assert.equal(a.gem, 340); assert.equal(a.gp, 320);
+  await f.api("cosga", { n: 1, ch: "frank" });   // さらに40個 → 無償は20しかないので、有償が20減る
+  a = await f.read(); assert.equal(a.gem, 300); assert.equal(a.gp, 300); assert.equal(a.gy, Math.round(610 * 300 / 320));
+  await f.give("sb1", { pack: "p120", sb: 1 });   // 試しの買い物
+  a = await f.read(); assert.equal(a.gem, 360); assert.equal(a.gp, 300);
+});
+
+test("有償ジェム：前からある残高は買った記録から出す（残っているジェムを有償から数える）", async () => {
+  const f = await fixture();
+  await f.update({ gem: 500, log: [{ t: now - 99, pack: "p610", yen: 610, live: true }, { t: now - 98, pack: "p120", yen: 120, live: true }, { t: now - 97, pack: "p120", yen: 120, sb: 1 }] });
+  assert.equal((await f.api("me")).gp, 380);
+  await f.update({ gem: 100 });
+  assert.equal((await f.api("me")).gp, 100);
+});
