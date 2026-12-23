@@ -3,7 +3,7 @@ import * as Week from "./weekrank.js";
 import { matchPattern, won } from "./referee.js";
 import {business, ingest} from "./business.js";
 import * as Titles from "./titles.js";
-import { titleIndex } from "./titles.js";
+import { titleIndex, grantTitle } from "./titles.js";
 import * as Xmas from "./xmas.js";
 export { ticketCount as costumeTenCount, consumeCostumeTen } from "./xmas.js";
 import { checkPass, cleanAdminData, reportImage, saveFields } from "./security.js";
