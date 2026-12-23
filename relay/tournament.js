@@ -149,9 +149,18 @@ function apply(a, L, deps) {
   }
   return n;
 }
+// 台帳の未反映分を反映する。控え（最近60件）より古い所が抜けていたら、口座に未解決の印を付け、運営の記録に残す。
+async function catchUp(tx, a, L, now, deps) {
+  const from = a.tng || 0, first = L.e.find(e => e.s > from), n = apply(a, L, deps), lost = first ? first.s - from - 1 : 0;
+  if (lost) {
+    a.tngap = (a.tngap || 0) + lost;
+    await tx.put("tnLog:" + String(now).padStart(12, "0") + ":gap:" + a.id, { kind:"gap", uid:a.id, t:now, missing:lost, from });
+  }
+  return n;
+}
 async function move(tx, a, t, now, kind, d, gp, gy, deps) {
   const key = "tnG:" + a.id, L = (await tx.get(key)) || { n:0, e:[] };
-  apply(a, L, deps);
+  await catchUp(tx, a, L, now, deps);
   (t[MOVED] ||= []).push(a.id);
   L.e.push({ s:++L.n, d, gp, gy, id:t.id, kind, t:now });
   if (L.e.length > KEEP) L.e = L.e.slice(-KEEP);
@@ -172,23 +181,32 @@ export async function tournamentSettle(st, id, always, now, depsOf) {
   return st.transaction(async tx => {
     const L = await tx.get("tnG:" + id), a = await tx.get("a:" + id);
     if (!a) return null;
-    const from = a.tng || 0;
-    if (!apply(a, L, deps)) return a;
+    if (!await catchUp(tx, a, L, now, deps)) return a;
     await tx.put("a:" + id, a);
-    // 控え（最近60件）より古い所から抜けていた時は、足りない分を黙って済ませず、運営の記録に残す。
-    const lost = Math.max(0, L.e[0].s - from - 1);
-    if (lost) await tx.put("tnLog:" + String(now).padStart(12, "0") + ":gap:" + id, { kind:"gap", uid:id, t:now, missing:lost, from });
     return a;
   });
 }
-// 口座を書く直前に呼ぶ。読んでから書くまでの間に大会のジェムが動いていたら、その分を足してから書く。
-export async function tournamentPut(st, a, now, depsOf) {
-  const at = touched.get(st)?.get(a.id);
-  if (!(at && now - at < TOUCH)) return st.put("a:" + a.id, a);
+// 大会のジェムが最近動いた口座か（この間は、読んだ時の姿を控えておき、書く直前に重ね合わせる）
+export const tournamentTouched = (st, id, now) => now - (touched.get(st)?.get(id) ?? -TOUCH) < TOUCH;
+// 口座を書く。base があれば、最新の口座を取引の中で読み直し、この処理で変わった所だけを重ねる
+// （読んでから書くまでの間に、大会の賞金・返却・メールの受け取りなどがあっても消さない）。
+export async function tournamentPut(st, a, base, now, depsOf) {
+  if (!base) return st.put("a:" + a.id, a);
   return st.transaction(async tx => {
-    const L = await tx.get("tnG:" + a.id);
-    if (L) apply(a, L, depsOf());
-    await tx.put("a:" + a.id, a);
+    const cur = await tx.get("a:" + a.id), L = await tx.get("tnG:" + a.id), deps = depsOf();
+    if (!cur) return;
+    const add = ["gem", "gp", "gy"].map(k => (a[k] || 0) - (base[k] || 0));
+    if (L) await catchUp(tx, cur, L, now, deps);
+    if (add[1] || add[2] || a.gp !== undefined) deps.paidInit(cur);
+    for (const k of new Set([...Object.keys(a), ...Object.keys(base)])) {
+      if (["gem", "gp", "gy", "tng", "tngap"].includes(k) || JSON.stringify(a[k]) === JSON.stringify(base[k])) continue;
+      if (a[k] === undefined) delete cur[k]; else cur[k] = a[k];
+    }
+    cur.gem = (cur.gem || 0) + add[0];
+    if (cur.gp !== undefined) { cur.gp = Math.max(0, cur.gp + add[1]); cur.gy = Math.max(0, cur.gy + add[2]); deps.paidClamp(cur); }
+    await tx.put("a:" + a.id, cur);
+    for (const k of Object.keys(a)) if (!(k in cur)) delete a[k];
+    Object.assign(a, cur);   // 返事に最新の姿を出す
   });
 }
 const mark = (st, t, now) => {
@@ -262,7 +280,7 @@ function endGame(m, winner, reason, now) {
     m.retry = gi;
     // やり直しの記録。負けた側がわざと食い違わせ続けても、大会が止まらないようにする。
     (m.redo ||= []).push({ gi, reports, t: now });
-    if (m.redo.length >= RETRY) { m.hold = 1; m.until = Math.max(m.until || 0, now + 180); }
+    if (m.redo.length >= RETRY) m.hold = 1;
   }
   delete m.room;
   m.ready = {};
@@ -320,6 +338,8 @@ async function judge(tx, t, m, now, deps) {
   retry();
 }
 
+// 主催者が決めるのを待つ期限：3分。各自方式は回戦の期限まで（最低3分）。
+const holdUntil = (t, now) => Math.max(now + 180, t.deadlines[t.round-1] || 0);
 async function advance(tx, t, now, deps) {
   if (t.st === "open") {
     if (now < t.t0) return;
@@ -344,13 +364,13 @@ async function advance(tx, t, now, deps) {
         const seen = m.room.first ? [] : Object.values(deps.beats.get(m.room.code) || {});
         // メモリの合図が無くても、保存した控えがあれば試合は始まっている（サーバーが入れ替わった直後）。合図がまた届くのを待つ。
         const kept = !m.room.first && !seen.length ? await tx.get("hs:" + m.room.code) : null;
-        if (kept && !m.room.re) { m.room.re = 1; m.room.until = now + 60; }
+        if (kept && Object.values(kept).some(x => now - x?.t <= 90) && now < m.room.at + 2400) m.room.until = now + 30;
         else if (!m.room.first && !seen.length && !kept) {
           // 部屋を渡したのに試合が始まらなかった（片方が閉じた・つながらなかった）。部屋を捨て、もう一度待つ。3回続いたら主催者に任せる。
           delete m.room;
           m.miss = (m.miss || 0) + 1;
           if (m.miss >= RETRY) m.hold = 1;
-          m.until = Math.max(m.until, now + (m.hold ? 180 : 30));
+          m.until = m.hold ? holdUntil(t, now) : Math.max(m.until, now + 30);
           for (const k of Object.keys(m.ready)) if (now - m.ready[k].t > HERE + 5) delete m.ready[k];
         } else if (seen.some(x => now - x.t <= 30) && now < m.room.at + 2400) m.room.until = now + 120;
         else await judge(tx, t, m, now, deps);
@@ -359,7 +379,7 @@ async function advance(tx, t, now, deps) {
       if (!m.called) {
         m.called = callTime;
         // 主催者が決める試合は3分（各自方式は回戦の期限まで）。処理が遅れて回戦が始まった時も、30分は打てるようにする。
-        m.until = m.hold ? Math.max(now + 180, deadline || 0) : deadline ? Math.max(deadline, now + Math.min(1800, deadline - (t.deadlines[t.round-2] ?? t.t0))) : callTime + t.wait * 60;
+        m.until = m.hold ? holdUntil(t, now) : deadline ? Math.max(deadline, now + Math.min(1800, deadline - (t.deadlines[t.round-2] ?? t.t0))) : callTime + t.wait * 60;
       }
       if (!m.room && now >= m.until) {
         // 今いる方、次に「待っていた時間が長い方」、どちらも同じなら組み合わせで上の方。
@@ -534,9 +554,12 @@ function view(t, uid, now) {
 
 async function remember(tx, uid, id, exp, now) {
   const key = "tnMine:" + uid, ids = (await tx.get(key)) || [];
-  const rest = ids.filter(x => x.id !== id), live = rest.filter(x => x.x > now);
+  const rest = ids.filter(x => x.id !== id);
+  // 数が増えたら、もう終わった大会を実際の状態で見分ける（予定より早く終わった・止まったもの）。
+  if (rest.length >= 20) for (const x of rest) if (x.x > now && !active((await tx.get("tn:" + x.id)) || {})) x.x = 0;
+  const live = rest.filter(x => x.x > now);
   // 終わっていない大会は残し、終わったものは新しい順に20件まで。
-  await tx.put(key, [{ id, x:exp }, ...rest.filter((x, i) => x.x > now || i - live.length < 20)].slice(0, 60));
+  await tx.put(key, [{ id, x:exp }, ...live, ...rest.filter(x => x.x <= now).slice(0, 20)]);
 }
 // これより後まで続くことのない時刻（一斉方式は開始から1日、各自方式は最後の期限の3日後）。
 const expiry = t => t.deadlines.length ? t.deadlines.at(-1) + 3 * 86400 : t.t0 + 86400;
@@ -682,8 +705,17 @@ export async function tournament(st, action, b, account, owner, now, deps) {
   if (action === "tnmine") {
     // 自分が出る・開いた大会（新しい順に20件）。ホームの呼び出しにも使う。
     // live:1 は、終わっていないものだけ（ホームが何度も読むので軽くする）。
-    const ids = ((await st.get("tnMine:" + account.id)) || []).filter(x => !b.live || x.x > now), list = [];
-    for (const t of await Promise.all(ids.map(x => st.get("tn:" + x.id)))) {
+    const all = (await st.get("tnMine:" + account.id)) || [], ids = all.filter(x => !b.live || x.x > now), list = [];
+    const found = await Promise.all(ids.map(x => st.get("tn:" + x.id)));
+    // 終わっていたものは印を付け、次からは読まない。
+    if (ids.some((x, i) => x.x > now && !active(found[i] || {}))) {
+      const ended = new Set(ids.filter((x, i) => !active(found[i] || {})).map(x => x.id));
+      await st.transaction(async tx => {
+        const key = "tnMine:" + account.id, cur = (await tx.get(key)) || [];
+        await tx.put(key, cur.map(x => ended.has(x.id) ? { ...x, x:0 } : x));
+      });
+    }
+    for (const t of found) {
       if (!t) continue;
       const me = player(t, account.id)?.k, m = active(t) ? next(t, me) : null;
       if (me == null && t.owner !== account.id) continue;
@@ -732,7 +764,7 @@ export async function tournament(st, action, b, account, owner, now, deps) {
         if (old && old.owner === a.id && !old.off && active(old)) return error("open");
       }
       const ledger = await tx.get("tnG:" + a.id);
-      if (ledger) apply(a, ledger, deps);
+      if (ledger) await catchUp(tx, a, ledger, now, deps);
       if ((a.gem || 0) < opts.pz) return error("gem");
       if (await tx.get("tn:" + tid)) return error("id");
       const t = { ...opts, id:tid, st:"open", owner:a.id, host:clean(deps.safe(a.nm || deps.profile(a.p)?.name || "")).slice(0,12) || "NONAME",

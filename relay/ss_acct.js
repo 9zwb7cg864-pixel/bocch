@@ -1,4 +1,4 @@
-import { tournament, tournamentAlarm, tournamentSettle, tournamentPut } from "./tournament.js";
+import { tournament, tournamentAlarm, tournamentSettle, tournamentPut, tournamentTouched } from "./tournament.js";
 import { matchPattern, won } from "./referee.js";
 import {business, ingest} from "./business.js";
 import { titleIndex } from "./titles.js";
@@ -2777,18 +2777,21 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   const accountKey = "a:" + String((tn && b.aid) || b.id || "").slice(0, 20);
   let a = await st.get(accountKey);
   // 外部の返事を待つ間に購入・連携解除・削除があり得る。保存前に本人確認もやり直す。
-  const reloadAccount = async () => { a = await st.get(accountKey); return signedIn(a, hh); };
+  let base0 = null;   // 書く時に、この処理で変わった所だけを重ねるための控え（口座を読み直したら取り直す）
+  const keepBase = () => { base0 = a && tournamentTouched(st, a.id, now) ? structuredClone(a) : null; };
+  const reloadAccount = async () => { a = await st.get(accountKey); keepBase(); return signedIn(a, hh); };
   // 旧アプリの adel は auth を削除成功として扱う。アカウントがない場合も端末のデータを残す。
   if (!signedIn(a, hh)) { await new Promise(r => setTimeout(r, 300)); return J({ err: action === "adel" ? "verify" : "auth" }, 401); }
   // 大会の賞金・預かりは台帳が正。ほかの処理の古い上書きで食い違っていたら、使う前にそろえる。
   { const fixed = await tournamentSettle(st, a.id, action === "me" || action === "tnmine", now, tnDeps); if (fixed) { a = fixed; if (!signedIn(a, hh)) return J({ err: "auth" }, 401); } }
+  keepBase();
   if (tn) {
     if (a.ban) return J({ err: "ban" }, 403);
     const result = await tournament(st, action, b, a, official, now, { ...tnDeps(), minBv, valid: x => signedIn(x, hh) });
     return J(result, result.err ? 409 : 200);
   }
   if (a.ban && BAN_NO.has(action)) return J({ err: "ban" }, 403);   // 停止したアカウント（持ち主の oban）：保存・ランダム対戦のレート・ごほうびの受け取り・ガチャを受け付けない（読み込み・購入・アカウント削除はできる）
-  const put = async () => { await tournamentPut(st, a, now, tnDeps); return J(view(a, now, CC)); };
+  const put = async () => { await tournamentPut(st, a, base0, now, tnDeps); keepBase(); return J(view(a, now, CC)); };
   const day = jstDay(now);
 
   if (now < GO_1219 && app && (b.av | 0) >= 7 && (action === "me" || action === "lunch")) {   // 審査用：12/19 より前にアプリ1.0.4で開いた人に、ランチボックスを1つだけ渡す（相手も1.0.4でないと箱がたまらないため。公開は 12/19 以降なので、審査する人だけ）
@@ -2898,6 +2901,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       return current;
     });
     if (!a) return J({ err: "auth" }, 401);
+    keepBase();
   }
   // 12/18：パスの50段目をサーバーで受け取ったのに、端末で足す限定ラケットが写しに無い人がいた（端末側の受け取りが途中で止まった）。
   // サーバーが写し（ss-prof）に限定ラケットを足し、次に開いた時に端末に読み込ませる。シーズンごとに1回だけ
@@ -2927,6 +2931,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
         return current;
       });
       if (!a) return J({ err: "auth" }, 401);
+      keepBase();
     }
     const cr = a.cwr, cg = await cwClaim(st, a, now); if (a.cwr !== cr) await st.put("a:" + a.id, a);
     const v = view(a, now, CC), c = CUR[CC]; v.lunch = lunchView(await st.get("lunch:" + a.id), now); if (cg) v.cwg = cg;
@@ -3664,7 +3669,7 @@ await dropReq(a.clq, t.id);
       const w = x.rp[x.A[0]];
       if (w == null || !x.A.every(i => x.rp[i] === w) || !x.B.every(i => x.rp[i] === 1 - w)) return;
       await Xmas.rated(st, rk, w ? x.A : x.B, w ? x.B : x.A, now, env);
-      a = await st.get(accountKey) || a;
+      a = await st.get(accountKey) || a; keepBase();
     };
     if (x.done) {
       await st.put("a:" + a.id, a);
