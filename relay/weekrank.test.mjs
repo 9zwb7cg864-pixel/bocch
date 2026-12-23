@@ -314,3 +314,31 @@ test("同じ部の空き組は平均が近い方を選び、空き組が5つな�
     assert.equal(no, rt === 2400 ? 5 : rt === 1655 ? 2 : 1 + (rt - 1500) / 150);
   }
 });
+
+test("降格は下位5人のうち線に届いていない人だけ。昇格決定・不参加・8部は下がらない", async t => {
+  const f = fixture(t), us = [];
+  // 4部（1080〜）の20人。後から入った人ほど下位
+  for (let i = 0; i < 20; i++) { us.push(await f.user(1100)); await enter(f, us[i], i < 12, 1100); }
+  const idle = await f.user(1100);
+  await idle.rk();
+  await enter(f, us[19], false, 1079, false);
+  await enter(f, us[18], false, 1080, false);
+  await enter(f, us[17], false, 1160, false);
+  await enter(f, us[17], false, 1060, false);
+  await enter(f, us[5], false, 1050, false);
+  const before = await us[19].rk();
+  assert.equal(before.lv, 4);
+  assert.equal(before.down, 5);
+  f.tick(7 * 86400);
+  const last = await Promise.all(us.map(u => u.rk()));
+  assert.deepEqual([last[19].lv, last[19].last.why, last[19].last.to], [5, "low", 5]);
+  assert.equal(last[18].lv, 4);
+  assert.deepEqual([last[17].lv, last[17].last.why], [3, "rate"]);
+  assert.equal(last[5].lv, 4);
+  assert.equal((await idle.rk()).lv, 4);
+  const low = [];
+  for (let i = 0; i < 4; i++) { low.push(await f.user(900)); await enter(f, low[i], false, 880); }
+  assert.equal((await low[3].rk()).down, 0);
+  f.tick(7 * 86400);
+  assert.equal((await low[3].rk()).lv, 8);
+});

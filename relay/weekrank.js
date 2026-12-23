@@ -15,6 +15,7 @@ const division = (k, rt, sea) => {
   return LOWEST;
 };
 const up = (lv, n) => lv === 1 ? 0 : Math.min(TOP, Math.floor(n / PER));
+const down = (lv, n) => lv === LOWEST ? 0 : Math.min(TOP, Math.floor(n / PER));
 const rate = (a, k) => a[k === "s" ? "rt" : "drt"] ?? 1000;
 export const grade = pos => pos > 0 ? ["S","A","B","C","D","E"][[20,60,150,300,600,1000].findIndex(n => pos <= n)] || "" : "";
 const pool = (k, r) => ["week", k, r.sea, r.wk, r.lv].join(":");
@@ -41,8 +42,11 @@ async function close(tx, k, r, id, sea, initial) {
   const n = g.final.length, pos = g.final.indexOf(id) + 1;
   if (!pos) return;
   const top = pos <= up(r.lv, n) && g.rows.find(x => x.id === id).p > 0;
-  const why = sea !== r.sea ? undefined : r.go ? "rate" : top ? "top" : undefined;
-  const to = sea !== r.sea ? initial : r.go || (top ? r.lv - 1 : r.lv);
+  // 下位に入り、その週の最後のレートも今の部の線に届いていない人だけ1つ下へ。
+  const end = r.h.findLast(x => x[0] === r.wk)?.[1];
+  const low = pos > n - down(r.lv, n) && end < lines(k, r.sea)[r.lv];
+  const why = sea !== r.sea ? undefined : r.go ? "rate" : top ? "top" : low ? "low" : undefined;
+  const to = sea !== r.sea ? initial : r.go || (top ? r.lv - 1 : low ? r.lv + 1 : r.lv);
   return { wk: r.wk, lv: r.lv, pos, n, to, ...(why && { why }) };
 }
 
@@ -176,7 +180,7 @@ export async function read(st, action, b, id, clock, api) {
       return { id: row.id, me: +(row.id === id), ...player(a, api), p: row.p, d: start < 0 ? 0 : start - i };
     });
     return { k, wk, end: (wk + 7) * 86400 - 32400, in: +!!no, lv, no, go, day, dayMax: DAILY,
-      rt, line: lines(k, r.sea), cnt: await people(tx, k, r), up: up(lv, ps.length), ps, ...(last && { last }) };
+      rt, line: lines(k, r.sea), cnt: await people(tx, k, r), up: up(lv, ps.length), down: down(lv, ps.length), ps, ...(last && { last }) };
   });
   if (result.ps) result.ps = await Promise.all(result.ps.map(async ({ id, ...row }) => ({ ...row, pk: await api.pk(st, id) })));
   return result;
