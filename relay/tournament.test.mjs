@@ -1012,12 +1012,33 @@ test("見送る時の返事は busy（503）で、口座は変わらない",asyn
   f.storage.get=async k=>{ const v=await orig(k); if (k==="a:"+h.id && ++hit===3) { f.storage.get=orig; f.rows.get("a:"+h.id).gem+=7; } return v; };
   const r=await h.call("mission"); f.storage.get=orig; assert.equal(r.err,"busy"); assert.equal(h.gem(),507);
 });
-test("クランの報酬など、ジェムも動く書き込みが重なった時も、500 ではなく busy を返す",async()=>{
+test("クランの報酬と別のジェムの動きが重なっても、両方が1回ずつ残る",async()=>{
   const f=fixture(), h=await f.user(); await h.mk({pz:100});
-  const wk=1; h.account().cww={wk:-9,n:1,cid:"c"}; f.rows.set("cwp:-9",{c:["d"]});
+  h.account().cww={wk:-9,n:1,cid:"c"}; f.rows.set("cwp:-9",{c:["d"]});
   const orig=f.storage.get; let done=0;
   f.storage.get=async k=>{ const v=await orig(k); if (k==="cwp:-9" && !done++) f.rows.get("a:"+h.id).gem+=5; return v; };
   const r=await h.call("me"); f.storage.get=orig;
-  assert.equal(r.err,"busy"); assert.equal(h.gem(),505);
-  assert.ok(!(await h.call("me")).err); assert.equal(h.gem(),515);
+  assert.ok(!r.err); assert.equal(h.gem(),515); await h.call("me"); assert.equal(h.gem(),515);
+});
+test("ランク戦の結果とミッションが重なっても、2人のレートは両方動く",async()=>{
+  const f=fixture(), a=await f.user(1000), b=await f.user(1000), {id}=await a.mk({pz:100});
+  a.account().cww={wk:-9,n:1,cid:"c"}; f.rows.set("cwp:-9",{c:["d"]});
+  const m="abcdefghjkmn"; await a.call("rstart",{m,op:b.id,q:1}); await b.call("rstart",{m,op:a.id,q:1});
+  for (const u of [a,b]) await u.call("rhb",{m,s:u===a?[11,5]:[5,11],fin:1});
+  await b.call("rate",{m,op:a.id,win:false,nm:"b"});
+  const orig=f.storage.get; let hit=0, inj=0;
+  f.storage.get=async k=>{ const v=await orig(k); if (k==="a:"+b.id && !hit++ ) { f.storage.get=orig; await a.call("mission"); inj=1; } return v; };
+  const r=await a.call("rate",{m,op:b.id,win:true,nm:"a"}); f.storage.get=orig;
+  assert.ok(!r.err,JSON.stringify(r).slice(0,80));
+  const [x,y]=[a.account().rt,b.account().rt]; assert.equal(inj,1);
+  assert.equal(x-1000,1000-y,x+" "+y); assert.ok(x>1000);
+  assert.ok(a.account().mDay);
+});
+test("クランを作れなかった時は、前の加入申請もそのまま",async()=>{
+  const f=fixture(), h=await f.user(), o=await f.user(); await h.mk({pz:100});
+  h.account().clq="oldclan1"; f.rows.set("cl:oldclan1",{id:"oldclan1",n:"前のクラン",mem:[{id:o.id,r:2}],req:[{id:h.id}],jm:1});
+  const orig=f.storage.get; let hit=0;
+  f.storage.get=async k=>{ const v=await orig(k); if (k==="clidx" && !hit++) f.rows.get("a:"+h.id).gem-=40; return v; };
+  const r=await h.call("cl_new",{name:"あたらしい",nm:"x",fid:h.fid}); f.storage.get=orig;
+  assert.ok(hit,JSON.stringify(r).slice(0,90)); { assert.equal(r.err,"busy",JSON.stringify(r).slice(0,90)); assert.equal(f.rows.get("cl:oldclan1").req.length,1); assert.equal(h.gem(),460); }
 });

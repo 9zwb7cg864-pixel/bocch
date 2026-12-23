@@ -199,6 +199,13 @@ export async function tournamentPut(st, a, base, now) {
     return true;
   });
 }
+// 台帳の未反映分を足してから書く（取引の中で使う）。
+export async function tournamentMerge(tx, a, now, depsOf) {
+  const x = structuredClone(a), L = await tx.get("tnG:" + a.id);
+  if (L) await catchUp(tx, x, L, now, depsOf());
+  await tx.put("a:" + a.id, x);
+  return x;
+}
 const mark = (st, t, now) => {
   const m = touched.get(st) || new Map();
   touched.set(st, m);

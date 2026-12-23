@@ -1,4 +1,4 @@
-import { tournament, tournamentAlarm, tournamentSettle, tournamentPut, tournamentTouched } from "./tournament.js";
+import { tournament, tournamentAlarm, tournamentSettle, tournamentPut, tournamentTouched, tournamentMerge } from "./tournament.js";
 import { matchPattern, won } from "./referee.js";
 import {business, ingest} from "./business.js";
 import { titleIndex } from "./titles.js";
@@ -2780,22 +2780,27 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   let base0 = null;   // 書く時に、ほかの処理が先に書いていないかを比べるための控え（口座を読み直した時・書いた時に取り直す）
   const keepBase = () => { base0 = a && tournamentTouched(st, a.id, now) ? JSON.stringify(a) : null; };
   const writeA = async () => { const y = await tournamentPut(st, a, base0, now); if (y) keepBase(); return y; };   // ほかの処理が先に書いていたら、書かずに false
-  // 口座を書く入口（ジェムの買い物・報酬は put／writeA）。ほかの処理が先に書いていた時：
-  // ジェムを動かす処理なら書かずに busy。名前や印だけなら、変えた項目だけを最新の口座に写す（買い物や報酬の記録を巻き戻さない）。
-  const putA = async () => {
+  // 口座を書く入口（ジェムの買い物・報酬は put／writeA）。ほかの処理が先に書いていた時は、この処理で変えた項目だけを最新の口座に写す。
+  // 勝敗のように、相手の口座や記録を一緒に書く処理があるので、ここでは見送らない（片方だけ変わるのを防ぐ）。
+  // ここで動くジェムは、クランの報酬（cwr が受取済みの印）と投票のお礼（v2g）だけ。先に受け取られていたら足さない。strict＝支払いなど、見送ってよい処理。
+  const putA = async strict => {
     if (await writeA()) return;
-    const old = base0 && JSON.parse(base0);
-    if (!old || ["gem", "gp", "gy"].some(k => (a[k] || 0) !== (old[k] || 0))) throw Object.assign(new Error("busy"), { busy: 1, res: J({ err: "busy" }, 503) });
-    const keys = [...new Set([...Object.keys(a), ...Object.keys(old)])].filter(k => k !== "tng" && k !== "tngap" && JSON.stringify(a[k]) !== JSON.stringify(old[k])), mine = a;
+    if (strict) throw Object.assign(new Error("busy"), { busy: 1, res: J({ err: "busy" }, 503) });
+    const old = base0 ? JSON.parse(base0) : null, mine = JSON.parse(JSON.stringify(a));
     const next = await st.transaction(async tx => {
       const cur = await tx.get(accountKey);
       if (!signedIn(cur, hh)) return null;
-      for (const k of keys) if (mine[k] === undefined) delete cur[k]; else cur[k] = mine[k];
+      if (!old) return tournamentMerge(tx, mine, now, tnDeps);   // 読んだ後に初めて大会のジェムが動いた：台帳の分を足して書く
+      for (const k of new Set([...Object.keys(mine), ...Object.keys(old)])) {
+        if (["gem", "gp", "gy", "tng", "tngap"].includes(k) || JSON.stringify(mine[k]) === JSON.stringify(old[k])) continue;
+        if ((k === "cwr" || k === "v2g") && mine[k] !== cur[k]) { cur.gem = (cur.gem | 0) + Math.max(0, (mine.gem | 0) - (old.gem | 0)); }
+        if (mine[k] === undefined) delete cur[k]; else cur[k] = mine[k];
+      }
       await tx.put(accountKey, cur);
       return cur;
     });
-    if (!next) throw Object.assign(new Error("busy"), { busy: 1, res: J({ err: "busy" }, 503) });
-    a = next; keepBase();
+    if (next) a = next;
+    keepBase();
   };
   const reloadAccount = async () => { a = await st.get(accountKey); keepBase(); return signedIn(a, hh); };
   // 旧アプリの adel は auth を削除成功として扱う。アカウントがない場合も端末のデータを残す。
@@ -2953,7 +2958,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     }
     const cr = a.cwr, cg = await cwClaim(st, a, now); if (a.cwr !== cr) await putA();
     const v = view(a, now, CC), c = CUR[CC]; v.lunch = lunchView(await st.get("lunch:" + a.id), now); if (cg) v.cwg = cg;
-    if (b.nm != null && !ngBad(String(b.nm)) && await pnReg(st, a, String(b.nm).replace(/[<>&"'\n\r]/g, "").slice(0, 12), b.fid)) await putA();
+    if (b.nm != null && !ngBad(String(b.nm)) && await pnReg(st, a, String(b.nm).replace(/[<>&"'\n\r]/g, "").slice(0, 12), b.fid)) { await putA(); const w = view(a, now, CC); for (const k of ["gem", "gp", "gy"]) if (k in w) v[k] = w[k]; }
     { const f = String(b.fid || "").replace(/\D/g, "").slice(0, 8); if (f.length === 8) { const L = ((await st.get("cli:" + f)) || []).filter(x => now - x.t < 7 * 86400); if (L.length) v.cli = L.length; } }
     if (c && CC !== "JP") { const r = await fxGet(st, now); if (r && r[c]) v.fx = { c, r: r[c] }; }
     { const t = await st.get("rht:" + a.id); if (t && now - t < 30 * 86400) v.rht = t; }   // 預けたバトル履歴があれば、その時刻（ほかの端末が受け取る合図）
@@ -3402,8 +3407,8 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       const m = mk(); m.r = 2;
       const ds = cs(b.ds, 100); if (ngBad(ds)) return J({ err: "ds" }, 400);
       c = { id, n, em: emOk(b.em), jm: Math.abs(b.jm | 0) % 3, ds, ic: rnd(6, CODE_A), mem: [m], req: [], t: now };
-await dropReq(a.clq);
-      a.gem -= COST; paidClamp(a); a.cl = id; delete a.clq; await putA(); await saveC(c);
+const oldReq = a.clq;
+      a.gem -= COST; paidClamp(a); a.cl = id; delete a.clq; await putA(1); await dropReq(oldReq); await saveC(c);   // 支払いが決まってから、前の申請を消してクランを作る
       return J({ gem: a.gem | 0, clan: { id: c.id, n: c.n, em: c.em, jm: c.jm, rs: c.rs, ds: c.ds, ic: c.ic, r: 2, mem: [{ k: m.k, nm, r: 2, rt: m.rt, ch, fid: myFid, me: 1, on: "on" }], req: [] } });
     }
     if (action === "cl_join") {
@@ -3950,34 +3955,18 @@ await dropReq(a.clq, t.id);
     a = r.a; return J({ ...view(a, now, CC), got: r.got });
   }
   if (action === "xclaim") {
-    if (a.xg) return J({ err: "done", ...view(a, now, CC) }, 409);
-    if ((a.chars || []).includes("frank")) return J({ err: "have", ...view(a, now, CC) }, 409);
-    const m = String(b.url || "").trim().match(/^https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/([A-Za-z0-9_]{1,15})\/status(?:es)?\/(\d{1,25})/);
-    if (!m) return J({ err: "url" }, 400);
-    const sid = m[2], sk = "xs:" + sid;
-    if (await st.get(sk)) return J({ err: "used" }, 409);
-    const tk = "xt:" + a.id, tr = (await st.get(tk)) || { n: 0, t: now };
-    if (now - tr.t > 3600) { tr.n = 0; tr.t = now; }
-    if (tr.n >= 12) return J({ err: "wait" }, 429);
-    tr.n++; await st.put(tk, tr);
-    let html = "";
-    try {
-      const r = await fetch("https://publish.twitter.com/oembed?omit_script=1&url=" + encodeURIComponent("https://twitter.com/" + m[1] + "/status/" + sid));
-      if (r.status === 404 || r.status === 403) return J({ err: "notfound" }, 404);
-      if (!r.ok) return J({ err: "xdown" }, 503);
-      html = (await r.json()).html || "";
-    } catch (e) { return J({ err: "xdown" }, 503); }
-    const text = html.replace(/<[^>]+>/g, " ").toUpperCase();
-    if (!text.includes(xCode(a.id))) return J({ err: "nocode" }, 400);
-    if (!await reloadAccount()) return J({ err: "auth" }, 401);
-    if (a.ban) return J({ err: "ban" }, 403);
-    if (a.xg) return J({ err: "done", ...view(a, now, CC) }, 409);
-    if ((a.chars || []).includes("frank")) return J({ err: "have", ...view(a, now, CC) }, 409);
-    if (await st.get(sk)) return J({ err: "used" }, 409);
-    a.xg = 1; a.xurl = m[0]; (a.chars = a.chars || []).push("frank");
-    // キャラを渡せてから、投稿を使用済みにする（見送られた時に、使用済みだけが残らないように）
-    const done = await put(); if (done.status < 400) await st.put(sk, { id: a.id, t: now });
-    return done;
+    // キャラと、投稿の使用済みの記録を、同じ取引で決める。
+    return st.transaction(async tx => {
+      const c = await tx.get(accountKey);
+      if (!signedIn(c, hh)) return J({ err: "auth" }, 401);
+      if (c.xg) return J({ err: "done", ...view(c, now, CC) }, 409);
+      if ((c.chars || []).includes("frank")) return J({ err: "have", ...view(c, now, CC) }, 409);
+      if (await tx.get(sk)) return J({ err: "used" }, 409);
+      c.xg = 1; c.xurl = m[0]; (c.chars = c.chars || []).push("frank");
+      await tx.put(sk, { id: c.id, t: now });
+      await tx.put(accountKey, c);
+      return J(view(c, now, CC));
+    });
   }
   if (action === "bst") {   // 調整のための集計：1試合ぶんの数の表を、版・日・レートの帯ごとの合計に足す。アカウントは1日40試合まで数える（誰が送ったかは残さない）
     const o = bstClean(b); if (!o) return J({ ok: 0 });
