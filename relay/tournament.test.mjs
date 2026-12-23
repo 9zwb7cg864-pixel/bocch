@@ -1032,5 +1032,5 @@ test("開いた日の印は、ほかの大会の履歴が増えても残る",asy
 test("メールの重複分の補正の前にも台帳と合わせる",async()=>{
   const f=fixture(), h=await f.user(), o=await f.user(); h.account().gem=300; h.account().mc={s_t1gem:1}; f.rows.set("mcf2:s_t1gem",{[h.fid]:o.id});
   const old=structuredClone(h.account()); await h.mk({pz:100}); f.rows.set("a:"+h.id,old); f.tick(301);
-  await h.call("mail"); await h.call("me"); assert.ok(h.gem()>=0,String(h.gem())); assert.equal(h.account().mcdx,2);
+  await h.call("mail",{fid:h.fid}); await h.call("me"); assert.ok(h.gem()>=0,String(h.gem())); assert.equal(h.account().mcdx,2);
 });
