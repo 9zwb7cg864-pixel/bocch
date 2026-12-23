@@ -2777,8 +2777,9 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   const accountKey = "a:" + String((tn && b.aid) || b.id || "").slice(0, 20);
   let a = await st.get(accountKey);
   // 外部の返事を待つ間に購入・連携解除・削除があり得る。保存前に本人確認もやり直す。
-  let base0 = null;   // 書く時に、この処理で変わった所だけを重ねるための控え（口座を読み直したら取り直す）
-  const keepBase = () => { base0 = a && tournamentTouched(st, a.id, now) ? structuredClone(a) : null; };
+  let base0 = null;   // 書く時に、ほかの処理が先に書いていないかを比べるための控え（口座を読み直した時・書いた時に取り直す）
+  const keepBase = () => { base0 = a && tournamentTouched(st, a.id, now) ? JSON.stringify(a) : null; };
+  const writeA = async () => { const y = await tournamentPut(st, a, base0, now); if (y) keepBase(); return y; };   // ほかの処理が先に書いていたら、書かずに false
   const reloadAccount = async () => { a = await st.get(accountKey); keepBase(); return signedIn(a, hh); };
   // 旧アプリの adel は auth を削除成功として扱う。アカウントがない場合も端末のデータを残す。
   if (!signedIn(a, hh)) { await new Promise(r => setTimeout(r, 300)); return J({ err: action === "adel" ? "verify" : "auth" }, 401); }
@@ -2791,7 +2792,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     return J(result, result.err ? 409 : 200);
   }
   if (a.ban && BAN_NO.has(action)) return J({ err: "ban" }, 403);   // 停止したアカウント（持ち主の oban）：保存・ランダム対戦のレート・ごほうびの受け取り・ガチャを受け付けない（読み込み・購入・アカウント削除はできる）
-  const put = async () => { await tournamentPut(st, a, base0, now, tnDeps); keepBase(); return J(view(a, now, CC)); };
+  const put = async () => { if (!await writeA()) return J({ err: "busy" }, 503); return J(view(a, now, CC)); };
   const day = jstDay(now);
 
   if (now < GO_1219 && app && (b.av | 0) >= 7 && (action === "me" || action === "lunch")) {   // 審査用：12/19 より前にアプリ1.0.4で開いた人に、ランチボックスを1つだけ渡す（相手も1.0.4でないと箱がたまらないため。公開は 12/19 以降なので、審査する人だけ）
@@ -2884,8 +2885,8 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     });
   }
 
-  if (!a.wel) { a.wel = 1; a.gem = (a.gem | 0) + WEL; await st.put("a:" + a.id, a); }
-  if (season(a, now)) await st.put("a:" + a.id, a);
+  if (!a.wel) { a.wel = 1; a.gem = (a.gem | 0) + WEL; if (!await writeA()) return J({ err: "busy" }, 503); }
+  if (season(a, now) && !await writeA()) return J({ err: "busy" }, 503);
   const checkBP = action === "me" || (action === "bpc" && b.row === "p") ||
     ((action === "iapchk" || action === "link") && String(b.pack || "") === "bp960");
   const sn = seaN(now);
@@ -3852,7 +3853,7 @@ await dropReq(a.clq, t.id);
     a.gem = (a.gem | 0) + g;
     if (pass) paidAdd(a, 10, 10 * PASS_GEM_YEN); a.dDay = day; a.dLast = day;
     gdCredit(a, [0, 50, 60, 70, 80, 90, 100][a.streak] || 0);   // 1〜6日目のコイン（ゲーム側で足して保存で届く）は、増えすぎ止めの使える分とは別に通す（12/19）
-    const v = await put(); const o = await v.json(); return J({ ...o, got: g });
+    const v = await put(); if (v.status >= 400) return v; const o = await v.json(); return J({ ...o, got: g });
   }
   // tvc：「広告を見てコイン」（1回 TV_COIN、1日 TV_DAY 回）の回数を、サーバーの日付で数える（12/19）。
   // コインはゲーム側で足して保存で届く（ログインボーナスと同じ）。数えた分は、増えすぎ止めの使える分とは別に通す。
@@ -3893,7 +3894,7 @@ await dropReq(a.clq, t.id);
     for (const [id] of got) have.add(id); a.gear[kind] = [...have];
     (a.glog = a.glog || []).push({ t: now, kind, n }); a.glog = a.glog.slice(-50);
     if (a.gd && a.gd.v === GD_V) a.gd.gc = Math.min(60000, (+a.gd.gc || 0) + n * 280);   // かぶりのコイン（1回280まで）を、保存の使える分に足す（12/16）
-    const v = await put(); const o = await v.json(); return J({ ...o, got });
+    const v = await put(); if (v.status >= 400) return v; const o = await v.json(); return J({ ...o, got });
   }
   if (action === "cosga") {   // 衣装ガチャ：抽選・天井・支払い（ジェムか10連券）・衣装の記録を1つのトランザクションでサーバーが行う（端末から送られた結果や枚数では渡さない）
     const n = b.n === 10 ? 10 : 1, ch = String(b.ch || ""), useTk = n === 10 && !!b.tk;
@@ -4267,7 +4268,7 @@ await dropReq(a.clq, t.id);
       if (L.length) { const id = L[crypto.getRandomValues(new Uint32Array(1))[0] % L.length]; a.gear[k] = [...cur, id]; gg = [k, id, r]; } else gc = r === "SR" ? 800 : 400;
       gdCredit(a, gc);   // かわりのコイン（ゲーム側で足して保存で届く）も、使える分とは別に通す（12/19）
     }
-    const v = await put(); const o = await v.json(); return J({ ...o, gg, gc });
+    const v = await put(); if (v.status >= 400) return v; const o = await v.json(); return J({ ...o, gg, gc });
   }
   if (action === "srack") {
     if (a.srGift) a.srSeen = 1;   // 通知だけ。端末側で抽選・加算しない

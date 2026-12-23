@@ -186,27 +186,17 @@ export async function tournamentSettle(st, id, always, now, depsOf) {
     return a;
   });
 }
-// 大会のジェムが最近動いた口座か（この間は、読んだ時の姿を控えておき、書く直前に重ね合わせる）
+// 大会のジェムが最近動いた口座か（この間は、読んだ時の姿を控えておき、書く直前に比べる）
 export const tournamentTouched = (st, id, now) => now - (touched.get(st)?.get(id) ?? -TOUCH) < TOUCH;
-// 口座を書く。base があれば、最新の口座を取引の中で読み直し、この処理で変わった所だけを重ねる
-// （読んでから書くまでの間に、大会の賞金・返却・メールの受け取りなどがあっても消さない）。
-export async function tournamentPut(st, a, base, now, depsOf) {
-  if (!base) return st.put("a:" + a.id, a);
+// 口座を書く。読んだ時（base）から口座が変わっていたら、書かずに false を返す（呼んだ側は失敗を返し、ゲームがやり直す）。
+// 差だけを足す形にはしない：同じ報酬の処理が重なった時や、取引のやり直しの時に、二重に足すおそれがあるため。
+export async function tournamentPut(st, a, base, now) {
+  if (!base && !tournamentTouched(st, a.id, now)) { await st.put("a:" + a.id, a); return true; }
   return st.transaction(async tx => {
-    const cur = await tx.get("a:" + a.id), L = await tx.get("tnG:" + a.id), deps = depsOf();
-    if (!cur) return;
-    const add = ["gem", "gp", "gy"].map(k => (a[k] || 0) - (base[k] || 0));
-    if (L) await catchUp(tx, cur, L, now, deps);
-    if (add[1] || add[2] || a.gp !== undefined) deps.paidInit(cur);
-    for (const k of new Set([...Object.keys(a), ...Object.keys(base)])) {
-      if (["gem", "gp", "gy", "tng", "tngap"].includes(k) || JSON.stringify(a[k]) === JSON.stringify(base[k])) continue;
-      if (a[k] === undefined) delete cur[k]; else cur[k] = a[k];
-    }
-    cur.gem = (cur.gem || 0) + add[0];
-    if (cur.gp !== undefined) { cur.gp = Math.max(0, cur.gp + add[1]); cur.gy = Math.max(0, cur.gy + add[2]); deps.paidClamp(cur); }
-    await tx.put("a:" + a.id, cur);
-    for (const k of Object.keys(a)) if (!(k in cur)) delete a[k];
-    Object.assign(a, cur);   // 返事に最新の姿を出す
+    const cur = await tx.get("a:" + a.id);
+    if (!cur || (base ? JSON.stringify(cur) !== base : (cur.tng || 0) !== (a.tng || 0))) return false;
+    await tx.put("a:" + a.id, a);
+    return true;
   });
 }
 const mark = (st, t, now) => {
@@ -561,8 +551,8 @@ async function remember(tx, uid, id, exp, now) {
   // 終わっていない大会は残し、終わったものは新しい順に20件まで。
   await tx.put(key, [{ id, x:exp }, ...live, ...rest.filter(x => x.x <= now).slice(0, 20)]);
 }
-// これより後まで続くことのない時刻（一斉方式は開始から1日、各自方式は最後の期限の3日後）。
-const expiry = t => t.deadlines.length ? t.deadlines.at(-1) + 3 * 86400 : t.t0 + 86400;
+// 念のための上限（予定の終わりから30日）。終わったかどうかは、ふだんは実際の状態で見分ける。
+const expiry = t => (t.deadlines.at(-1) ?? t.t0) + 30 * 86400;
 
 async function save(tx, t, old) {
   await tx.put("tn:" + t.id, t);
@@ -716,6 +706,7 @@ export async function tournament(st, action, b, account, owner, now, deps) {
       });
     }
     for (const t of found) {
+      if (b.live && !active(t || {})) continue;
       if (!t) continue;
       const me = player(t, account.id)?.k, m = active(t) ? next(t, me) : null;
       if (me == null && t.owner !== account.id) continue;
@@ -764,7 +755,8 @@ export async function tournament(st, action, b, account, owner, now, deps) {
         if (old && old.owner === a.id && !old.off && active(old)) return error("open");
       }
       const ledger = await tx.get("tnG:" + a.id);
-      if (ledger) await catchUp(tx, a, ledger, now, deps);
+      // 照合の結果は、このあと大会を開けなくても残す。
+      if (ledger && await catchUp(tx, a, ledger, now, deps)) await tx.put("a:" + a.id, a);
       if ((a.gem || 0) < opts.pz) return error("gem");
       if (await tx.get("tn:" + tid)) return error("id");
       const t = { ...opts, id:tid, st:"open", owner:a.id, host:clean(deps.safe(a.nm || deps.profile(a.p)?.name || "")).slice(0,12) || "NONAME",
