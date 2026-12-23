@@ -627,6 +627,40 @@ test("優勝の称号が付かない時：7人以下、開いた人が合った�
   assert.deepEqual(cups((await cup(8,{bend:1})).win),[]);
 });
 
+test("公式の大会でも、合った結果を変えたら優勝の称号は付かない",async()=>{
+  const f=fixture(); f.env.SS_RANK="1";
+  const {h,id,ps}=await f.start({cap:8,off:1,code:f.code},8), u=(t,i)=>ps.find(x=>x.id===t.players.find(p=>p.k===t.teams[i][0]).uid);
+  await ps[0].get(id); let bend=1;
+  for (let r=0;r<5 && f.rows.get("tn:"+id).st==="live";r++) {
+    for (const m of f.rows.get("tn:"+id).matches.filter(m=>m.win==null&&m.b!=null)) {
+      const t=f.rows.get("tn:"+id); await play(id,u(t,m.a),u(t,m.b));
+      if (bend) { bend=0; assert.equal((await h.call("tnfix",{id,match:m.id,win:m.b,code:f.code})).ok,1); }
+    }
+  }
+  const t=f.rows.get("tn:"+id); assert.equal(t.st,"done"); assert.equal(t.cup,0);
+  for (const x of ps) assert.deepEqual(cups(x),[]);
+});
+
+test("ダブルスは、合図も結果も届かない相方を人数にも称号にも入れない",async()=>{
+  const run=async all=>{
+    const f=fixture(); f.env.SS_RANK="1";
+    const {id,ps}=await f.start({cap:4,min:2,sg:0,pair:0},8), at=(t,k)=>ps.find(x=>x.id===t.players.find(p=>p.k===k).uid);
+    await ps[0].get(id);
+    for (let r=0;r<4 && f.rows.get("tn:"+id).st==="live";r++) for (const m of f.rows.get("tn:"+id).matches.filter(m=>m.win==null&&m.b!=null)) {
+      const t=f.rows.get("tn:"+id), A=t.teams[m.a].map(k=>at(t,k)), B=t.teams[m.b].map(k=>at(t,k)); let g;
+      for (const x of [...A,...B]) await x.ready(id);
+      g=(await A[0].ready(id)).m;
+      // 結果は両チームの1人ずつで決まるので、相方は試合中の合図で数える
+      for (const x of all?[...A,...B]:[A[0],B[0]]) await x.call("rhb",{m:g.code,s:[1,1]});
+      for (const [side,win] of [[A,true],[B,false]]) for (const x of all?side:side.slice(0,1)) await x.call("tnres",{tn:id,id,gi:g.gi,win,pts:win?[11,5]:[5,11]});
+      if (!all) { f.tick(200); await f.run().catch(()=>{}); await ps[0].get(id); }
+    }
+    return {t:f.rows.get("tn:"+id),n:ps.filter(x=>cups(x).length).length};
+  };
+  const full=await run(true); assert.equal(full.t.st,"done"); assert.ok(full.t.cup); assert.equal(full.n,2);
+  const half=await run(false); assert.equal(half.t.st,"done"); assert.equal(half.t.cup,0); assert.equal(half.n,0);
+});
+
 test("8人の枠でも、来なかった人がいて打ったのが8人に届かなければ付かない",async()=>{
   const f=fixture(); f.env.SS_RANK="1";
   const {id,ps}=await f.start({cap:8,wait:1},8), u=(t,i)=>ps.find(x=>x.id===t.players.find(p=>p.k===t.teams[i][0]).uid);

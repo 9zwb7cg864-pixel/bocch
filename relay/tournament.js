@@ -131,10 +131,10 @@ async function log(tx, t, now, event) {
 // 打っていない人（不戦勝だけ・不戦敗だけ）は数えない。開いた人の分は、出場した人数で数える。
 async function honor(tx, t, now, deps) {
   const entrants = t.teams.flat().length, host = t.owner, seen = new Set();
-  const played = t.teams.map((_, i) => t.matches.some(m => sides(m).includes(i) && m.games.some(g => Object.keys(g.reports || {}).length)));
-  const people = t.teams.filter((_, i) => played[i]).flat().length;
+  // 本人の合図か結果が届いた人だけを「打った」と数える（ダブルスで相方だけが打った時に、来ていない人を入れない）。
+  const on = new Set(t.matches.flatMap(m => m.games.flatMap(g => g.on || [])));
   // t.cup＝この大会で付いた優勝の称号のシーズン。付かなければ 0
-  t.cup = people >= CUP_MIN && !t.bent && played[t.ranks[0][0]] ? deps.sea(now) : 0;
+  t.cup = on.size >= CUP_MIN && !t.bent && t.teams[t.ranks[0][0]].some(k => on.has(k)) ? deps.sea(now) : 0;
   const write = async (uid, info) => {
     const a = await tx.get("a:" + uid);
     if (!a) return;
@@ -146,8 +146,9 @@ async function honor(tx, t, now, deps) {
     for (const k of team) {
       const uid = player2(t, k).uid;
       seen.add(uid);
-      if (played[i] || uid === host) await write(uid, { played:played[i], official:!!t.off, place, host:uid === host, entrants,
-        cup:played[i] && place === 1 ? t.cup : 0 });
+      const played = on.has(k);
+      if (played || uid === host) await write(uid, { played, official:!!t.off, place, host:uid === host, entrants,
+        cup:played && place === 1 ? t.cup : 0 });
     }
   }
   if (!seen.has(host)) await write(host, { played:false, official:!!t.off, place:0, host:true, entrants, cup:0 });
@@ -165,9 +166,9 @@ async function finish(tx, t, now, st, deps) {
 }
 
 function endGame(m, winner, reason, now) {
-  const { gi, reports } = m.room;
+  const { gi, reports, on } = m.room;
   if (winner != null) {
-    m.games.push({ gi, win: winner, reason, reports, t: now });
+    m.games.push({ gi, win: winner, reason, reports, on, t: now });
     if (m.games.filter(g => g.win === winner).length >= m.need) m.win = winner;
   } else {
     m.retry = gi;
@@ -207,6 +208,10 @@ async function judge(tx, t, m, now, deps) {
   // この部屋は以後再利用しない。通常試合と同じく合図の控えを片付ける。
   const saved = await tx.get("hs:" + r.code);
   if (saved) await tx.delete("hs:" + r.code);
+  r.on = teams.flat().filter(k => {
+    const uid = player2(t, k).uid;
+    return r.reports[k] || deps.beats.get(r.code)?.[uid]?.s || saved?.[uid]?.s;
+  });
   if (!r.first || votes.some(v => v.some(x => x.win !== v[0].win))) return retry();
   if (both && votes[0][0].win !== votes[1][0].win) return decide(votes[0][0].win ? 0 : 1, "result");
   if (both && !t.sg) return retry();
@@ -309,7 +314,7 @@ function fix(t, b, now) {
     const affected = t.matches.filter(x => x.round === m.round + 1 && sides(x).some(i => sides(m).includes(i)));
     if (affected.some(x => x.room || x.games.length || x.win != null || x.retry)) return error("started");
     // 2人の結果が合っていたのに変えた大会では、優勝の称号を付けない（友達に称号を渡せないように）。
-    if (agreed && !t.off) t.bent = 1;
+    if (agreed) t.bent = 1;
     for (const x of affected) {
       const side = sides(m).includes(x.a) ? "a" : "b";
       x[side] = x.third ? from : b.win;
