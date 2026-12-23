@@ -298,7 +298,7 @@ const FQ_MOVE_END = Date.parse("2026-12-25T00:00:00+09:00") / 1000;   // 分け�
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
 const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = await st.get("rd:" + m); } catch (e) {} } return dn || null; };   // 結果（rate）で決まった試合か（メモリ → ストレージ。rd: は消さないので古い試合も分かる）
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
-const SRV_VER = "12/23-oa1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/24-bd1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -1636,6 +1636,16 @@ export function isoNote(tag) {
 function isoSince(t0, t1) {   // t0 より後・t1 より前に始まったほかの処理の数（入れ物ごと）
   const o = {}; for (let k = 0; k < 8192 && k < ISO.i; k++) { const n = (ISO.i - 1 - k) & 8191, t = ISO.T[n]; if (t <= t0) break; if (t < t1) o[ISO.G[n]] = (o[ISO.G[n]] | 0) + 1; } return o;
 }
+// フレンド番号の索引を書く。番号が別のアカウントへ移った時は、前のアカウントを fxh:番号 に残す（12/23、75138326 の件。
+// 端末の保存が消えて同じ人に別のアカウントができた時に、元のアカウントをすぐ見つけて戻せるように。otr の fh で見る）
+async function fxPut(st, fid, id, now) {
+  const old = await st.get("fx:" + fid);
+  if (old && old !== id) {
+    const L = (await st.get("fxh:" + fid)) || [];
+    await st.put("fxh:" + fid, [...(Array.isArray(L) ? L : []), { id: old, to: id, t: now }].slice(-12));
+  }
+  if (old !== id) await st.put("fx:" + fid, id);
+}
 export async function ssAcct(obj, req, h, action, now) {
   const M = monOf(obj), t0 = Date.now(), me = ++M.RUNN; let ok = 0, err = "";
   try {   // 止まりの合計（GT.S）：時計がまだ止まりを数えていなくても（止まりの後、時計より先に問い合わせが動いた時）ここで数える
@@ -2422,6 +2432,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       }
       const fq = await st.get("fq:" + f), cli = await st.get("cli:" + f);
       o.fq = Array.isArray(fq) ? fq.map(x => ({ f: x.f, n: x.n, t: x.t, k: x.k })).slice(-10) : []; o.cli = Array.isArray(cli) ? cli.length : 0;
+      o.fh = (await st.get("fxh:" + f)) || [];   // この番号を前に使っていたアカウント（古い順）
       return J(o);
     }
     const hit = []; let start = String(b.start || ""), n = 0, more = 0;   // 1回で読むのは2000件まで。続きは next で
@@ -3056,7 +3067,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
         Xmas.reconcileCoins(a, p3, p, base);
         let cut = null; try { cut = await gdApply(st, a, p3, now); } catch (e) { await gdFail(st, a, now); return J({ err: "bad" }, 400); }   // ありえない増え方を止める（12/16）。確かめの途中で止まった時は、確かめていない中身を保存しない（12/19。前はそのまま保存していた）
         if (a.p && a.pd !== dv) await st.put("pv:" + a.id, { p: a.p, pt: a.pt, pd: a.pd || "", t: now });   // 別の端末の保存と合わせる時は、1つ前を残す（戻せるように）
-        try { const pr = JSON.parse(p3["ss-prof"] || "{}"), fid = String(pr.fid || ""); if (/^\d{8}$/.test(fid) && a.fidx !== fid) { await st.put("fx:" + fid, a.id); a.fidx = fid; } } catch (e) {}
+        try { const pr = JSON.parse(p3["ss-prof"] || "{}"), fid = String(pr.fid || ""); if (/^\d{8}$/.test(fid) && a.fidx !== fid) { await fxPut(st, fid, a.id, now); a.fidx = fid; } } catch (e) {}
         a.p = p3; a.pt = now; a.pd = dv; if (!await saveAccount()) return J({ ok: 1, mg: 1 });
         if (isNew) {   // top：この端末が送った中で、いちばん進んだ中身。ただしサーバーの中身（p3）に入りきっている物だけ（持ち主が減らした後の、増えたままの端末の中身は入れない）
           let top = D && D.top && !pAhead(D.top, p3) ? D.top : null; if (!pAhead(p, p3) && (!top || pAhead(p, top))) top = p;
@@ -3075,7 +3086,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     if (!bpt && a.pt && a.pd && a.pd !== dv && !b.force) return J({ err: "stale", pt: a.pt }, 409);
     // 別の端末のデータで上書きする時は、1つ前を残す（戻せるように）
     if (a.p && a.pd !== dv) await st.put("pv:" + a.id, { p: a.p, pt: a.pt, pd: a.pd || "", t: now });
-    try { const pr = JSON.parse(p["ss-prof"] || "{}"), fid = String(pr.fid || ""); if (/^\d{8}$/.test(fid) && a.fidx !== fid) { await st.put("fx:" + fid, a.id); a.fidx = fid; } } catch (e) {}   // フレンドIDからプロフィールを開けるように
+    try { const pr = JSON.parse(p["ss-prof"] || "{}"), fid = String(pr.fid || ""); if (/^\d{8}$/.test(fid) && a.fidx !== fid) { await fxPut(st, fid, a.id, now); a.fidx = fid; } } catch (e) {}   // フレンドIDからプロフィールを開けるように
     if (a.p?.["ss-prof"] && !p["ss-prof"]) p["ss-prof"] = a.p["ss-prof"];
     let mg = { p, older: 0 }; try { mg = ssMerge(a.p, p); if (JSON.stringify(mg.p).length > 32000) mg = { p, older: 0 }; } catch (e) { mg = { p, older: 0 }; }   // 根絶の第1段階：古い保存でも進みは減らさない
     let cut = null; try { if (mg.p === p) mg = { p: Object.assign({}, p), older: mg.older }; try { mcFix(a, mg.p, p, null, now); } catch (e) {} Xmas.reconcileCoins(a, mg.p, p, null); cut = await gdApply(st, a, mg.p, now); } catch (e) { await gdFail(st, a, now); return J({ err: "bad" }, 400); }   // ありえない増え方を止める（12/16）。途中で止まった時は保存しない（12/19）
