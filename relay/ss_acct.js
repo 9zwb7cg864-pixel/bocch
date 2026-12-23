@@ -250,7 +250,9 @@ async function slowList(st, o) {
     const m = await st.list(q); let last;
     for (const [k, v] of m) { out.set(k, v); last = k; }
     if (m.size < n || out.size >= lim) return out;
-    q = Object.assign({}, o); delete q.start; q.startAfter = last;
+    q = Object.assign({}, o);
+    if (o.reverse) q.end = last;   // 降順では前のページの末尾を含めず、それより古いキーへ
+    else { delete q.start; q.startAfter = last; }
     await nap();
   }
 }
@@ -298,7 +300,7 @@ const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = awai
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
 const DELA_KEEP = 30 * 86400;
 const delaRest = a => { const { sh, shs, outh, code, p, glog, log, req, adj, gem, gp, gy, bpu, bpc, gear, cos, chars, cht, gtk, ctk10, cgp, spent, titles, srGot, xg, ...r } = a || {}; return r; };   // 控え dela: の rest（12/22）   // 消したアカウントの持ち物の控え（dela:）を残す日数（12/22）
-const SRV_VER = "12/22-dg8";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/23-dg9";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -348,10 +350,30 @@ async function matchReward(st, m, id) {
 }
 
 const SQ_FAR_WAIT = 6;   // 国がちがう人と組むまでに待つ秒数
-// ランク戦で組んでよいレート差（12/20）。探し始めは近いレートの相手だけ、待つほど広げ、SQ_ANY_WAIT 秒たったら誰とでも組む（前は12秒で誰とでも組んでいた）。
+// ランク戦で組んでよいレート差（12/22）。探し始めは b0、1秒ごとに s ずつ広げ、cap より離れた相手とは組まない（前は25秒で誰とでも組んでいた）。
+// 2人とも top 以上なら上限なし（上の人は人数が少ないので、待つほど広げ続ける）。any が 1 以上なら、その秒数で誰とでも組む（前の動きに戻す時に使う）。
+// 様子を見ながら変えられるように、持ち主の道具 osqb で入れた値（sqCfg）があればそちらを使う。サーバーを入れ替えずに変わる。
 // カジュアルはレートが動かないので、今までどおり早く組む。シングルスもダブルス（チームの平均）も同じ
-const SQ_BAND0 = 120, SQ_BAND_S = 40, SQ_ANY_WAIT = 25;   // 第1段階（12/20）。人が増えたら SQ_BAND_S を小さく・SQ_ANY_WAIT を長くしていく
-const rtBand = (w, cs) => cs ? (w < 12 ? 120 + 80 * w : Infinity) : (w >= SQ_ANY_WAIT ? Infinity : SQ_BAND0 + SQ_BAND_S * w);
+const SQ_DEF = { b0: 120, s: 10, cap: 400, top: 1700, any: 0 }, SQ_OLD = { b0: 120, s: 40, cap: 0, top: 0, any: 25 }, SQ_LIM = { b0: [50, 2000], s: [1, 200], cap: [0, 3000], top: [0, 5000], any: [0, 600] };
+const SQCF = new WeakMap();   // 入れ物ごとに1回だけ読む
+const sqCfg = async st => { let c = SQCF.get(st); if (!c) { c = { ...SQ_DEF, ...((await st.get("sqCfg")) || {}) }; SQCF.set(st, c); } return c; };
+const rtBand = (w, cs, lo, c) => { if (cs) return w < 12 ? 120 + 80 * w : Infinity; if (c.any && w >= c.any) return Infinity; const x = c.b0 + c.s * w; return !c.cap || (c.top && lo >= c.top) ? x : Math.min(c.cap, x); };   // lo＝2人（2チーム）の低い方のレート
+// ランク戦の組み合わせの様子（人数だけ。12/22）：待った秒数（w）・レート差（d）・組まれる前にやめた人が待った秒数（q）。s＝シングルス、t＝シングルスで2人とも top 以上、d＝ダブルス。書き込みは1分に1回まで
+const SQ_WB = [5, 10, 20, 30, 60, 120, Infinity], SQ_DB = [50, 100, 200, 300, 400, 600, Infinity];
+const SQSTM = new WeakMap(), sqstNew = day => ({ day, at: 0, o: {} });
+const sqstCell = (o, g) => o[g] ||= { n: 0, w: SQ_WB.map(() => 0), d: SQ_DB.map(() => 0), q: SQ_WB.map(() => 0) };
+const sqstAdd = (a, b) => { for (const [g, y] of Object.entries(b || {})) { const x = sqstCell(a, g); x.n += y.n; for (const k of ["w", "d", "q"]) y[k].forEach((v, i) => x[k][i] += v); } return a; };
+async function sqstPut(...x) { try { await sqstPut0(...x); } catch (e) {} }   // 記録で失敗しても、相手探しは止めない
+async function sqstPut0(st, now, g, waits, diff) {   // diff が null なら、やめた人の記録
+  const day = jstDay(now); let m = SQSTM.get(st);
+  const flush = async () => { const o = m.o, k = "sqst:" + m.day; m.o = {}; m.at = now; await st.transaction(async tx => { await tx.put(k, sqstAdd((await tx.get(k)) || {}, o)); }); };
+  if (m && m.day !== day) { const old = m; if (Object.keys(old.o).length) await flush(); m = null; }
+  if (!m) { m = sqstNew(day); m.at = now; SQSTM.set(st, m); }
+  const x = sqstCell(m.o, g), wi = w => SQ_WB.findIndex(v => w < v);
+  if (diff == null) for (const w of waits) x.q[wi(w)]++;
+  else { x.n++; for (const w of waits) x.w[wi(w)]++; x.d[SQ_DB.findIndex(v => diff <= v)]++; }
+  if (now - m.at >= 60) await flush();
+}
 const SQ = new Map(), SQM = new Map(), SQT = new Map();   // シングルスのランダムマッチの列：待っている人、決まった組み合わせ、待ち始めた時刻（メモリだけ）
 // 同じ人を2つの試合に組まない（12/19）：前は組まれた後も「組まれた」を覚えず、別のタブ・古い版の2本目の探す流れ・すぐの探し直しで、試合中の人がまた別の人と組まれていた。
 // SQB＝組まれた時刻（6秒は別の人と組まない。「やめる」だけでは解除しない）。SQP＝対戦中（試合の始めの登録・本人の鍵つきの合図の時刻。15秒は組まない。結果が決まったら消す）
@@ -1341,7 +1363,7 @@ function accountView(a, now, cc, env) {
 }
 
 // 不具合の報告の一覧：bug:<id>。はじめ rp:<id> に入れていた分も読む（rp:<日付>:… はレートの対戦回数の記録なので除く）
-async function bugList(st) { const a = [...(await slowList(st, { prefix: "bug:", limit: 500 })).values()], b = [...(await slowList(st, { start: "rp:a", end: "rp:{", limit: 500 })).values()].filter(r => r && typeof r === "object" && r.txt); return a.concat(b).sort((x, y) => y.t - x.t); }
+async function bugList(st) { const a = [...(await slowList(st, { prefix: "bug:", reverse: true, limit: 500 })).values()], b = [...(await slowList(st, { start: "rp:a", end: "rp:{", reverse: true, limit: 500 })).values()].filter(r => r && typeof r === "object" && r.txt); return a.concat(b).sort((x, y) => y.t - x.t); }
 // ---- 記録：アカウントごとに「いつ・何が増減したか」と保存のたびの中身、控えの世代を残す（申告に頼らず確かめるため）----
 // lg:<id> = { day, days:[日ごとの控えの日付], pw:上書き前の控えの通し番号, e:[{ t, a:受け口, ... }] }（直近 LG_MAX 件）
 // hd:<id>:<日付> = その日の最初の保存の直前の中身（LG_DAYS 日分）／ pw:<id>:<0〜4> = 別の端末・持ち主の操作で置きかわる直前の中身（5世代）
@@ -2649,6 +2671,36 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     await st.put("cl:" + c.id, c); if (I[c.id]) { I[c.id][0] = n; await st.put("clidx", I); }
     return J({ ok: 1, n });
   }
+  if (action === "sqst") {   // ランク戦の組み合わせの様子（だれでも見られる。数だけ）：今日ときのう
+    const o = {}; for (let i = 0; i < 2; i++) { const d = jstDay(now - i * 86400); o[d] = sqstAdd((await st.get("sqst:" + d)) || {}, SQSTM.get(st)?.day === d ? SQSTM.get(st).o : {}); }
+    return J({ cfg: await sqCfg(st), wb: SQ_WB.slice(0, -1), db: SQ_DB.slice(0, -1), days: o });
+  }
+  if (action === "osqb") {   // 持ち主：ランク戦で組んでよいレート差を変える。{ set: { b0, s, cap, top, any } } 変える項目だけ／{ old: 1 } 12/22 の前の動き／{ def: 1 } 始めの値。何もなければ見るだけ
+    const denied = await ownerError(b.code); if (denied) return denied;
+    let c = { ...await sqCfg(st) };
+    if (b.old || b.def) c = { ...(b.old ? SQ_OLD : SQ_DEF) };
+    else if (b.set) for (const [k, v] of Object.entries(b.set)) { const l = Object.hasOwn(SQ_LIM, k) && SQ_LIM[k]; if (!l || !Number.isInteger(v) || v < l[0] || v > l[1]) return J({ err: "bad" }, 400); c[k] = v; }
+    if (b.old || b.def || b.set) { await st.put("sqCfg", c); SQCF.set(st, c); }
+    return J({ ok: 1, cfg: c });
+  }
+  if (action === "orkc") {   // 持ち主（12/22）：今シーズンにランク戦をした人を、レート10ごとに数える（ランキングの部の線を決めるため）。見るだけ・何も書かない。数えた中身は人数だけで、名前や番号は入れない（next は続きを読むための目印）。{ start } から1000件ずつ。next が空になるまで呼び、足し合わせる
+    const denied = await ownerError(b.code); if (denied) return denied;
+    const sn = seaN(now), GM = [4, 9, 19, 49, 99, Infinity], one = () => ({ n: 0, act: 0, by: {}, byAct: {}, gm: GM.map(() => 0) }), o = { s: one(), d: one() };   // by＝全員、byAct＝直近7日に保存があった人、gm＝今シーズンの試合数（1〜4・5〜9・10〜19・20〜49・50〜99・100〜）
+    let start = String(b.start || ""), read = 0, more = 0;
+    for (let g = 0; g < 10; g++) {
+      const m = await slowList(st, { prefix: "a:", startAfter: start || undefined, limit: 100 }); if (!m.size) { more = 0; break; }
+      for (const [k, v] of m) { start = k; read++;
+        if (!v || v.rs !== sn || v.ban) continue;
+        for (const [K, rt, w, l] of [["s", v.rt, v.rw, v.rl], ["d", v.drt, v.drw, v.drl]]) {
+          const c = (w | 0) + (l | 0); if (!c) continue;
+          const x = o[K], q = Math.floor((+rt || RT0) / 10) * 10; x.n++; x.by[q] = (x.by[q] | 0) + 1; x.gm[GM.findIndex(y => c <= y)]++;
+          if (now - (v.pt | 0) < 7 * 86400) { x.act++; x.byAct[q] = (x.byAct[q] | 0) + 1; }
+        }
+      }
+      more = m.size === 100 ? 1 : 0; if (!more) break; await nap();
+    }
+    return J({ sea: sn, read, ...o, next: more ? start : "" });
+  }
   if (action === "ocld") {   // 持ち主（12/21）：クランのリーダーを運営が付けかえる（まちがえて譲った時の戻し）。{ cid, fid（8けたのフレンド番号）, dry } dry なら見るだけ。前のリーダーは副リーダーにする
     const denied = await ownerError(b.code); if (denied) return denied;
     const c = await st.get("cl:" + String(b.cid || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 12)); if (!c || !Array.isArray(c.mem)) return J({ err: "none" }, 404);
@@ -3493,7 +3545,7 @@ await dropReq(a.clq, t.id);
     }
   }
   if (action === "sq") {
-    if (b.x) { SQ.delete(a.id); SQM.delete(a.id); return J({ ok: 1 }); }
+    if (b.x) { const q = SQ.get(a.id); SQ.delete(a.id); SQM.delete(a.id); if (q && !q.cs) { await sqstPut(st, now, "s", [now - q.t0], null); } return J({ ok: 1 }); }
     // 組まれた相手が、まだ知らせを受け取りに来ていないか（12/13）。部屋を作って待つ側が聞く。6秒たっても受け取りに来ない相手は、もういない（探すのをやめた・閉じた）ので、
     // 待つ側は20秒待たずに並び直せる。q＝組まれた時の番号
     if (b.q) { const qc = String(b.q).replace(/[^a-z0-9]/g, "").slice(0, 12); for (const [k, v] of SQM) if (v.code === qc) { if (now - v.t >= 6) { SQM.delete(k); return J({ gone: 1 }); } return J({ wait: 1 }); } return J({ ok: 1 }); }
@@ -3501,6 +3553,7 @@ await dropReq(a.clq, t.id);
     if ((b.bv | 0) < minBv) return J({ err: "old" });   // 調整前の古い版はランダム対戦に入れない（SQ_MIN_BV）
     const cs = b.cs === 1;
     if (!cs && (b.bv | 0) > 0 && (lgProf(a.p)?.lv | 0) < 5) return J({ err: "lv" });   // 12/20：カジュアルを知らない古い版（bv を送らない）は、今までどおりレベルで断らない
+    const cf = await sqCfg(st);   // 列に並ぶ前に読む（並んだ後に待つと、その間にほかの人と組まれて二重になる）
     for (const [k, v] of SQM) if (now - v.t > 60) SQM.delete(k);
     for (const [k, v] of SQT) if (now - v.t > 40) SQT.delete(k);
     const sbv = Math.max(0, Math.min(99, b.bv | 0));   // ゲームの調整の版（12/19〜。送らない古い版は 0）
@@ -3512,7 +3565,7 @@ await dropReq(a.clq, t.id);
     const me = { id: a.id, ref: b.ref === 1, rt: a.rt || RT0, t: now, t0, cc: CC, cs, bv: sbv }; SQ.set(a.id, me);   // bv＝ゲームの調整の版。球の動きがちがう版どうしは組まない
     const cand = [];
     for (const v of SQ.values()) { if (v.id === a.id || v.cs !== cs || sqBusy(v.id, now)) continue; if (now - v.t > 5) continue; if ((v.bv | 0) !== me.bv) continue;   // 5秒より前から問い合わせの無い人（1.8秒おきに来るはず）は、もういない見込み：組ませない（12/13。前は8秒残っていて、いない人と組まれると20秒待たされた）
-      const w = Math.max(now - me.t0, now - v.t0), d = Math.abs(v.rt - me.rt); if (d > rtBand(w, cs)) continue;
+      const w = Math.max(now - me.t0, now - v.t0), d = Math.abs(v.rt - me.rt); if (d > rtBand(w, cs, Math.min(v.rt, me.rt), cf)) continue;
       const far = me.cc && v.cc && me.cc !== v.cc ? 1 : 0; if (far && w < SQ_FAR_WAIT) continue; cand.push([d, v, w, far]); }
     cand.sort((x, y) => x[3] - y[3] || x[0] - y[0]);
     const best = cand[0] || null;
@@ -3528,6 +3581,7 @@ await dropReq(a.clq, t.id);
         await tx.put("sqLast:" + o.id, { code, cs, t: now, op: a.id });
       });
       SQM.set(o.id, { code, host: 0, t: now, cs, bv: me.bv, ref });
+      if (!cs) await sqstPut(st, now, cf.top && Math.min(me.rt, o.rt) >= cf.top ? "t" : "s", [now - me.t0, now - o.t0], best[0]);
       return J({ m: { code, host: 1, ref } });
     }
     return J({ w: waiting(SQ, cs) });
@@ -3543,6 +3597,7 @@ await dropReq(a.clq, t.id);
     if (!cs && (b.bv | 0) > 0 && (lgProf(a.p)?.lv | 0) < 5) return J({ err: "lv" });   // 12/20：カジュアルを知らない古い版（bv を送らない）は、今までどおりレベルで断らない
     for (const [k, v] of DQM) if (now - v.t > 90) DQM.delete(k);
     const bv = Math.max(0, Math.min(99, b.bv | 0));   // ゲームの調整の版（12/19〜。送らない古い版は 0）。ちがう版どうしは同じ試合に入れない
+    const cf = await sqCfg(st);   // 列に並ぶ前に読む
     const got = DQM.get(a.id); if (got) DQM.delete(a.id);
     if (got?.cs === cs && (got.bv | 0) === bv) { return J({ m: got.match }); }   // 組まれた時と版・種類がちがうなら渡さない
     for (const [k, v] of DQ) if (now - v.t > 8) DQ.delete(k);
@@ -3558,7 +3613,7 @@ await dropReq(a.clq, t.id);
     for (let i = 0; i + 1 < solo.length; i += 2) teams.push([solo[i], solo[i + 1]]);
     const avg = T => (T[0].rt + T[1].rt) / 2;
     let best = null;
-    for (let i = 0; i < teams.length; i++) for (let j = i + 1; j < teams.length; j++) { const d = Math.abs(avg(teams[i]) - avg(teams[j])), w = now - Math.min(...teams[i].map(x => x.t0), ...teams[j].map(x => x.t0)); if (d > rtBand(w, cs)) continue; if (!best || d < best[0]) best = [d, teams[i], teams[j]]; }
+    for (let i = 0; i < teams.length; i++) for (let j = i + 1; j < teams.length; j++) { const d = Math.abs(avg(teams[i]) - avg(teams[j])), w = now - Math.min(...teams[i].map(x => x.t0), ...teams[j].map(x => x.t0)); if (d > rtBand(w, cs, Math.min(avg(teams[i]), avg(teams[j])), cf)) continue; if (!best || d < best[0]) best = [d, teams[i], teams[j]]; }
     if (best) {
       const [, A, B] = best, code = "q" + rnd(9, ID_A).toLowerCase(), seat = [[A[0], 0], [B[0], 1], [A[1], 2], [B[1], 3]], r = [null, null, null, null];
       for (const [x, q] of seat) r[q] = x.nm;
@@ -3568,7 +3623,9 @@ await dropReq(a.clq, t.id);
       if (ref) await st.put("refRoom:" + code, { teams: [row.A, row.B], pt: row.pt, t: now });
       await st.put("dqx:" + code, row);
       for (const [x, q] of seat) { DQ.delete(x.id); DQM.set(x.id, { code, t: now, cs, bv, match: { code, seat: q, r, t: now, ref } }); }
-      const me = DQM.get(a.id); if (me) { DQM.delete(a.id); return J({ m: me.match }); }
+      const me = DQM.get(a.id); if (me) DQM.delete(a.id);
+      if (!cs) await sqstPut(st, now, "d", seat.map(([x]) => now - x.t0), best[0]);
+      if (me) return J({ m: me.match });
     }
     return J({ w: waiting(DQ, cs) });
   }
