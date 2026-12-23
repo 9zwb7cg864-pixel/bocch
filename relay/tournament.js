@@ -132,7 +132,8 @@ async function log(tx, t, now, event) {
 async function honor(tx, t, now, deps) {
   const entrants = t.teams.flat().length, host = t.owner, seen = new Set();
   // 本人の合図か結果が届いた人だけを「打った」と数える（ダブルスで相方だけが打った時に、来ていない人を入れない）。
-  const on = new Set(t.matches.flatMap(m => m.games.flatMap(g => g.on || [])));
+  // t.on は大会を通した名簿。やり直しになったゲームで打った人も入る。
+  const on = new Set(t.on || []);
   // t.cup＝この大会で付いた優勝の称号のシーズン。付かなければ 0
   t.cup = on.size >= CUP_MIN && !t.bent && t.teams[t.ranks[0][0]].some(k => on.has(k)) ? deps.sea(now) : 0;
   const write = async (uid, info) => {
@@ -154,6 +155,29 @@ async function honor(tx, t, now, deps) {
   if (!seen.has(host)) await write(host, { played:false, official:!!t.off, place:0, host:true, entrants, cup:0 });
 }
 
+// 決着のあとに届いた結果：勝ち負けは変えず、打った人の名簿にだけ足す（ダブルスは両チームの1人ずつで決着するため）。
+// 大会が終わったあとなら、その人の「初めて出た」と、人数が足りて付くようになった優勝の称号を渡す。
+async function lateResult(tx, t, p, gi, now, deps) {
+  const m = p && t.matches.find(m => members(t, m).includes(p.k) && [...m.games, ...(m.redo || [])].some(g => g.gi === gi));
+  if (!m) return false;
+  if ((t.on || []).includes(p.k)) return false;   // もう数えた人の送り直しは、今までどおり断る
+  (t.on ||= []).push(p.k);
+  if (t.st !== "done" || !deps.titles) return true;
+  const winners = t.teams[t.ranks[0][0]], had = t.cup;
+  if (!had && t.on.length >= CUP_MIN && !t.bent && winners.some(k => t.on.includes(k))) t.cup = deps.sea(t.end);
+  for (const k of new Set([p.k, ...(t.cup && !had ? winners : [])])) {
+    if (!t.on.includes(k)) continue;
+    const key = "a:" + player2(t, k).uid, a = await tx.get(key);
+    if (!a) continue;
+    const i = t.teams.findIndex(x => x.includes(k));
+    // 公式大会の表彰台・覇者は、本人の分をまだ数えていない時（今届いた人）だけ
+    deps.titles(a, { done:1 }, { played:true, official:!!t.off && k === p.k, place:t.ranks.findIndex(r => r.includes(i)) + 1,
+      host:false, entrants:0, cup:winners.includes(k) ? t.cup : 0 });
+    await tx.put(key, a);
+  }
+  return true;
+}
+
 async function finish(tx, t, now, st, deps) {
   if (!active(t)) return;
   t.st = st;
@@ -166,9 +190,9 @@ async function finish(tx, t, now, st, deps) {
 }
 
 function endGame(m, winner, reason, now) {
-  const { gi, reports, on } = m.room;
+  const { gi, reports } = m.room;
   if (winner != null) {
-    m.games.push({ gi, win: winner, reason, reports, on, t: now });
+    m.games.push({ gi, win: winner, reason, reports, t: now });
     if (m.games.filter(g => g.win === winner).length >= m.need) m.win = winner;
   } else {
     m.retry = gi;
@@ -208,10 +232,11 @@ async function judge(tx, t, m, now, deps) {
   // この部屋は以後再利用しない。通常試合と同じく合図の控えを片付ける。
   const saved = await tx.get("hs:" + r.code);
   if (saved) await tx.delete("hs:" + r.code);
-  r.on = teams.flat().filter(k => {
+  const on = teams.flat().filter(k => {
     const uid = player2(t, k).uid;
     return r.reports[k] || deps.beats.get(r.code)?.[uid]?.s || saved?.[uid]?.s;
   });
+  t.on = [...new Set([...(t.on || []), ...on])];
   if (!r.first || votes.some(v => v.some(x => x.win !== v[0].win))) return retry();
   if (both && votes[0][0].win !== votes[1][0].win) return decide(votes[0][0].win ? 0 : 1, "result");
   if (both && !t.sg) return retry();
@@ -336,6 +361,8 @@ function fix(t, b, now) {
 
 async function act(tx, t, action, b, a, owner, now, deps) {
   if (action === "tnget") return;
+  if (action === "tnres" && Number.isInteger(b.gi) && (t.st === "live" || t.st === "done") &&
+      await lateResult(tx, t, player(t, a.id), b.gi, now, deps)) return ok;
   if (!active(t)) return error("closed");
   if (action === "tnstop") {
     if (!owner && a.id !== t.owner) return error("host");

@@ -661,6 +661,40 @@ test("ダブルスは、合図も結果も届かない相方を人数にも称�
   const half=await run(false); assert.equal(half.t.st,"done"); assert.equal(half.t.cup,0); assert.equal(half.n,0);
 });
 
+test("決着のあとに届いた結果も、打った人数に入れる。大会が終わったあとでも優勝の称号が付く",async()=>{
+  const f=fixture(); f.env.SS_RANK="1";
+  const {id,ps}=await f.start({cap:4,min:2,sg:0,pair:0},8), at=(t,k)=>ps.find(x=>x.id===t.players.find(p=>p.k===k).uid), late=[];
+  await ps[0].get(id);
+  for (let r=0;r<4 && f.rows.get("tn:"+id).st==="live";r++) for (const m of f.rows.get("tn:"+id).matches.filter(m=>m.win==null&&m.b!=null)) {
+    const t=f.rows.get("tn:"+id), A=t.teams[m.a].map(k=>at(t,k)), B=t.teams[m.b].map(k=>at(t,k));
+    for (const x of [...A,...B]) await x.ready(id);
+    const g=(await A[0].ready(id)).m;
+    assert.equal((await A[0].res(id,g.gi,true)).ok,1); assert.equal((await B[0].res(id,g.gi,false)).ok,1);
+    late.push([A[1],g.gi,true],[B[1],g.gi,false]);
+  }
+  const T=()=>f.rows.get("tn:"+id); assert.equal(T().st,"done"); assert.equal(T().cup,0);
+  const ranks=JSON.stringify(T().ranks);
+  for (const [x,gi,win] of late) assert.equal((await x.res(id,gi,win)).ok,1);
+  assert.ok(T().cup); assert.equal(JSON.stringify(T().ranks),ranks);
+  const win=T().teams[T().ranks[0][0]].map(k=>at(T(),k).id);
+  for (const x of ps) { assert.equal(cups(x).length,win.includes(x.id)?1:0); assert.ok(x.account().titles.includes("debut")); }
+  const other=await f.user(); assert.ok((await other.res(id,late[0][1],true)).err);
+});
+
+test("3回食い違って開いた人が決めた試合でも、打った人を人数に入れる",async()=>{
+  const f=fixture(); f.env.SS_RANK="1";
+  const {h,id,ps}=await f.start({cap:8},8), u=(t,i)=>ps.find(x=>x.id===t.players.find(p=>p.k===t.teams[i][0]).uid);
+  await ps[0].get(id); let first=1;
+  for (let r=0;r<5 && f.rows.get("tn:"+id).st==="live";r++) for (const m of f.rows.get("tn:"+id).matches.filter(m=>m.win==null&&m.b!=null)) {
+    const t=f.rows.get("tn:"+id), A=u(t,m.a), B=u(t,m.b);
+    if (first) { first=0;
+      for (let i=0;i<3;i++) { const {gi}=await room(id,A,B); await A.res(id,gi,true); await B.res(id,gi,true); }
+      assert.equal((await h.call("tnfix",{id,match:m.id,win:m.a})).ok,1); continue; }
+    await play(id,A,B);
+  }
+  const t=f.rows.get("tn:"+id); assert.equal(t.st,"done"); assert.ok(t.cup); assert.equal(ps.filter(x=>cups(x).length).length,1);
+});
+
 test("8人の枠でも、来なかった人がいて打ったのが8人に届かなければ付かない",async()=>{
   const f=fixture(); f.env.SS_RANK="1";
   const {id,ps}=await f.start({cap:8,wait:1},8), u=(t,i)=>ps.find(x=>x.id===t.players.find(p=>p.k===t.teams[i][0]).uid);
