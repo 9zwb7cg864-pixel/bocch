@@ -894,3 +894,47 @@ test("サーバーが止まって処理が遅れても、まとめて不戦敗�
   f.tick(61); await f.run();
   assert.ok((await h.get(id)).matches[0].win!=null);
 });
+
+// Codex の見直しで見つかった所（12/23）
+test("買い物の途中で賞金が入っても、書く直前に台帳と合わせて両方残す",async()=>{
+  const f=fixture(), {id,ps:[a,b]}=await f.start({pz:80},2), {gi}=await room(id,a,b);
+  await a.res(id,gi,true); await b.call("tnget",{id});
+  const orig=f.storage.get; let hit=0;
+  f.storage.get=async k=>{ const v=await orig(k); if (k==="a:"+a.id && !hit) { hit=1; f.storage.get=orig; await b.res(id,gi,false); } return v; };
+  await a.call("mission");                                 // 2ジェムのごほうびを受け取る処理の途中で賞金80
+  f.storage.get=orig; await a.call("me");
+  assert.equal(a.gem()%100,82); assert.ok(a.gem()>=682);
+});
+test("控えより古い所から抜けていたら、運営の記録に残す",async()=>{
+  const f=fixture(), h=await f.user(), e=[]; for (let s=2;s<=61;s++) e.push({s,d:1,gp:0,gy:0,id:"x",kind:"prize",t:f.now});
+  f.rows.set("tnG:"+h.id,{n:61,e}); await h.call("me");
+  assert.equal((await f.post("otnlog",{code:f.code})).list.filter(x=>x.kind==="gap" && x.missing===1).length,1);
+  const g=h.gem(); await h.call("me"); assert.equal(h.gem(),g);
+});
+test("サーバーが入れ替わってメモリの合図が消えても、保存した控えがあれば部屋を捨てない",async()=>{
+  const f=fixture(), {id,h,ps:[a,b]}=await f.start({},2), m=await room(id,a,b);
+  f.rows.set("hs:"+m.code,{[a.id]:{t:f.now+158,s:[5,4]},[b.id]:{t:f.now+158,s:[4,5]}});
+  f.tick(100); await f.run();
+  assert.equal(f.rows.get("tn:"+id).matches[0].room.code,m.code);
+  await a.call("rhb",{m:m.code,s:[6,4]}); f.tick(20); assert.equal((await a.res(id,m.gi,true)).ok,1);
+});
+test("決まらない試合の保留は、不戦敗までの設定によらず3分",async()=>{
+  for (const wait of [1,10]) {
+    const f=fixture(), {id,h,ps:[a,b]}=await f.start({wait},2);
+    for (let i=0;i<3;i++) { const m=await room(id,a,b); await a.res(id,m.gi,true); await b.res(id,m.gi,true); }
+    const t=f.rows.get("tn:"+id); assert.equal(t.matches[0].until-t.matches[0].called,180);
+  }
+});
+test("好きな時間の大会も、サーバーが止まっていた分は期限を延ばす",async()=>{
+  const f=fixture(), {id,h}=await f.start({deadlines:[f.now+7200,f.now+14400]},4); await f.run().catch(()=>{});
+  f.tick(7140+121); await f.run(); assert.equal(f.rows.get("tn:"+id).round,1);
+  f.tick(200); await f.run(); assert.equal(f.rows.get("tn:"+id).round,2);
+});
+test("続いている大会は、終わった大会が増えても自分の一覧に残る",async()=>{
+  const f=fixture(), h=await f.user(), a=await f.user(), {id}=await h.mk({t0:f.now+20*86400}); await a.join(id);
+  for (let i=0;i<25;i++) { const u=await f.user(), r=await u.mk({}); }
+  const L=f.rows.get("tnMine:"+a.id); for (let i=0;i<30;i++) L.unshift({id:"zzzzzzzzzz"+String(i).padStart(2,"0"),x:1});
+  f.rows.set("tnMine:"+a.id,L); const u=await f.user(), r=await u.mk(); await a.join(r.id);
+  assert.ok(f.rows.get("tnMine:"+a.id).some(x=>x.id===id)); assert.ok(f.rows.get("tnMine:"+a.id).length<=23);
+  assert.deepEqual((await a.call("tnmine",{live:1})).list.map(x=>x.id),[r.id,id]);
+});

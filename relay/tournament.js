@@ -167,13 +167,28 @@ export async function tournamentSettle(st, id, always, now, depsOf) {
   const seen = await st.get("tnG:" + id);
   if (!seen) return null;
   const a0 = await st.get("a:" + id);
-  if (!a0 || (a0.tng || 0) >= seen.n) return null;
+  if (!a0 || (a0.tng || 0) >= seen.n) return a0 || null;   // 待っている間に変わっていることがあるので、読み直した方を使う
   const deps = depsOf();
   return st.transaction(async tx => {
     const L = await tx.get("tnG:" + id), a = await tx.get("a:" + id);
-    if (!a || !apply(a, L, deps)) return a;
+    if (!a) return null;
+    const from = a.tng || 0;
+    if (!apply(a, L, deps)) return a;
     await tx.put("a:" + id, a);
+    // 控え（最近60件）より古い所から抜けていた時は、足りない分を黙って済ませず、運営の記録に残す。
+    const lost = Math.max(0, L.e[0].s - from - 1);
+    if (lost) await tx.put("tnLog:" + String(now).padStart(12, "0") + ":gap:" + id, { kind:"gap", uid:id, t:now, missing:lost, from });
     return a;
+  });
+}
+// 口座を書く直前に呼ぶ。読んでから書くまでの間に大会のジェムが動いていたら、その分を足してから書く。
+export async function tournamentPut(st, a, now, depsOf) {
+  const at = touched.get(st)?.get(a.id);
+  if (!(at && now - at < TOUCH)) return st.put("a:" + a.id, a);
+  return st.transaction(async tx => {
+    const L = await tx.get("tnG:" + a.id);
+    if (L) apply(a, L, depsOf());
+    await tx.put("a:" + a.id, a);
   });
 }
 const mark = (st, t, now) => {
@@ -268,10 +283,11 @@ async function judge(tx, t, m, now, deps) {
   // 片方だけが結果を送り、相手はまだ打っている（合図が続いている）時は待つ。
   // 途中でリードしている人が「勝った」とだけ送って終わらせるのを防ぐ。
   if (!both && r.first && now < r.first + 600) {
-    const quiet = votes[0].length ? 1 : 0;
+    const quiet = votes[0].length ? 1 : 0, saved0 = await tx.get("hs:" + r.code);
     const live = teams[quiet].some(k => {
-      const x = deps.beats.get(r.code)?.[player2(t, k).uid];
-      return x?.s && !x.fin && now - x.t <= 12 && !over(x.s);
+      const uid = player2(t, k).uid, x = deps.beats.get(r.code)?.[uid], y = saved0?.[uid];
+      if (x) return x.s && !x.fin && now - x.t <= 12 && !over(x.s);
+      return y?.s && !y.fin && now - y.t <= 30 && !over(y.s);   // サーバーが入れ替わった直後は、保存した控えで見る
     });
     if (live) { r.until = now + 10; return; }
   }
@@ -312,7 +328,7 @@ async function advance(tx, t, now, deps) {
   }
   // サーバーが止まっていて処理が遅れた分は、呼び出しの期限を延ばす（止まっていた間に来られなかった人を不戦敗にしない）。
   const late = t.st === "live" && t.due && now - t.due > 60 ? now - t.due : 0;
-  if (late) for (const m of round(t)) if (m.win == null && m.called && !t.deadlines[m.round-1]) {
+  if (late) for (const m of round(t)) if (m.win == null && m.called) {
     m.until += late + 60;
     if (m.room) m.room.until += late + 60;
   }
@@ -326,7 +342,10 @@ async function advance(tx, t, now, deps) {
       if (m.room && now >= m.room.until) {
         // 結果がまだで、だれかの合図が続いていれば、長い試合とみて延ばす（部屋を出してから40分まで）。
         const seen = m.room.first ? [] : Object.values(deps.beats.get(m.room.code) || {});
-        if (!m.room.first && !seen.length) {
+        // メモリの合図が無くても、保存した控えがあれば試合は始まっている（サーバーが入れ替わった直後）。合図がまた届くのを待つ。
+        const kept = !m.room.first && !seen.length ? await tx.get("hs:" + m.room.code) : null;
+        if (kept && !m.room.re) { m.room.re = 1; m.room.until = now + 60; }
+        else if (!m.room.first && !seen.length && !kept) {
           // 部屋を渡したのに試合が始まらなかった（片方が閉じた・つながらなかった）。部屋を捨て、もう一度待つ。3回続いたら主催者に任せる。
           delete m.room;
           m.miss = (m.miss || 0) + 1;
@@ -339,7 +358,8 @@ async function advance(tx, t, now, deps) {
       if (m.win != null) continue;
       if (!m.called) {
         m.called = callTime;
-        m.until = deadline || callTime + t.wait * 60;
+        // 主催者が決める試合は3分（各自方式は回戦の期限まで）。処理が遅れて回戦が始まった時も、30分は打てるようにする。
+        m.until = m.hold ? Math.max(now + 180, deadline || 0) : deadline ? Math.max(deadline, now + Math.min(1800, deadline - (t.deadlines[t.round-2] ?? t.t0))) : callTime + t.wait * 60;
       }
       if (!m.room && now >= m.until) {
         // 今いる方、次に「待っていた時間が長い方」、どちらも同じなら組み合わせで上の方。
@@ -382,7 +402,7 @@ function fix(t, b, now) {
       x.ready = {};
       delete x.came;
       delete x.at;
-      if (x.called) { x.called = now; x.until = t.deadlines[x.round-1] || now + t.wait * 60; }
+      if (x.called) { x.called = now; x.until = Math.max(t.deadlines[x.round-1] || 0, now + t.wait * 60); }
     }
   }
   const change = { match: m.id, from, win: b.win, t: now };
@@ -512,10 +532,14 @@ function view(t, uid, now) {
     me, got, lost, by:t.by || "", ...(uid === t.owner && { back:t.back || 0 }), isHost:Number(uid === t.owner), players, matches, next:matches.find(m => m.id === mine?.id) || null };
 }
 
-async function remember(tx, uid, id) {
+async function remember(tx, uid, id, exp, now) {
   const key = "tnMine:" + uid, ids = (await tx.get(key)) || [];
-  await tx.put(key, [id, ...ids.filter(x => x !== id)].slice(0, 20));
+  const rest = ids.filter(x => x.id !== id), live = rest.filter(x => x.x > now);
+  // 終わっていない大会は残し、終わったものは新しい順に20件まで。
+  await tx.put(key, [{ id, x:exp }, ...rest.filter((x, i) => x.x > now || i - live.length < 20)].slice(0, 60));
 }
+// これより後まで続くことのない時刻（一斉方式は開始から1日、各自方式は最後の期限の3日後）。
+const expiry = t => t.deadlines.length ? t.deadlines.at(-1) + 3 * 86400 : t.t0 + 86400;
 
 async function save(tx, t, old) {
   await tx.put("tn:" + t.id, t);
@@ -657,9 +681,9 @@ export async function tournament(st, action, b, account, owner, now, deps) {
   }
   if (action === "tnmine") {
     // 自分が出る・開いた大会（新しい順に20件）。ホームの呼び出しにも使う。
-    const ids = (await st.get("tnMine:" + account.id)) || [], list = [];
-    for (const x of ids) {
-      const t = await st.get("tn:" + x);
+    // live:1 は、終わっていないものだけ（ホームが何度も読むので軽くする）。
+    const ids = ((await st.get("tnMine:" + account.id)) || []).filter(x => !b.live || x.x > now), list = [];
+    for (const t of await Promise.all(ids.map(x => st.get("tn:" + x.id)))) {
       if (!t) continue;
       const me = player(t, account.id)?.k, m = active(t) ? next(t, me) : null;
       if (me == null && t.owner !== account.id) continue;
@@ -703,7 +727,8 @@ export async function tournament(st, action, b, account, owner, now, deps) {
       if (opts.pz && !opts.off && ((deps.profile(a.p)?.lv | 0) < HOST_LV || now - (a.t || 0) < HOST_AGE)) return error("hostlv");
       // 前に開いた大会が終わるまでは、次を開けない（一覧があふれないように）。
       if (!opts.off) for (const x of (await tx.get("tnMine:" + a.id)) || []) {
-        const old = await tx.get("tn:" + x);
+        if (x.x <= now) continue;
+        const old = await tx.get("tn:" + x.id);
         if (old && old.owner === a.id && !old.off && active(old)) return error("open");
       }
       const ledger = await tx.get("tnG:" + a.id);
@@ -726,7 +751,7 @@ export async function tournament(st, action, b, account, owner, now, deps) {
         t.gy = t.gp ? a.gy - Math.round(a.gy * (a.gp - t.gp) / a.gp) : 0;
         await move(tx, a, t, now, "hold", -t.held, -t.gp, -t.gy, deps);
       } else await tx.put("a:" + a.id, a);
-      await remember(tx, a.id, tid);
+      await remember(tx, a.id, tid, expiry(t), now);
       await persist(t);
       return { id:tid, gem:a.gem };
     }
@@ -736,7 +761,7 @@ export async function tournament(st, action, b, account, owner, now, deps) {
     const due = active(t) && now >= t.due;
     if (due) await advance(tx,t,now,deps);
     const result = await act(tx,t,action,b,a,owner,now,{ ...deps, digest, mate:mateId, bv });
-    if (action === "tnjoin" && result.ok) await remember(tx, a.id, t.id);
+    if (action === "tnjoin" && result.ok) await remember(tx, a.id, t.id, expiry(t), now);
     if (due || (result && !result.err)) {
       if (t.st === "live") await advance(tx,t,now,deps);
       await persist(t,old);

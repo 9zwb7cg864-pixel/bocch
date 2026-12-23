@@ -1,4 +1,4 @@
-import { tournament, tournamentAlarm, tournamentSettle } from "./tournament.js";
+import { tournament, tournamentAlarm, tournamentSettle, tournamentPut } from "./tournament.js";
 import { matchPattern, won } from "./referee.js";
 import {business, ingest} from "./business.js";
 import { titleIndex } from "./titles.js";
@@ -2788,7 +2788,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     return J(result, result.err ? 409 : 200);
   }
   if (a.ban && BAN_NO.has(action)) return J({ err: "ban" }, 403);   // 停止したアカウント（持ち主の oban）：保存・ランダム対戦のレート・ごほうびの受け取り・ガチャを受け付けない（読み込み・購入・アカウント削除はできる）
-  const put = async () => { await st.put("a:" + a.id, a); return J(view(a, now, CC)); };
+  const put = async () => { await tournamentPut(st, a, now, tnDeps); return J(view(a, now, CC)); };
   const day = jstDay(now);
 
   if (now < GO_1219 && app && (b.av | 0) >= 7 && (action === "me" || action === "lunch")) {   // 審査用：12/19 より前にアプリ1.0.4で開いた人に、ランチボックスを1つだけ渡す（相手も1.0.4でないと箱がたまらないため。公開は 12/19 以降なので、審査する人だけ）
