@@ -2335,9 +2335,11 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       season(t, now); const cl = (v, m) => Math.max(-m, Math.min(m, v | 0));
       // 12/23：d:1 ならダブルスのレート（drt・drw・drl、表は lbd:）。m に試合の番号を入れると、同じ試合・同じ種類の補填は2回目を入れない
       const dq = b.d === 1, mid = String(b.m || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 24);
-      if (mid && (t.adj || []).some(x => x.m === mid && !!x.d === dq)) return J({ id: t.id, nm: t.nm || "", dup: 1 });
+      const mk = mid ? (dq ? "d:" : "s:") + mid : "";   // 済んだ補填の番号は表示用の adj（20件まで）とは別の adjm に残す
+      if (mk && ((t.adjm || []).includes(mk) || (t.adj || []).some(x => x.m === mid && !!x.d === dq))) return J({ id: t.id, nm: t.nm || "", dup: 1 });
+      if (mk) t.adjm = [...(t.adjm || []), mk].slice(-500);
       if (dq) {
-        const before = { rt: t.drt || RT0, rw: t.drw | 0, rl: t.drl | 0 };
+        const before = { rt: t.drt ?? RT0, rw: t.drw | 0, rl: t.drl | 0 };
         t.drt = Math.max(0, before.rt + cl(b.rt, 500)); t.drw = Math.max(0, before.rw + cl(b.rw, 50)); t.drl = Math.max(0, before.rl + cl(b.rl, 50)); peak(t);
         (t.adj = t.adj || []).push({ t: now, d: 1, rt: cl(b.rt, 500), rw: cl(b.rw, 50), rl: cl(b.rl, 50), ...(mid ? { m: mid } : {}), why: String(b.why || "").slice(0, 60) }); t.adj = t.adj.slice(-20);
         await st.put("a:" + t.id, t);

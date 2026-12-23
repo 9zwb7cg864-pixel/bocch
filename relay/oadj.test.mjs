@@ -22,4 +22,8 @@ test("oadj d:1 はダブルスだけ変え、同じ試合は2回入れない", a
   assert.deepEqual(r3.j.after, { rt: 1413, rw: 10, rl: 5 }); assert.equal(M.get("a:u1").drt, 1485);
   const r4 = await post("oadj", { code, id: "u1", rt: 1 });   // 番号なしは今までどおり何度でも
   assert.equal(r4.j.after.rt, 1414);
+  for (let i = 0; i < 25; i++) await post("oadj", { code, id: "u1", rt: 1 });   // 表示用の履歴が流れても
+  assert.equal((await post("oadj", { code, id: "u1", d: 1, rt: 30, rl: -1, m: "q5u3kjzcmx" })).j.dup, 1);   // 同じ試合は入らない
+  M.set("a:u2", { id: "u2", nm: "Z", rs: 1, drt: 0, drw: 1, drl: 9 });
+  assert.equal((await post("oadj", { code, id: "u2", d: 1, rt: 30 })).j.after.rt, 30);   // 0 は 0 のまま足す
 });
