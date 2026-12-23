@@ -186,26 +186,6 @@ export async function tournamentSettle(st, id, always, now, depsOf) {
     return a;
   });
 }
-// 大会のジェムが最近動いた口座か（この間は、読んだ時の姿を控えておき、書く直前に比べる）
-export const tournamentTouched = (st, id, now) => now - (touched.get(st)?.get(id) ?? -TOUCH) < TOUCH;
-// 口座を書く。読んだ時（base）から口座が変わっていたら、書かずに false を返す（呼んだ側は失敗を返し、ゲームがやり直す）。
-// 差だけを足す形にはしない：同じ報酬の処理が重なった時や、取引のやり直しの時に、二重に足すおそれがあるため。
-export async function tournamentPut(st, a, base, now) {
-  if (!base && !tournamentTouched(st, a.id, now)) { await st.put("a:" + a.id, a); return true; }
-  return st.transaction(async tx => {
-    const cur = await tx.get("a:" + a.id);
-    if (!cur || (base ? JSON.stringify(cur) !== base : (cur.tng || 0) !== (a.tng || 0))) return false;
-    await tx.put("a:" + a.id, a);
-    return true;
-  });
-}
-// 台帳の未反映分を足してから書く（取引の中で使う）。
-export async function tournamentMerge(tx, a, now, depsOf) {
-  const x = structuredClone(a), L = await tx.get("tnG:" + a.id);
-  if (L) await catchUp(tx, x, L, now, depsOf());
-  await tx.put("a:" + a.id, x);
-  return x;
-}
 const mark = (st, t, now) => {
   const m = touched.get(st) || new Map();
   touched.set(st, m);

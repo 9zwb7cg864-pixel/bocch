@@ -896,15 +896,6 @@ test("サーバーが止まって処理が遅れても、まとめて不戦敗�
 });
 
 // Codex の見直しで見つかった所（12/23）
-test("買い物の途中で賞金が入っても、書く直前に台帳と合わせて両方残す",async()=>{
-  const f=fixture(), {id,ps:[a,b]}=await f.start({pz:80},2), {gi}=await room(id,a,b);
-  await a.res(id,gi,true); await b.call("tnget",{id});
-  const orig=f.storage.get; let hit=0;
-  f.storage.get=async k=>{ const v=await orig(k); if (k==="a:"+a.id && !hit) { hit=1; f.storage.get=orig; await b.res(id,gi,false); } return v; };
-  await a.call("mission");                                 // 2ジェムのごほうびを受け取る処理の途中で賞金80
-  f.storage.get=orig;
-  await a.call("mission"); assert.equal(a.gem(),682);      // 途中で変わっていれば失敗を返し、やり直しで1回だけ入る
-});
 test("控えより古い所から抜けていたら、運営の記録に残す",async()=>{
   const f=fixture(), h=await f.user(), e=[]; for (let s=2;s<=61;s++) e.push({s,d:1,gp:0,gy:0,id:"x",kind:"prize",t:f.now});
   f.rows.set("tnG:"+h.id,{n:61,e}); await h.call("me");
@@ -938,15 +929,6 @@ test("続いている大会は、終わった大会が増えても自分の一�
   assert.ok(f.rows.get("tnMine:"+a.id).some(x=>x.id===id)); assert.ok(f.rows.get("tnMine:"+a.id).length<=23);
   assert.deepEqual((await a.call("tnmine",{live:1})).list.map(x=>x.id),[r.id,id]);
 });
-test("賞金のすぐ後は、別の処理（メールの受け取りなど）と重なっても、どちらの分も消えない",async()=>{
-  const f=fixture(), {id,ps:[a,b]}=await f.start({pz:80},2); await play(id,a,b);
-  assert.equal(a.gem(),680);
-  const orig=f.storage.get; let hit=0;
-  f.storage.get=async k=>{ const v=await orig(k); if (k==="a:"+a.id && ++hit===3) { const r=f.rows.get("a:"+a.id); r.gem+=30; r.mc={x:1}; } return v; };
-  assert.equal((await a.call("mission")).err,"busy"); f.storage.get=orig;
-  assert.equal(a.account().mc?.x,1); assert.equal(a.gem(),710);
-  assert.ok((await a.call("mission")).gem); assert.equal(a.gem(),712);
-});
 test("大会を開く時の照合でも、抜けは記録に残る",async()=>{
   const f=fixture(), h=await f.user(), e=[]; for (let s=2;s<=61;s++) e.push({s,d:1,gp:0,gy:0,id:"x",kind:"prize",t:f.now});
   f.rows.set("tnG:"+h.id,{n:61,e}); assert.ok((await h.mk({pz:50})).id); await h.call("me");
@@ -967,16 +949,6 @@ test("サーバーが何度入れ替わっても、合図の控えが新しけ�
   for (let i=0;i<3;i++) { await room(s.id,...s.ps); g.tick(90); await g.run(); }
   const x=g.rows.get("tn:"+s.id).matches[0]; assert.equal(x.hold,1); assert.equal(x.until,g.now+60+270+180);
 });
-test("賞金のすぐ後に、口座を読み直す処理や続けての受け取りをしても、二重に足さない",async()=>{
-  const f=fixture(), {id,ps:[a,b]}=await f.start({pz:80},2); await play(id,a,b); assert.equal(a.gem(),680);
-  const p=a.account().p;
-  await Promise.all([a.call("mission"),a.call("mission"),a.call("save",{p,dv:"x"}),a.call("me"),a.call("code",{}),a.call("tnmine")]);
-  await a.call("mission"); const g=a.gem(); assert.equal(g,682);
-  for (const op of ["me","code","tnmine","me","save"]) { await a.call(op,op==="save"?{p,dv:"x"}:{}); assert.equal(a.gem(),g); }
-  // 買い物の支払いは一度だけ
-  const x=a.account(); x.gem=1000; const r=await a.call("gacha",{kind:"sh",n:1}); assert.ok(r.got,JSON.stringify(r).slice(0,80)); assert.equal(a.gem(),960);
-  await a.call("me"); assert.equal(a.gem(),960);
-});
 
 test("賞金を預けたすぐ後のシーズン報酬・初回の報酬も、一度だけ",async()=>{
   const f=fixture(), h=await f.user(1400); Object.assign(h.account(),{rs:-1,rw:1,wel:0});
@@ -992,53 +964,22 @@ test("取引がやり直されても、買い物・報酬・賞金は一度だ�
   await play(id,a,b); assert.equal(a.gem(),680);
   assert.ok((await a.call("mission")).gem); assert.equal(a.gem(),682); await a.call("me"); assert.equal(a.gem(),682);
 });
-test("起動の問い合わせ（me）の途中で返金とガチャがあっても、巻き戻さない",async()=>{
-  const f=fixture(), h=await f.user(), {id}=await h.mk({pz:100}); assert.equal(h.gem(),500);
-  const orig=f.storage.get; let hit=0;
-  f.storage.get=async k=>{ const v=await orig(k); if (k==="a:"+h.id && ++hit===3) { f.storage.get=orig; assert.equal((await h.call("tnstop",{id})).ok,1); assert.ok((await h.call("gacha",{kind:"sh",n:1})).got); } return v; };
-  let r=await h.call("me",{nm:"なまえ",fid:h.fid}); f.storage.get=orig; if (r.err) r=await h.call("me",{nm:"なまえ",fid:h.fid});
-  assert.equal(h.gem(),560); assert.equal(h.account().glog.length,1); assert.ok(h.account().pn);
-});
-test("名前だけを変える処理は、同時の買い物の記録を残したまま写す",async()=>{
-  const f=fixture(), h=await f.user(); await h.mk({pz:100});
-  const put=f.storage.put; let hit=0;
-  f.storage.put=async (k,v)=>{ if (k.startsWith("pn:") && !hit++) assert.ok((await h.call("gacha",{kind:"sh",n:1})).got); return put(k,v); };
-  const r=await h.call("me",{nm:"あたらしい",fid:h.fid}); f.storage.put=put;
-  assert.ok(!r.err); assert.equal(h.gem(),460); assert.equal(h.account().glog.length,1); assert.ok(h.account().pn);
-});
-test("見送る時の返事は busy（503）で、口座は変わらない",async()=>{
-  const f=fixture(), h=await f.user(); await h.mk({pz:100}); f.rows.get("a:"+h.id).tv={d:"x"};
-  const orig=f.storage.get; let hit=0;
-  f.storage.get=async k=>{ const v=await orig(k); if (k==="a:"+h.id && ++hit===3) { f.storage.get=orig; f.rows.get("a:"+h.id).gem+=7; } return v; };
-  const r=await h.call("mission"); f.storage.get=orig; assert.equal(r.err,"busy"); assert.equal(h.gem(),507);
-});
-test("クランの報酬と別のジェムの動きが重なっても、両方が1回ずつ残る",async()=>{
-  const f=fixture(), h=await f.user(); await h.mk({pz:100});
-  h.account().cww={wk:-9,n:1,cid:"c"}; f.rows.set("cwp:-9",{c:["d"]});
-  const orig=f.storage.get; let done=0;
-  f.storage.get=async k=>{ const v=await orig(k); if (k==="cwp:-9" && !done++) f.rows.get("a:"+h.id).gem+=5; return v; };
-  const r=await h.call("me"); f.storage.get=orig;
-  assert.ok(!r.err); assert.equal(h.gem(),515); await h.call("me"); assert.equal(h.gem(),515);
-});
-test("ランク戦の結果とミッションが重なっても、2人のレートは両方動く",async()=>{
-  const f=fixture(), a=await f.user(1000), b=await f.user(1000), {id}=await a.mk({pz:100});
-  a.account().cww={wk:-9,n:1,cid:"c"}; f.rows.set("cwp:-9",{c:["d"]});
-  const m="abcdefghjkmn"; await a.call("rstart",{m,op:b.id,q:1}); await b.call("rstart",{m,op:a.id,q:1});
-  for (const u of [a,b]) await u.call("rhb",{m,s:u===a?[11,5]:[5,11],fin:1});
-  await b.call("rate",{m,op:a.id,win:false,nm:"b"});
-  const orig=f.storage.get; let hit=0, inj=0;
-  f.storage.get=async k=>{ const v=await orig(k); if (k==="a:"+b.id && !hit++ ) { f.storage.get=orig; await a.call("mission"); inj=1; } return v; };
-  const r=await a.call("rate",{m,op:b.id,win:true,nm:"a"}); f.storage.get=orig;
-  assert.ok(!r.err,JSON.stringify(r).slice(0,80));
-  const [x,y]=[a.account().rt,b.account().rt]; assert.equal(inj,1);
-  assert.equal(x-1000,1000-y,x+" "+y); assert.ok(x>1000);
-  assert.ok(a.account().mDay);
-});
-test("クランを作れなかった時は、前の加入申請もそのまま",async()=>{
-  const f=fixture(), h=await f.user(), o=await f.user(); await h.mk({pz:100});
-  h.account().clq="oldclan1"; f.rows.set("cl:oldclan1",{id:"oldclan1",n:"前のクラン",mem:[{id:o.id,r:2}],req:[{id:h.id}],jm:1});
-  const orig=f.storage.get; let hit=0;
-  f.storage.get=async k=>{ const v=await orig(k); if (k==="clidx" && !hit++) f.rows.get("a:"+h.id).gem-=40; return v; };
-  const r=await h.call("cl_new",{name:"あたらしい",nm:"x",fid:h.fid}); f.storage.get=orig;
-  assert.ok(hit,JSON.stringify(r).slice(0,90)); { assert.equal(r.err,"busy",JSON.stringify(r).slice(0,90)); assert.equal(f.rows.get("cl:oldclan1").req.length,1); assert.equal(h.gem(),460); }
+
+test("どの操作の途中に賞金・返金・預かりが入っても、大会のジェムは必ず1回だけ反映される",async()=>{
+  // 操作の途中の、口座を読んだ直後の1か所ずつに割り込ませる
+  const ops=[["me",{}],["mission",{}],["daily",{}],["gacha",{kind:"sh",n:1}],["save",null],["code",{}],["age",{band:"adult"}],["me",{nm:"なまえ",fid:1}]];
+  for (const [op,body] of ops) for (let at=1;at<=4;at++) for (const kind of ["prize","refund","hold"]) {
+    const f=fixture(); let u, act, delta;
+    if (kind==="prize") { const {id,ps:[a,b]}=await f.start({pz:80},2), {gi}=await room(id,a,b); await a.res(id,gi,true); u=a; delta=80; act=()=>b.res(id,gi,false); }
+    else { u=await f.user(); if (kind==="refund") { const {id}=await u.mk({pz:100}); delta=100; act=()=>f.post("tnstop",{id,code:f.code}); } else { delta=-100; act=()=>u.mk({pz:100}); } }
+    const before=u.gem(), orig=f.storage.get, tr=f.storage.transaction; let hit=0, done=0, inTx=0;
+    f.storage.transaction=fn=>tr.call(f.storage,async t=>{ inTx++; try { return await fn(t); } finally { inTx--; } });   // 取引の中には割り込めない
+    f.storage.get=async k=>{ const v=await orig(k); if (k==="a:"+u.id && !inTx && ++hit===at) { f.storage.get=orig; await act(); done=1; } return v; };
+    await u.call(op,op==="save"?{p:u.account().p,dv:"z"}:body.fid?{...body,fid:u.fid}:body); f.storage.get=orig; if (!done) await act();
+    await u.call("me"); await u.call("me");
+    const L=f.rows.get("tnG:"+u.id), x=u.account(); assert.equal(x.tng,L.n);
+    // ほかの操作で動いた分（受取の印・ガチャの記録）を引けば、大会の分だけが残る
+    const other=(x.mDay?2:0)-(x.glog?.length||0)*40;
+    assert.equal(x.gem-before-other,delta,[op,at,kind,x.gem,before,other].join());
+  }
 });
