@@ -1638,7 +1638,7 @@ function isoSince(t0, t1) {   // t0 より後・t1 より前に始まったほ�
   const o = {}; for (let k = 0; k < 8192 && k < ISO.i; k++) { const n = (ISO.i - 1 - k) & 8191, t = ISO.T[n]; if (t <= t0) break; if (t < t1) o[ISO.G[n]] = (o[ISO.G[n]] | 0) + 1; } return o;
 }
 // 大会のジェムを必ず台帳と合わせてから始める操作（起動・大会・ジェムを使うもの）。ほかは、大会のジェムが動いてから5分間だけ合わせる
-const TN_SETTLE = new Set(["me", "tnmine", "tnmk", "buy", "gacha", "cosga", "bpc", "cl_new"]);
+const TN_SETTLE = new Set(["me", "tnmine", "tnmk", "buy", "gacha", "cosga", "bpc", "cl_new", "mail", "mclaim"]);
 const TN_SPEND = new Set(["buy", "gacha"]);   // 書く時にも台帳を確かめる操作（クラン作成は下で別に見る）
 const tnDeps = () => ({
   profile: lgProf, profileChar, cosOf, beats: RHB, bad: ngBad, safe: ngSafe, day: jstDay, base: RT0, season,
@@ -3386,7 +3386,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       const ds = cs(b.ds, 100); if (ngBad(ds)) return J({ err: "ds" }, 400);
       c = { id, n, em: emOk(b.em), jm: Math.abs(b.jm | 0) % 3, ds, ic: rnd(6, CODE_A), mem: [m], req: [], t: now };
 const oldReq = a.clq;
-      a.gem -= COST; paidClamp(a); a.cl = id; delete a.clq; if (!await tournamentSpend(st, a)) return J({ err: "busy" }, 503); await saveC(c); await dropReq(oldReq);   // 支払いとクランが決まってから、前の申請を消す
+      a.gem -= COST; paidClamp(a); a.cl = id; delete a.clq; if (!await tournamentSpend(st, a)) return J({ err: "busy" }, 503); await saveC(c); try { await dropReq(oldReq); } catch (e) {}   // 支払いとクランが決まってから、前の申請を消す
       return J({ gem: a.gem | 0, clan: { id: c.id, n: c.n, em: c.em, jm: c.jm, rs: c.rs, ds: c.ds, ic: c.ic, r: 2, mem: [{ k: m.k, nm, r: 2, rt: m.rt, ch, fid: myFid, me: 1, on: "on" }], req: [] } });
     }
     if (action === "cl_join") {
