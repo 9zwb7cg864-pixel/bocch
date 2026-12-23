@@ -992,3 +992,32 @@ test("取引がやり直されても、買い物・報酬・賞金は一度だ�
   await play(id,a,b); assert.equal(a.gem(),680);
   assert.ok((await a.call("mission")).gem); assert.equal(a.gem(),682); await a.call("me"); assert.equal(a.gem(),682);
 });
+test("起動の問い合わせ（me）の途中で返金とガチャがあっても、巻き戻さない",async()=>{
+  const f=fixture(), h=await f.user(), {id}=await h.mk({pz:100}); assert.equal(h.gem(),500);
+  const orig=f.storage.get; let hit=0;
+  f.storage.get=async k=>{ const v=await orig(k); if (k==="a:"+h.id && ++hit===3) { f.storage.get=orig; assert.equal((await h.call("tnstop",{id})).ok,1); assert.ok((await h.call("gacha",{kind:"sh",n:1})).got); } return v; };
+  let r=await h.call("me",{nm:"なまえ",fid:h.fid}); f.storage.get=orig; if (r.err) r=await h.call("me",{nm:"なまえ",fid:h.fid});
+  assert.equal(h.gem(),560); assert.equal(h.account().glog.length,1); assert.ok(h.account().pn);
+});
+test("名前だけを変える処理は、同時の買い物の記録を残したまま写す",async()=>{
+  const f=fixture(), h=await f.user(); await h.mk({pz:100});
+  const put=f.storage.put; let hit=0;
+  f.storage.put=async (k,v)=>{ if (k.startsWith("pn:") && !hit++) assert.ok((await h.call("gacha",{kind:"sh",n:1})).got); return put(k,v); };
+  const r=await h.call("me",{nm:"あたらしい",fid:h.fid}); f.storage.put=put;
+  assert.ok(!r.err); assert.equal(h.gem(),460); assert.equal(h.account().glog.length,1); assert.ok(h.account().pn);
+});
+test("見送る時の返事は busy（503）で、口座は変わらない",async()=>{
+  const f=fixture(), h=await f.user(); await h.mk({pz:100}); f.rows.get("a:"+h.id).tv={d:"x"};
+  const orig=f.storage.get; let hit=0;
+  f.storage.get=async k=>{ const v=await orig(k); if (k==="a:"+h.id && ++hit===3) { f.storage.get=orig; f.rows.get("a:"+h.id).gem+=7; } return v; };
+  const r=await h.call("mission"); f.storage.get=orig; assert.equal(r.err,"busy"); assert.equal(h.gem(),507);
+});
+test("クランの報酬など、ジェムも動く書き込みが重なった時も、500 ではなく busy を返す",async()=>{
+  const f=fixture(), h=await f.user(); await h.mk({pz:100});
+  const wk=1; h.account().cww={wk:-9,n:1,cid:"c"}; f.rows.set("cwp:-9",{c:["d"]});
+  const orig=f.storage.get; let done=0;
+  f.storage.get=async k=>{ const v=await orig(k); if (k==="cwp:-9" && !done++) f.rows.get("a:"+h.id).gem+=5; return v; };
+  const r=await h.call("me"); f.storage.get=orig;
+  assert.equal(r.err,"busy"); assert.equal(h.gem(),505);
+  assert.ok(!(await h.call("me")).err); assert.equal(h.gem(),515);
+});
