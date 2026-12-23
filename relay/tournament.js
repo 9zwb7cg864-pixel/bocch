@@ -18,15 +18,15 @@ const seat = (t, m) => [t.teams[m.a][0], t.teams[m.b][0], t.teams[m.a][1], t.tea
 const HERE = 10;
 const next = (t, k) => t.st === "live" ? round(t).find(m => m.win == null && members(t, m).includes(k)) : null;
 
-// 受付は31日先まで、1つの回戦は7日まで（ジェムをいつまでも預からない）。賞金つきは4人（組）から。
-const OPEN_DAYS = 31, ROUND_DAYS = 7, PRIZE_MIN = 4;
-// 賞金を出せる主催者：レベル10以上で、作ってから3日たった口座（はじめのジェムを集めて渡す道をふさぐ）。
-const HOST_LV = 10, HOST_AGE = 3 * 86400, WIN_LV = 5;
+// 受付は31日先まで、1つの回戦は7日まで。
+const OPEN_DAYS = 31, ROUND_DAYS = 7;
+// 開けるのはレベル5から。優勝の称号は、8人以上が実際に試合をした大会だけ。
+const OPEN_LV = 5, CUP_MIN = 8;
 // 同じ試合のやり直しは3回まで。その後は主催者が決め、決めなければ期限で組み合わせの上の人。
 const RETRY = 3;
 
 function settings(b, now, bad) {
-  const { cap, min = 2, t0, wait = 5, watch = 0, pz = 0, rtMin = 0, rtMax = 0, deadlines = [], bo = [] } = b;
+  const { cap, min = 2, t0, wait = 5, watch = 0, rtMin = 0, rtMax = 0, deadlines = [], bo = [] } = b;
   const n = clean(b.n), ds = clean(b.ds ?? ""), pw = b.pw ?? "";
   if (!n || [...n].length > 20 || [...ds].length > 200 || bad(n) || bad(ds)) return error("name");
   if (typeof pw !== "string" || (pw && !between([...pw].length, 4, 12))) return error("pw");
@@ -37,10 +37,6 @@ function settings(b, now, bad) {
       !Array.isArray(deadlines) || (deadlines.length && deadlines.length !== rounds) ||
       deadlines.some((d, i) => !between(d, (deadlines[i-1] ?? t0) + 1, (deadlines[i-1] ?? t0) + ROUND_DAYS * 86400))) return error("time");
   if (!Array.isArray(bo) || bo.length > rounds || bo.some(x => x !== 1 && x !== 2)) return error("bo");
-  const split = b.split ?? [100, 0, 0];
-  if (!between(pz, 0, 500) || !Array.isArray(split) || !between(split.length, 1, 3) ||
-      split.some(x => !between(x, 0, 100)) || split.reduce((a, v) => a + v, 0) !== 100 ||
-      (!b.third && split[2]) || (pz && min < PRIZE_MIN)) return error("prize");
   const flags = {};
   for (const k of ["sg","pair","seed","third","fixed","play","off"]) {
     const v = b[k] ?? (k === "sg" ? 1 : 0);
@@ -48,7 +44,7 @@ function settings(b, now, bad) {
     flags[k] = Number(v);
   }
   const th = between(b.th, 0, 7) ? b.th : 0;
-  return { n, ds, th, ...flags, cap, min, t0, wait, watch, pz, rtMin, rtMax, deadlines, bo, split, pw: pw ? 1 : 0 };
+  return { n, ds, th, ...flags, cap, min, t0, wait, watch, rtMin, rtMax, deadlines, bo, pw: pw ? 1 : 0 };
 }
 
 function enter(t, a, mate, deps, now) {
@@ -131,111 +127,32 @@ async function log(tx, t, now, event) {
   await tx.put("tnHistory:" + t.id + ":" + suffix, item);
 }
 
-// ジェムの出入りは台帳 tnG:<口座> が正。口座の行には「どこまで反映したか」（tng）と残高を一緒に書く。
-// ほかの処理が古い口座の行で上書きしても、残高と tng が一緒に戻るので、次に読んだ時に足りない分だけ反映し直せる。
-const touched = new WeakMap();   // 台帳が最近動いた口座。この間の読み込みでは必ず照合する
-const TOUCH = 300, KEEP = 60, MOVED = Symbol();   // MOVED＝この取引で残高が動いた口座（保存されない）
-function apply(a, L, deps) {
-  let n = 0;
-  for (const e of L.e) {
-    if (e.s <= (a.tng || 0)) continue;
-    deps.paidInit(a);
-    a.gem = (a.gem || 0) + e.d;
-    a.gp = Math.max(0, a.gp + e.gp);
-    a.gy = Math.max(0, a.gy + e.gy);
-    deps.paidClamp(a);
-    if (e.h) deps.titles?.(a, { done:1 }, e.h);
-    a.tng = e.s;
-    n++;
-  }
-  return n;
-}
-// 台帳の未反映分を反映する。控え（最近60件）より古い所が抜けていたら、口座に未解決の印を付け、運営の記録に残す。
-async function catchUp(tx, a, L, now, deps) {
-  const from = a.tng || 0, first = L.e.find(e => e.s > from), n = apply(a, L, deps), lost = first ? first.s - from - 1 : 0;
-  if (lost) {
-    a.tngap = (a.tngap || 0) + lost;
-    await tx.put("tnLog:" + String(now).padStart(12, "0") + ":gap:" + a.id, { kind:"gap", uid:a.id, t:now, missing:lost, from });
-  }
-  return n;
-}
-async function move(tx, a, t, now, kind, d, gp, gy, deps) {
-  const key = "tnG:" + a.id, L = (await tx.get(key)) || { n:0, e:[] };
-  await catchUp(tx, a, L, now, deps);
-  (t[MOVED] ||= []).push(a.id);
-  L.e.push({ s:++L.n, d, gp, gy, id:t.id, kind, t:now });
-  if (L.e.length > KEEP) L.e = L.e.slice(-KEEP);
-  apply(a, L, deps);
-  await tx.put(key, L);
-  await tx.put("a:" + a.id, a);
-  await log(tx, t, now, { kind, uid:a.id, from:t.owner, amount:d, gp, gy });
-}
-// すでに取引の中にいる時（退会など）に使う。口座は書かないので、呼んだ側で使うか書く。
-export async function tournamentCatch(tx, a, now, deps) {
-  const L = await tx.get("tnG:" + a.id);
-  return L ? catchUp(tx, a, L, now, deps) : 0;
-}
-// 認証で口座を読んだ直後に呼ぶ。食い違いがあれば直した口座を返す。
-export async function tournamentSettle(st, id, always, now, depsOf) {
-  const at = touched.get(st)?.get(id);
-  if (!always && !(at && now - at < TOUCH)) return null;
-  const seen = await st.get("tnG:" + id);
-  if (!seen) return null;
-  const a0 = await st.get("a:" + id);
-  if (!a0 || (a0.tng || 0) >= seen.n) return a0 || null;   // 待っている間に変わっていることがあるので、読み直した方を使う
-  const deps = depsOf();
-  return st.transaction(async tx => {
-    const L = await tx.get("tnG:" + id), a = await tx.get("a:" + id);
-    if (!a) return null;
-    if (!await catchUp(tx, a, L, now, deps)) return a;
-    await tx.put("a:" + id, a);
-    return a;
-  });
-}
-// ジェムを使う操作の書き込み。読んでから書くまでの間に大会のジェムが動いていたら、書かずに false（残高が足りるかを見直すため）。
-export const tournamentStale = async (tx, a) => { const L = await tx.get("tnG:" + a.id); return !!L && L.n !== (a.tng || 0); };
-export const tournamentSpend = (st, a) => st.transaction(async tx => {
-  if (await tournamentStale(tx, a)) return false;
-  await tx.put("a:" + a.id, a);
-  return true;
-});
-const mark = (st, t, now) => {
-  const m = touched.get(st) || new Map();
-  touched.set(st, m);
-  for (const [k, v] of m) if (now - v >= TOUCH) m.delete(k);
-  for (const uid of t[MOVED] || []) m.set(uid, now);
-};
-
-// 大会の称号（初陣・表彰台・覇者・主催者）。大会の確定と同じ取引で、選手ごとに1回だけ数える（12/23）。
-// ジェムと同じ台帳に書くので、口座が古い写しで上書きされても、次に読んだ時に一緒に反映し直せる。
-// 打っていない人（不戦勝だけ・不戦敗だけ）は数えない。主催者は出場した人数で数える。
+// 大会の称号（初陣・表彰台・覇者・主催者と、シーズンごとの優勝）。大会の確定と同じ取引で、選手ごとに1回だけ数える。
+// 打っていない人（不戦勝だけ・不戦敗だけ）は数えない。開いた人の分は、出場した人数で数える。
 async function honor(tx, t, now, deps) {
   const entrants = t.teams.flat().length, host = t.owner, seen = new Set();
-  const write = async (uid, h) => {
+  const played = t.teams.map((_, i) => t.matches.some(m => sides(m).includes(i) && m.games.some(g => Object.keys(g.reports || {}).length)));
+  const people = t.teams.filter((_, i) => played[i]).flat().length;
+  // t.cup＝この大会で付いた優勝の称号のシーズン。付かなければ 0
+  t.cup = people >= CUP_MIN && !t.bent && played[t.ranks[0][0]] ? deps.sea(now) : 0;
+  const write = async (uid, info) => {
     const a = await tx.get("a:" + uid);
     if (!a) return;
-    const key = "tnG:" + uid, L = (await tx.get(key)) || { n:0, e:[] };
-    await catchUp(tx, a, L, now, deps);
-    (t[MOVED] ||= []).push(uid);
-    L.e.push({ s:++L.n, d:0, gp:0, gy:0, id:t.id, kind:"title", t:now, h });
-    if (L.e.length > KEEP) L.e = L.e.slice(-KEEP);
-    apply(a, L, deps);
-    await tx.put(key, L);
+    deps.titles(a, { done:1 }, info);
     await tx.put("a:" + uid, a);
   };
   for (const [i, team] of t.teams.entries()) {
-    const played = t.matches.some(m => sides(m).includes(i) && m.games.some(g => Object.keys(g.reports || {}).length));
     const place = t.ranks.findIndex(r => r.includes(i)) + 1;
     for (const k of team) {
       const uid = player2(t, k).uid;
       seen.add(uid);
-      if (played || uid === host) await write(uid, { played, official:!!t.off, place, host:uid === host, entrants });
+      if (played[i] || uid === host) await write(uid, { played:played[i], official:!!t.off, place, host:uid === host, entrants,
+        cup:played[i] && place === 1 ? t.cup : 0 });
     }
   }
-  if (!seen.has(host)) await write(host, { played:false, official:!!t.off, place:0, host:true, entrants });
+  if (!seen.has(host)) await write(host, { played:false, official:!!t.off, place:0, host:true, entrants, cup:0 });
 }
 
-// 同じ取引の中で残高・台帳・未精算額・大会の状態をまとめて確定する。
 async function finish(tx, t, now, st, deps) {
   if (!active(t)) return;
   t.st = st;
@@ -244,53 +161,7 @@ async function finish(tx, t, now, st, deps) {
     t.ranks = standings(t);
     if (deps.titles) await honor(tx, t, now, deps);
   }
-  if (!t.held) return;
-  const pays = [];   // [選手, ジェム]
-  t.unpaid = [];     // 渡さなかった分と理由（主催者に返す）
-  if (st === "done") {
-    const prizes = t.split.map(x => Math.floor(t.pz * x / 100));
-    let rem = t.pz - prizes.reduce((a,b) => a+b, 0);
-    for (let i = 0; rem; i++) if (t.pz * t.split[i] % 100) { prizes[i]++; rem--; }
-    for (const [i, prize] of prizes.entries()) {
-      if (!prize || (i === 2 && !round(t).some(m => m.third))) continue;
-      const side = t.ranks[i][0], team = t.teams[side];
-      // 1試合もコートに立たずに（不戦勝だけで）入賞した時は渡さない。
-      const played = t.matches.some(m => m.games.length && sides(m).includes(side));
-      for (const [j, k] of team.entries()) {
-        const amount = Math.floor(prize / team.length) + Number(j < prize % team.length);
-        if (!amount) continue;
-        const a = await tx.get("a:" + player2(t, k).uid);
-        const why = !a ? "gone" : a.ban ? "ban" : (deps.profile(a.p)?.lv | 0) < WIN_LV ? "lv" : !played ? "walkover" : "";
-        if (why) t.unpaid.push({ k, n:amount, why });
-        else pays.push([k, amount]);
-      }
-    }
-  }
-  // 預かった有償分は、ほかの人へ渡す分に無償から先に充て、残りを主催者に有償のまま戻す（自分の大会で入賞した分も同じ）。
-  const own = k => player2(t, k).uid === t.owner;
-  const others = pays.filter(([k]) => !own(k)).reduce((n, [, x]) => n + x, 0);
-  let gp = Math.max(0, (t.gp || 0) - Math.max(0, others - (t.held - (t.gp || 0)))), gy = t.gp ? Math.round(t.gy * gp / t.gp) : 0;
-  const back = n => {
-    const p = Math.min(n, gp), y = gp ? Math.round(gy * p / gp) : 0;
-    gp -= p; gy -= y;
-    return [p, y];
-  };
-  t.paid = [];
-  for (const [k, n] of pays) {
-    const a = await tx.get("a:" + player2(t, k).uid);
-    await move(tx, a, t, now, "prize", n, ...(own(k) ? back(n) : [0, 0]), deps);
-    t.held -= n;
-    t.paid.push({ k, n });
-  }
-  if (t.held) {
-    const host = await tx.get("a:" + t.owner);
-    // 退会済みの口座は復活させない。未受領分を運営の記録に残す。
-    if (!host) return log(tx, t, now, { kind:"pending", uid:t.owner, amount:t.held });
-    const n = t.held;
-    await move(tx, host, t, now, "refund", n, ...back(n), deps);
-    t.held = 0;
-    t.back = n;
-  }
+  await log(tx, t, now, { kind:"end", uid:t.owner, st, by:t.by || "", cnt:count(t) });
 }
 
 function endGame(m, winner, reason, now) {
@@ -433,11 +304,12 @@ function fix(t, b, now) {
     // やり直しても決まらない試合だけ、主催者が決められる。
     if (!m.hold) return error("match");
   } else {
-    // 賞金つきの大会では、両方の端末の結果が合った試合は変えられない。
-    if (t.pz && !m.walkover && m.games.every(g => g.reason === "result")) return error("agreed");
+    const agreed = !m.walkover && m.games.every(g => g.reason === "result");
     // 次の試合が始まっていたら、出場者や既に確定した結果を巻き戻さない。
     const affected = t.matches.filter(x => x.round === m.round + 1 && sides(x).some(i => sides(m).includes(i)));
     if (affected.some(x => x.room || x.games.length || x.win != null || x.retry)) return error("started");
+    // 2人の結果が合っていたのに変えた大会では、優勝の称号を付けない（友達に称号を渡せないように）。
+    if (agreed && !t.off) t.bent = 1;
     for (const x of affected) {
       const side = sides(m).includes(x.a) ? "a" : "b";
       x[side] = x.third ? from : b.win;
@@ -462,8 +334,6 @@ async function act(tx, t, action, b, a, owner, now, deps) {
   if (!active(t)) return error("closed");
   if (action === "tnstop") {
     if (!owner && a.id !== t.owner) return error("host");
-    // 賞金つきの大会は、始まったら主催者には止められない（負けそうになってから賞金を取り戻せないように）。運営は止められる。
-    if (!owner && t.pz && t.st === "live") return error("prize");
     t.by = owner ? "ops" : "host";
     await finish(tx, t, now, "stop", deps);
     return ok;
@@ -534,9 +404,9 @@ async function act(tx, t, action, b, a, owner, now, deps) {
 }
 
 function summary(t) {
-  const {id,n,sg,cap,st,t0,pw,rtMax,pz,off,host} = t;
+  const {id,n,sg,cap,st,t0,pw,rtMax,off,host} = t;
   const per = t.deadlines?.length ? Math.max(1, Math.round((t.deadlines[0] - t0) / 86400)) : 0;
-  return {id,n,th:t.th ?? 0,sg,cap,cnt:count(t),st,t0,per,pw,rtMin:t.rtMin ?? 0,rtMax,pz,off,host};
+  return {id,n,th:t.th ?? 0,sg,cap,cnt:count(t),st,t0,per,pw,rtMin:t.rtMin ?? 0,rtMax,off,host};
 }
 
 // 一覧の内容が変わる時だけ書く。準備の再送や片方だけの結果報告では書き直さない。
@@ -559,7 +429,7 @@ function listing(t) {
 
 function view(t, uid, now) {
   const me = player(t,uid)?.k ?? null;
-  const { ds,pair,min,seed,bo,third,fixed,deadlines,wait,watch,split,play,teams,ranks,changes } = t;
+  const { ds,pair,min,seed,bo,third,fixed,deadlines,wait,watch,play,teams,ranks,changes } = t;
   const players = t.players.map(({k,nm,rt,partner,ch="sausage",cs=""}) => ({k,nm,rt,partner,ch,cs}));
   const matches = t.matches.map(({room,ready,came,redo,miss,...m}) => ({
     ...m, games:m.games.map(({gi,win,reason,reports}) => {
@@ -569,9 +439,8 @@ function view(t, uid, now) {
     }), here:members(t, m).filter(k => t.st === "live" && m.win == null && now - (ready[k]?.t ?? 0) <= HERE), ready:Object.keys(ready).map(Number), playing:room ? 1 : 0, ...(room && t.sg && { w:player2(t, t.teams[m.a][0]).fid || "" })
   }));
   const mine = next(t, me);
-  const got = (t.paid || []).find(x => x.k === me)?.n || 0, lost = (t.unpaid || []).find(x => x.k === me)?.why || "";
-  return { ...summary(t), ds,pair,min,seed,bo,third,fixed,deadlines,wait,watch,split,play,teams,ranks,changes,
-    me, got, lost, by:t.by || "", ...(uid === t.owner && { back:t.back || 0 }), isHost:Number(uid === t.owner), players, matches, next:matches.find(m => m.id === mine?.id) || null };
+  return { ...summary(t), ds,pair,min,seed,bo,third,fixed,deadlines,wait,watch,play,teams,ranks,changes,
+    me, by:t.by || "", cup:t.cup || 0, isHost:Number(uid === t.owner), players, matches, next:matches.find(m => m.id === mine?.id) || null };
 }
 
 async function remember(tx, uid, id, exp, now, made) {
@@ -615,7 +484,6 @@ async function update(st, now, fn) {
     done = t;
   }); });
   if (done) {
-    mark(st, done, now);
     const cached = listCache.get(st);
     if (changed && cached?.list) {
       cached.list = cached.list.filter(x => x.id !== done.id);
@@ -698,17 +566,8 @@ export async function tournament(st, action, b, account, owner, now, deps) {
     if (!owner) return error("auth");
     if (id && (typeof id !== "string" || !/^[a-z0-9]{12}$/.test(id))) return error("id");
     const prefix = id ? "tnHistory:" + id + ":" : "tnLog:";
-    const rows = [...(await st.list({ prefix, reverse:true, limit:b.sum ? 1000 : 200 })).values()];
-    if (!b.sum) return { list:rows };
-    // 同じ主催者から同じ人へ賞金が続いていないかを見るための集計（多い順）。
-    const pairs = new Map(), total = { hold:0, prize:0, refund:0, pending:0 };
-    for (const x of rows) {
-      if (x.kind in total) total[x.kind] += Math.abs(x.amount);
-      if (x.kind !== "prize" || x.from === x.uid) continue;
-      const key = x.from + ">" + x.uid, p = pairs.get(key) || { from:x.from, to:x.uid, times:0, gem:0 };
-      p.times++; p.gem += x.amount; pairs.set(key, p);
-    }
-    return { total, pairs:[...pairs.values()].filter(p => p.times > 1).sort((a,b) => b.gem - a.gem).slice(0, 50) };
+    const rows = [...(await st.list({ prefix, reverse:true, limit:200 })).values()];
+    return { list:rows };
   }
   if (action === "otnsw") {
     // 大会の開け閉め：0＝閉じる／1＝公式だけ開ける／2＝だれでも開ける。止めても、始まっている大会は最後まで進む。
@@ -746,8 +605,7 @@ export async function tournament(st, action, b, account, owner, now, deps) {
       const side = m && (t.teams[m.a].includes(me) ? m.b : m.a);
       const call = m?.called ? { id:m.id, until:m.until, hold:m.hold ? 1 : 0, at:m.at || null, mine:t.teams[m.a].includes(me) ? 0 : 1,
         foe:t.teams[side].map(k => player2(t, k).nm).join("・"), foeHere:t.teams[side].every(k => now - (m.ready[k]?.t ?? 0) <= HERE) ? 1 : 0 } : null;
-      list.push({ ...listing(t), joined:me != null ? 1 : 0, isHost:Number(t.owner === account.id), call,
-        got:(t.paid || []).find(x => x.k === me)?.n || 0, back:t.owner === account.id ? t.back || 0 : 0, end:t.end || 0 });
+      list.push({ ...listing(t), joined:me != null ? 1 : 0, isHost:Number(t.owner === account.id), call, end:t.end || 0 });
     }
     return { mode, list };
   }
@@ -780,20 +638,16 @@ export async function tournament(st, action, b, account, owner, now, deps) {
     if (create) {
       const day = deps.day(now);
       if (a.tnDay === day || ((await tx.get("tnMine:" + a.id)) || []).some(x => x.o === day)) return error("daily");
-      if (opts.pz && !opts.off && ((deps.profile(a.p)?.lv | 0) < HOST_LV || now - (a.t || 0) < HOST_AGE)) return error("hostlv");
+      if (!opts.off && (deps.profile(a.p)?.lv | 0) < OPEN_LV) return error("hostlv");
       // 前に開いた大会が終わるまでは、次を開けない（一覧があふれないように）。
       if (!opts.off) for (const x of (await tx.get("tnMine:" + a.id)) || []) {
         if (x.x <= now) continue;
         const old = await tx.get("tn:" + x.id);
         if (old && old.owner === a.id && !old.off && active(old)) return error("open");
       }
-      const ledger = await tx.get("tnG:" + a.id);
-      // 照合の結果は、このあと大会を開けなくても残す。
-      if (ledger && await catchUp(tx, a, ledger, now, deps)) await tx.put("a:" + a.id, a);
-      if ((a.gem || 0) < opts.pz) return error("gem");
       if (await tx.get("tn:" + tid)) return error("id");
       const t = { ...opts, id:tid, st:"open", owner:a.id, host:clean(deps.safe(a.nm || deps.profile(a.p)?.name || "")).slice(0,12) || "NONAME",
-        digest, due:opts.t0, held:opts.pz, players:[], teams:[], matches:[], changes:[], ranks:[],
+        digest, due:opts.t0, players:[], teams:[], matches:[], changes:[], ranks:[],
         gi:0, seq:0, serial:0, round:0, events:0 };
       // ペアで申し込む大会は、相方を決めてから主催者も申し込む。
       if (t.play && (t.sg || !t.pair || b.mate)) {
@@ -801,16 +655,11 @@ export async function tournament(st, action, b, account, owner, now, deps) {
         if (joined.err) return joined;
       }
       if (!t.off) a.tnDay = day;
-      if (t.held) {
-        deps.paidInit(a);
-        // 無償から先に預かる。有償にかかった分だけ、個数と円換算額を大会に控える。
-        t.gp = Math.max(0, t.held - (a.gem - a.gp));
-        t.gy = t.gp ? a.gy - Math.round(a.gy * (a.gp - t.gp) / a.gp) : 0;
-        await move(tx, a, t, now, "hold", -t.held, -t.gp, -t.gy, deps);
-      } else await tx.put("a:" + a.id, a);
+      await tx.put("a:" + a.id, a);
+      await log(tx, t, now, { kind:"open", uid:a.id });
       await remember(tx, a.id, tid, expiry(t), now, t.off ? "" : day);
       await persist(t);
-      return { id:tid, gem:a.gem };
+      return { id:tid };
     }
     const t = await tx.get("tn:" + id);
     if (!t) return error("id");

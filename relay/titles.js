@@ -42,7 +42,9 @@ const characters = ["sausage","chorizo","frank","wiener","bologna"];
 const number = v => Number.isSafeInteger(v) && v > 0 ? Math.min(v, 999999999) : 0;
 const inc = (p, key, n = 1) => { p[key] = number((p[key] || 0) + n); };
 const best = (p, key, n) => { p[key] = Math.max(p[key] || 0, number(n)); };
-const known = key => typeof key === "string" && Object.hasOwn(catalog, key);
+// 大会の優勝の称号は、シーズンごとに cup1・cup2… と増える。そのシーズンの間だけもらえ、もらったらずっと使える
+const isCup = key => /^cup[1-9]\d{0,2}$/.test(key);
+const known = key => typeof key === "string" && (Object.hasOwn(catalog, key) || isCup(key));
 const own = (a, key) => known(key) && !!a.titles?.includes(key);
 const add = (a, key, news = true) => {
   if (own(a, key)) return;
@@ -212,7 +214,7 @@ export function division(a,k,lv,last) {
 }
 
 // 大会の確定取引からのみ呼ぶ。大会側で保存する参加者別の確定行に消し込みを付ける。
-export function tournament(a, entry, { official, place, entrants, host, played }) {
+export function tournament(a, entry, { official, place, entrants, host, played, cup }) {
   if (!entry.done || entry.titleCounted || entry.test || a.ban) return;
   entry.titleCounted = true;
   const p = init(a);
@@ -222,6 +224,7 @@ export function tournament(a, entry, { official, place, entrants, host, played }
     if (place === 1) inc(p,"cups");
   }
   if (host) best(p,"host",entrants);
+  if (cup) add(a,"cup" + cup);
   award(a);
 }
 // 順位表に載ってから取得した称号も反映。ページ内の軽い索引だけまとめて読む。
@@ -321,16 +324,21 @@ export async function manage(st, id, authenticate, action, b, ctx) {
     }
     if (action === "tseen" || action === "tshow") {
       const keys = b.keys;
-      if (!Array.isArray(keys) || keys.length > (action === "tshow" ? 3 : entries.length) ||
+      if (!Array.isArray(keys) || keys.length > (action === "tshow" ? 3 : 200) ||
           new Set(keys).size !== keys.length || !keys.every(k => own(a,k))) return { err:"title" };
       if (action === "tseen") a.titleNew = (a.titleNew || []).filter(k => !keys.includes(k));
       else a.titleShow = keys;
     }
     if (old !== JSON.stringify([a.tt,a.title,a.titleNew,a.titleShow,a.weekRank])) await tx.put("a:"+id,a);
     const view = { titles:a.titles || [], title:a.title || "", titleKey:a.titleKey || "", show:a.titleShow || [], fresh:a.titleNew || [] };
-    if (action === "ttl") view.list = entries.map(([key,{g,metric,target}]) => ({
-      key,g,target,n:own(a,key) ? target : Math.min(target,number(p[metric])),ok:own(a,key)
-    }));
+    if (action === "ttl") {
+      view.list = entries.map(([key,{g,metric,target}]) => ({
+        key,g,target,n:own(a,key) ? target : Math.min(target,number(p[metric])),ok:own(a,key)
+      }));
+      // 優勝の称号は、今のシーズンの分と、もう持っている分だけ出す
+      for (const key of new Set(["cup" + sea, ...(a.titles || []).filter(isCup)]))
+        view.list.push({ key,g:8,target:1,n:+own(a,key),ok:own(a,key) });
+    }
     return view;
   });
 }

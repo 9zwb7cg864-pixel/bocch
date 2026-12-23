@@ -1,4 +1,4 @@
-import { tournament, tournamentAlarm, tournamentCatch, tournamentSettle, tournamentSpend, tournamentStale } from "./tournament.js";
+import { tournament, tournamentAlarm } from "./tournament.js";
 import * as Week from "./weekrank.js";
 import { matchPattern, won } from "./referee.js";
 import {business, ingest} from "./business.js";
@@ -303,7 +303,7 @@ const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = awai
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
 const DELA_KEEP = 30 * 86400;
 const delaRest = a => { const { sh, shs, outh, code, p, glog, log, req, adj, gem, gp, gy, bpu, bpc, gear, cos, chars, cht, gtk, ctk10, cgp, spent, titles, srGot, xg, ...r } = a || {}; return r; };   // 控え dela: の rest（12/22）   // 消したアカウントの持ち物の控え（dela:）を残す日数（12/22）
-const SRV_VER = "12/25-nx1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/25-cp1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -1669,8 +1669,6 @@ function isoSince(t0, t1) {   // t0 より後・t1 より前に始まったほ�
   const o = {}; for (let k = 0; k < 8192 && k < ISO.i; k++) { const n = (ISO.i - 1 - k) & 8191, t = ISO.T[n]; if (t <= t0) break; if (t < t1) o[ISO.G[n]] = (o[ISO.G[n]] | 0) + 1; } return o;
 }
 // 大会のジェムを必ず台帳と合わせてから始める操作（起動・大会・ジェムを使うもの）。ほかは、大会のジェムが動いてから5分間だけ合わせる
-const TN_SETTLE = new Set(["me", "tnmine", "tnmk", "buy", "gacha", "cosga", "bpc", "cl_new", "mail", "mclaim"]);
-const TN_SPEND = new Set(["buy", "gacha"]);   // 書く時にも台帳を確かめる操作（クラン作成は下で別に見る）
 // 着けている衣装の鍵。端末の控えにあっても、サーバーで持っていない物・別のキャラの物は出さない（ランキングとプロフィールの絵に使う。12/23）
 function costumeOf(a, now) {
   const pr = lgProf(a.p) || {}, ch = profileChar(pr.ch?.eq), key = pr.cos?.eq?.[ch];
@@ -1678,7 +1676,7 @@ function costumeOf(a, now) {
 }
 const tnDeps = env => ({
   ...(titlesOn(env) && { titles: Titles.tournament }),
-  profile: lgProf, profileChar, cosOf, beats: RHB, bad: ngBad, safe: ngSafe, day: jstDay, base: RT0, season,
+  profile: lgProf, profileChar, cosOf, beats: RHB, bad: ngBad, safe: ngSafe, day: jstDay, base: RT0, season, sea: seaN,
   random: n => rnd(n, ID_A), hash: sha, ...ssPaid
 });
 export const ssTournamentAlarm = (st, now, env) => tournamentAlarm(st, now, tnDeps(env));
@@ -2878,7 +2876,6 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   // 旧アプリの adel は auth を削除成功として扱う。アカウントがない場合も端末のデータを残す。
   if (!signedIn(a, hh)) { await new Promise(r => setTimeout(r, 300)); return J({ err: action === "adel" ? "verify" : a && action === "me" && (a.outh || []).includes(hh) ? "out" : !a && action === "me" && (await st.get("dela:" + String(b.id || "").slice(0, 20)) || await st.get("del:" + String(b.id || "").slice(0, 20))) ? "gone" : "auth" }, 401); }   // gone（12/22）：このアカウントは削除ずみ（「別の端末に引き継がれました」と出さない）
   // 大会の賞金・預かりは台帳が正。ほかの処理の古い上書きで食い違っていたら、使う前にそろえる。ほかの操作の書き方は変えない。
-  { const fixed = await tournamentSettle(st, a.id, TN_SETTLE.has(action), now, () => tnDeps(env)); if (fixed) { a = fixed; if (!signedIn(a, hh)) return J({ err: "auth" }, 401); } }
   if (tn) {
     if (a.ban) return J({ err: "ban" }, 403);
     const result = await tournament(st, action, b, a, official, now, { ...tnDeps(env), minBv, valid: x => signedIn(x, hh) });
@@ -2886,7 +2883,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   }
   if (a.ban && BAN_NO.has(action)) return J({ err: "ban" }, 403);   // 停止したアカウント（持ち主の oban）：保存・ランダム対戦のレート・ごほうびの受け取り・ガチャを受け付けない（読み込み・購入・アカウント削除はできる）
   const put = async () => {
-    if (TN_SPEND.has(action)) { if (!await tournamentSpend(st, a)) return J({ err: "busy" }, 503); } else await st.put("a:" + a.id, a);
+    await st.put("a:" + a.id, a);
     return J(view(a, now, CC));
   };
   const day = jstDay(now);
@@ -2932,7 +2929,6 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     return st.transaction(async tx => {
       const a = await tx.get(accountKey);
       if (!signedIn(a, hh)) return J({ err: "verify" }, 401);
-      await tournamentCatch(tx, a, now, tnDeps(env));   // 控えを作る前に、大会のジェムの出入りを台帳と合わせる
       if (JSON.stringify(subscriptions(a)) !== JSON.stringify(list)) return denied();
       if (a.cl) { const c = await tx.get("cl:" + a.cl); if (c && Array.isArray(c.mem)) { const me = c.mem.find(m => m.id === a.id); c.mem = c.mem.filter(m => m.id !== a.id);
         const I = (await tx.get("clidx")) || {};
@@ -3545,8 +3541,8 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       const m = mk(); m.r = 2;
       const ds = cs(b.ds, 100); if (ngBad(ds)) return J({ err: "ds" }, 400);
       c = { id, n, em: emOk(b.em), jm: Math.abs(b.jm | 0) % 3, ds, ic: rnd(6, CODE_A), mem: [m], req: [], t: now };
-const oldReq = a.clq;
-      a.gem -= COST; paidClamp(a); a.cl = id; delete a.clq; if (!await tournamentSpend(st, a)) return J({ err: "busy" }, 503); await saveC(c); try { await dropReq(oldReq); } catch (e) {}   // 支払いとクランが決まってから、前の申請を消す
+await dropReq(a.clq);
+      a.gem -= COST; paidClamp(a); a.cl = id; delete a.clq; await st.put("a:" + a.id, a); await saveC(c);
       return J({ gem: a.gem | 0, clan: { id: c.id, n: c.n, em: c.em, jm: c.jm, rs: c.rs, ds: c.ds, ic: c.ic, r: 2, mem: [{ k: m.k, nm, r: 2, rt: m.rt, ch, fid: myFid, me: 1, on: "on" }], req: [] } });
     }
     if (action === "cl_join") {
@@ -4008,7 +4004,6 @@ await dropReq(a.clq, t.id);
       return st.transaction(async tx => {
         const current = await tx.get(accountKey);
         if (!signedIn(current, hh)) return J({ err: "auth" }, 401);
-        if (await tournamentStale(tx, current)) return J({ err: "busy" }, 503);
         const t = Xmas.clock(current, now, env), sale = Xmas.active(t);
         // 古い画面のセール確認から通常価格で買わせない。旧アプリの通常購入も期間中は割引。
         if (t >= GEAR_DIRECT_END || (b.xmas && !sale)) return J({ err: "ended" }, 410);
@@ -4104,7 +4099,6 @@ await dropReq(a.clq, t.id);
       if (!signedIn(cur, hh)) return { s: 401, j: { err: "auth" } };
       if (cur.ban) return { s: 403, j: { err: "ban" } };
       if (rk) { const done = await tx.get(rk); if (done) return { a: cur, got: done.got }; }
-      if (await tournamentStale(tx, cur)) return { s: 503, j: { err: "busy" } };
       if (useTk) { if (!Xmas.consumeCostumeTen(cur)) return { s: 402, j: { err: "tk" } }; }
       else { const cost = COSGA.c1 * n; if ((cur.gem | 0) < cost) return { s: 402, j: { err: "gem", need: cost - (cur.gem | 0) } }; cur.gem -= cost; paidClamp(cur); }
       const rnd01 = () => crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296;
