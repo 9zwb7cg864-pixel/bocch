@@ -298,7 +298,7 @@ const FQ_MOVE_END = Date.parse("2026-12-25T00:00:00+09:00") / 1000;   // 分け�
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
 const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = await st.get("rd:" + m); } catch (e) {} } return dn || null; };   // 結果（rate）で決まった試合か（メモリ → ストレージ。rd: は消さないので古い試合も分かる）
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
-const SRV_VER = "12/23-rb2";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/23-oa1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -2333,9 +2333,20 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     if (action === "oadj") {   // 持ち主：レート・勝ち数・負け数を足し引きする（切断の判定まちがいの補填など）。ランキングの表にも反映
       const t = await st.get("a:" + String(b.id || "")); if (!t) return J({ err: "none" }, 404);
       season(t, now); const cl = (v, m) => Math.max(-m, Math.min(m, v | 0));
+      // 12/23：d:1 ならダブルスのレート（drt・drw・drl、表は lbd:）。m に試合の番号を入れると、同じ試合・同じ種類の補填は2回目を入れない
+      const dq = b.d === 1, mid = String(b.m || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 24);
+      if (mid && (t.adj || []).some(x => x.m === mid && !!x.d === dq)) return J({ id: t.id, nm: t.nm || "", dup: 1 });
+      if (dq) {
+        const before = { rt: t.drt || RT0, rw: t.drw | 0, rl: t.drl | 0 };
+        t.drt = Math.max(0, before.rt + cl(b.rt, 500)); t.drw = Math.max(0, before.rw + cl(b.rw, 50)); t.drl = Math.max(0, before.rl + cl(b.rl, 50)); peak(t);
+        (t.adj = t.adj || []).push({ t: now, d: 1, rt: cl(b.rt, 500), rw: cl(b.rw, 50), rl: cl(b.rl, 50), ...(mid ? { m: mid } : {}), why: String(b.why || "").slice(0, 60) }); t.adj = t.adj.slice(-20);
+        await st.put("a:" + t.id, t);
+        { const lk = "lbd:" + seaN(now), lb = (await st.get(lk)) || {}; if (lb[t.id] || t.drw || t.drl) { lb[t.id] = [t.drt, t.nm || "", t.ch || "", t.drw | 0, t.drl | 0]; await st.put(lk, lb); } }
+        return J({ id: t.id, nm: t.nm || "", d: 1, before, after: { rt: t.drt, rw: t.drw, rl: t.drl } });
+      }
       const before = { rt: t.rt || RT0, rw: t.rw | 0, rl: t.rl | 0 };
       t.rt = Math.max(0, before.rt + cl(b.rt, 500)); t.rw = Math.max(0, before.rw + cl(b.rw, 50)); t.rl = Math.max(0, before.rl + cl(b.rl, 50));
-      (t.adj = t.adj || []).push({ t: now, rt: cl(b.rt, 500), rw: cl(b.rw, 50), rl: cl(b.rl, 50), why: String(b.why || "").slice(0, 60) }); t.adj = t.adj.slice(-20);
+      (t.adj = t.adj || []).push({ t: now, rt: cl(b.rt, 500), rw: cl(b.rw, 50), rl: cl(b.rl, 50), ...(mid ? { m: mid } : {}), why: String(b.why || "").slice(0, 60) }); t.adj = t.adj.slice(-20);
       await st.put("a:" + t.id, t);
       { const lb = await lbGet(st, "lb:" + seaN(now)); lb[t.id] = [t.rt, t.nm || "", t.ch || "", t.rw | 0, t.rl | 0]; lbDirty(st); await lbFlush(st); }
       return J({ id: t.id, nm: t.nm || "", before, after: { rt: t.rt, rw: t.rw, rl: t.rl } });
