@@ -1,6 +1,7 @@
 import * as Week from "./weekrank.js";
 import { matchPattern, won } from "./referee.js";
 import {business, ingest} from "./business.js";
+import * as Titles from "./titles.js";
 import { titleIndex } from "./titles.js";
 import * as Xmas from "./xmas.js";
 export { ticketCount as costumeTenCount, consumeCostumeTen } from "./xmas.js";
@@ -299,7 +300,7 @@ const FQ_MOVE_END = Date.parse("2026-12-25T00:00:00+09:00") / 1000;   // 分け�
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
 const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = await st.get("rd:" + m); } catch (e) {} } return dn || null; };   // 結果（rate）で決まった試合か（メモリ → ストレージ。rd: は消さないので古い試合も分かる）
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
-const SRV_VER = "12/23-rk3";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/23-ttl1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -314,7 +315,8 @@ async function singlesPair(st, id, op, now) {
 }
 const waiting = (queue, cs) => Array.from(queue.values()).filter(v => v.cs === cs).length;
 // 決着と利用状況を一緒に保存し、同じ試合を再送で数え直さない。
-const rankClock = now => ({ now, wk: jstWeek(now), today: jstDay(now), sea: seaN(now), season });
+const titlesOn = env => env?.SS_RANK === "1" && env.SS_TEST_NOW !== "1";
+const rankClock = (now,env) => ({ now, titles: titlesOn(env), wk: jstWeek(now), today: jstDay(now), sea: seaN(now), season });
 async function recordResult(st, key, result, inTx) {
   const save = async tx => {
     const prev = await tx.get(key);
@@ -1130,7 +1132,7 @@ function lunchRoll(a) {
   if (r < 198) return { color: "purple", kind: "gem", amount: 20 };
   return lunchRainbow(a);
 }
-async function lunchOpen(tx, a, no, now) {
+async function lunchOpen(tx, a, no, now, titles) {
   const k = "lunch:" + a.id, l = await tx.get(k), lunch = lunchView(l, now);
   if (!Number.isSafeInteger(no) || no < 1 || no > lunch.opened + 1) return { err: "number", lunch };
   const key = "lunchGift:" + a.id + ":" + no;
@@ -1150,6 +1152,7 @@ async function lunchOpen(tx, a, no, now) {
       a.pt = Math.max(now, (a.pt | 0) + 1); a.pd = "srv";
     }
     l.opened = no; l.rev++;
+    if (titles) Titles.boxes(a,no);
     const counts = (await tx.get("lunchStats")) || { all: {}, today: {} };
     if (counts.day !== lunch.day) { counts.day = lunch.day; counts.today = {}; }
     for (const c of [counts.all, counts.today]) c[gift.color] = (c[gift.color] || 0) + 1;
@@ -1202,7 +1205,7 @@ async function lunchStart(tx, id, b, now) {
 function lunchScore(s) {
   return Array.isArray(s) && s.length === 2 && s.every(v => Number.isInteger(v) && v >= 0 && v <= 15);
 }
-async function lunchResult(tx, id, b, now, mid) {
+async function lunchResult(tx, id, b, now, mid, titles) {
   const { m, seat, sc } = b;
   if (typeof m !== "string" || !/^[a-z0-9]{10,24}$/.test(m) || ![0, 1, 2, 3].includes(seat)) return { err: "match" };
   const key = "lunchMatch:" + m, x = await tx.get(key);
@@ -1225,8 +1228,9 @@ async function lunchResult(tx, id, b, now, mid) {
   if (x.end && x.end !== end) {
     await tx.put(key, { done: true, awards: x.aw || {} }); return { err: "mismatch" };
   }
+  if (!p.end && titles && (x.mode === "friend" || x.mode === "pair")) p.ts = Titles.stats(b.ts);
   if (!p.end) { p.end = now; p.win = !!b.win; x.end = end; x.winner = winner; await tx.put(key, x); }
-  const r = await lunchAward(tx, m, x, id, now);
+  const r = await lunchAward(tx, m, x, id, now, titles);
   if (!r.wait && !["rate", "inactive"].includes(r.err)) return r;
   // 12/20（持ち主の判断）：相手の報告が欠けた・確認が間に合わない時も、自分の結果が届いていれば少し待ってから自分の分を数える。
   // 箱は1日5箱までなので甘めにする。レートの判定は変えない。
@@ -1270,12 +1274,12 @@ async function lunchSelf(tx, m, x, id, now, force) {
   return { added: add };
 }
 // 結果報告が先に全員分届いたときは、レート確定時に処理。画面を閉じても再送に頼らない。
-async function lunchRated(st, m, id, now, wl) {
+async function lunchRated(st, m, id, now, wl, titles) {
   try {
     await st.transaction(async tx => {
       const x = await tx.get("lunchMatch:" + m);
       if (x?.done) return;
-      if (x?.end && (x.mode === "rand" || x.mode === "dq")) { const r = await lunchAward(tx, m, x, id, now); if (r && !r.err && !r.wait) return; }
+      if (x?.end && (x.mode === "rand" || x.mode === "dq")) { const r = await lunchAward(tx, m, x, id, now, titles); if (r && !r.err && !r.wait) return; }
       // 両方の結果がそろって決まったランダム対戦は、相手が古い版（箱の数え方を知らない）でも、ここで2人に加点する。
       if (wl) await lunchAwardRated(tx, m, wl, now);
     });
@@ -1304,7 +1308,7 @@ async function lunchAwardRated(tx, m, wl, now, winCount = 1) {
   }
   await tx.put("lunchMatch:" + m, { done: true, awards });
 }
-async function lunchAward(tx, m, x, id, now) {
+async function lunchAward(tx, m, x, id, now, titles) {
   const winner = x.winner, key = "lunchMatch:" + m;
   const seats = lunchSeats(x.mask), ids = seats.map(i => x.players[i]?.id);
   if (!seats.every(i => x.players[i]?.end)) return { wait: 1 };
@@ -1312,16 +1316,35 @@ async function lunchAward(tx, m, x, id, now) {
   if (x.mode === "rand") {
     const r = await tx.get("rd:" + m);
     if (!r) return { wait: 1 };
+    if (r.ttScore) titles = false;
     if (!r.both || r.t < x.start || r.w !== ids[winner] || r.l !== ids[1 - winner]) return { err: "rate" };
   } else if (x.mode === "dq") {
     const r = await tx.get("dqx:" + m);
     if (!r?.done) return { wait: 1 };
+    if (r.ttScore) titles = false;
     if (r.bad || r.one || r.lv || !r.d || seats.some(i => (i & 1 ? r.B : r.A)[i >> 1] !== ids[i] ||
         (r.winners ? r.winners.includes(ids[i]) : r.d[ids[i]] > 0) !== ((i & 1) === winner))) return { err: "rate" };
   }
+  const players = {};
   for (const uid of ids) {
     const a = await tx.get("a:" + uid);
     if (!a || a.ban || (await tx.get("lunchPlay:" + uid))?.m !== m) return { err: "inactive" };
+    players[uid] = a;
+  }
+  if (titles && !x.test && (x.mask === 3 || x.mask === 15)) {
+    const peer = x.mode === "friend" || x.mode === "pair";
+    const team = side => seats.filter(i => (i & 1) === side).map(i => x.players[i].id);
+    const W = team(winner), L = team(1-winner);
+    if (peer) Titles.match(players,W,L,now,{ friend:true, profile:lgProf,
+      reports:Object.fromEntries(seats.map(i => [x.players[i].id,x.players[i].ts])) });
+    const sc = x.end.split("/").map(Number);
+    for (const i of seats) {
+      const player = x.players[i], a = players[player.id];
+      if (player.win && (sc[3] || sc[1-winner] === 0 || sc[winner]-sc[1-winner] === 1 || player.mid[1] >= 10)) {
+        Titles.result(a,sc[winner],sc[1-winner],sc[3],player.mid);
+        await tx.put("a:"+a.id,a);
+      } else if (peer) await tx.put("a:"+a.id,a);
+    }
   }
   const awards = { ...(x.aw || {}) }, day = jstDay(now);
   for (const i of seats) {
@@ -2773,13 +2796,13 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       const current = await tx.get(accountKey);
       if (!signedIn(current, hh) || current.ban) return { err: "auth" };
       if (action === "lunchOpen") {
-        const result = await lunchOpen(tx, current, b.no, now);
+        const result = await lunchOpen(tx, current, b.no, now, titlesOn(env));
         // 4色版は紫で演出が止まる。応答の表示色だけ、既存のジェム用の虹にする。
         if (result.gift?.color === "purple" && b.colors !== 5) result.gift = { ...result.gift, color: "rainbow" };
         return result;
       }
       if (action === "lunchStart") return lunchStart(tx, current.id, b, now);
-      const r = await lunchResult(tx, current.id, b, now, action === "lunchPlay");
+      const r = await lunchResult(tx, current.id, b, now, action === "lunchPlay", titlesOn(env));
       if (action === "lunchEnd" && !r.wait) r.lunch = lunchView(await tx.get("lunch:" + current.id), now);
       return r;
     });
@@ -2854,11 +2877,18 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
 
   if (!a.wel) { a.wel = 1; a.gem = (a.gem | 0) + WEL; await st.put("a:" + a.id, a); }
   if (season(a, now)) await st.put("a:" + a.id, a);
-  const ranking = env.SS_RANK === "1";
+  const ranking = env.SS_RANK === "1", titles = titlesOn(env);
+  const titleAction = () => Titles.manage(st,a.id,t => signedIn(t,hh),action,b,{
+    now, sea:seaN(now), costumes:cosOf, roll:(tx,t) => Week.roll(tx,t,rankClock(now,env))
+  });
+  if (titles && Titles.actions.includes(action)) {
+    const reply = await titleAction();
+    return J(reply,reply.err === "auth" ? 403 : reply.err ? 400 : 200);
+  }
   const rankApi = ranking && { profile: lgProf, gear: SS_GEAR, safe: ngSafe, char: profileChar, pk: pkOf };
   if (ranking && ["rk", "rkseen", "rkw"].includes(action)) {
     if (a.ban) return J({ err: "ban" }, 403);
-    const data = await Week.read(st, action, b, a.id, rankClock(now), rankApi);
+    const data = await Week.read(st, action, b, a.id, rankClock(now,env), rankApi);
     return J(data, data.err === "none" ? 404 : data.err ? 400 : 200);
   }
   const checkBP = action === "me" || (action === "bpc" && b.row === "p") ||
@@ -2912,7 +2942,12 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     { const f = String(b.fid || "").replace(/\D/g, "").slice(0, 8); if (f.length === 8) { const L = ((await st.get("cli:" + f)) || []).filter(x => now - x.t < 7 * 86400); if (L.length) v.cli = L.length; } }
     if (c && CC !== "JP") { const r = await fxGet(st, now); if (r && r[c]) v.fx = { c, r: r[c] }; }
     { const t = await st.get("rht:" + a.id); if (t && now - t < 30 * 86400) v.rht = t; }   // 預けたバトル履歴があれば、その時刻（ほかの端末が受け取る合図）
-    if ((a.shs || []).length) v.md = 1;   // 引き継ぎ・Googleログインで、ほかの端末にもつながったことがある（履歴を預ける合図）
+    if ((a.shs || []).length) v.md = 1;
+    if (titles && !a.ban) {
+      const info = await titleAction();
+      if (info.err) return J(info,403);
+      Object.assign(v,info);
+    }   // 引き継ぎ・Googleログインで、ほかの端末にもつながったことがある（履歴を預ける合図）
     return J(v);
   }
   // ---- メール：自分あての一覧と、プレゼントの受け取り（1通につき1回）----
@@ -3100,10 +3135,11 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     a.rpd.n++; await st.put("a:" + a.id, a); return J({ ok: 1, left: 3 - a.rpd.n });
   }
   if (action === "prof") {   // ほかの人のプロフィール（フレンドID か プロフィールの鍵で）：名前・レベル・リーグ・レート・勝敗・キャラ・ビルド・クラン
-    let id = "";
+    let id = titles && b.self === 1 ? a.id : "";
     if (/^\d{8}$/.test(String(b.fid || ""))) id = (await st.get("fx:" + b.fid)) || "";
     else if (/^[0-9a-f]{16}$/.test(String(b.pk || ""))) id = (await st.get("px:" + b.pk)) || "";
     const t = id ? await st.get("a:" + id) : null; if (!t) return J({ err: "none" }, 404);
+    if (titles) season(t,now);
     let pr = {}; try { pr = JSON.parse((t.p && t.p["ss-prof"]) || "{}") || {}; } catch (e) {}
     // 標準品は 0。限定ラケット 100 は通常の抽選表に含めない。
     const gr = pr.gr || {};
@@ -3113,8 +3149,16 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     };
     const skill = Array.isArray(pr.tech) ? pr.tech[0] : "";
     let cl = null; if (t.cl) { const c = await st.get("cl:" + t.cl); if (c) cl = { n: c.n, em: c.em }; }
-    return J({ prof: { title: t.title || "", nm: ngSafe(t.nm || pr.name || ""), lv: pr.lv | 0, lp: pr.lp | 0, rt: t.rt || 0, rtx: peakOf(t, "rt"), drt: t.drt || RT0, drtx: peakOf(t, "drt"), rw: t.rw | 0, rl: t.rl | 0, ch: profileChar(pr.ch?.eq),
-      rk: eq("rk", pr.rk), sh: eq("sh", gr.sh), gt: eq("gt", gr.gt), hd: eq("hd", gr.hd), tech: PROFILE_SKILLS.has(skill) ? skill : "", cl, me: t.id === a.id ? 1 : 0 } });
+    const name = t.nm || pr.name;
+    const base = { title: t.title || "", nm: ngSafe(typeof name === "string" ? name : ""), lv: pr.lv | 0, lp: pr.lp | 0, rt: t.rt || 0, rtx: peakOf(t, "rt"), drt: t.drt || RT0, drtx: peakOf(t, "drt"), rw: t.rw | 0, rl: t.rl | 0, ch: profileChar(pr.ch?.eq),
+      rk: eq("rk", pr.rk), sh: eq("sh", gr.sh), gt: eq("gt", gr.gt), hd: eq("hd", gr.hd), tech: PROFILE_SKILLS.has(skill) ? skill : "", cl, me: t.id === a.id ? 1 : 0 };
+    if (!titles) return J({ prof:base });
+    const prof = Titles.profile(t,base,jstWeek(now));
+    for (const k of ["s","d"]) {
+      const board = k === "s" ? await lbGet(st,"lb:"+sn) : await st.get("lbd:"+sn);
+      if (board?.[id]) prof.r[k].pos = Object.keys(board).sort((x,y) => board[y][0]-board[x][0]).indexOf(id)+1;
+    }
+    return J({ prof });
   }
   if (action === "urpt") {   // 対戦相手を通報する（試合の結果から）。1人1日10回まで。管理ページの「不具合の報告」に出す
     const d = jstDay(now); if (!a.urd || a.urd.d !== d) a.urd = { d, n: 0 }; if (a.urd.n >= 10) return J({ err: "limit" }, 429);
@@ -3620,6 +3664,10 @@ await dropReq(a.clq, t.id);
       await st.put("a:" + a.id, a);
       if (!x.one && !x.lv && !x.bad && x.rp[a.id] == null && typeof b.win === "boolean") {
         x.rp[a.id] = b.win ? 1 : 0;
+        if (titles && x.ttDone && x.ttDone-x.t >= 10 && x.winners?.includes(a.id) === b.win && now - x.ttDone <= 120 && b.ts) {
+          Titles.techniques(a,Titles.stats(b.ts),b.win,x.ttDone);
+          await st.put(accountKey,a);
+        }
         await st.put("dqx:" + rk, x);
         return async st => {
           await snowDoubles(st);
@@ -3632,6 +3680,7 @@ await dropReq(a.clq, t.id);
     }
     if (x.rp[a.id] == null) {
       if (typeof b.win !== "boolean") x.xmInvalid = true;
+      if (titles && b.ts) (x.ts ||= {})[a.id] = Titles.stats(b.ts);
       x.rp[a.id] = b.win ? 1 : 0;
     }
     const ra = x.A.map(i => x.rp[i]).filter(v => v != null), rb = x.B.map(i => x.rp[i]).filter(v => v != null);
@@ -3667,28 +3716,36 @@ await dropReq(a.clq, t.id);
     const W = aw ? x.A : x.B, L = aw ? x.B : x.A;
     x.winners = W;
     x.d = {};
-    if (!x.cs) {
+    if (!x.cs || titles) {
       const acc = {};
       for (const i of [...x.A, ...x.B]) { const o = i === a.id ? a : await st.get("a:" + i); if (o) { if (o !== a) season(o, now); acc[i] = o; } }
       const tr = T => T.reduce((t, i) => t + ((acc[i] && acc[i].drt) || RT0), 0) / T.length;
-      const d = Math.max(1, Math.round(RK * (1 - 1 / (1 + Math.pow(10, (tr(L) - tr(W)) / 400)))));
-      const lk = "lbd:" + seaN(now), lb = (await st.get(lk)) || {};
-      const route = x.one ? (x.rp[a.id] ? "rate2_single_win" : "rate2_single_lose") : "rate2";
-      if (await leadGuard(st, day, rk, L, W, route)) { x.g = 1; x.p = L; }   // 点数でリードしていた側が負けにされた：負けた側のレートも負け数も動かさない
-      for (const i of W) await doublesRating(st, x, acc[i], d, now, protectFrom);
-      for (const i of L) { if (x.g) { x.d[i] = 0; continue; } await doublesRating(st, x, acc[i], -d, now, protectFrom); }
-      if (ranking) await Week.match(st, x, acc, W, L, !x.one, rankClock(now));
-      for (const o of Object.values(acc)) { lb[o.id] = [o.drt ?? RT0, o.nm || "", o.ch || "", o.drw | 0, o.drl | 0]; await st.put("a:" + o.id, o); }
-      const ks = Object.keys(lb); if (ks.length > 1600) { ks.sort((p, q) => lb[q][0] - lb[p][0]).slice(1500).forEach(k => delete lb[k]); }
-      // パーティで組んだ2人組の順位表（表示だけ）。相手がパーティでなければ、相手2人のレートの平均を相手の強さとみる
-      await pairRating(st, x, W, L, aw, tr, acc, now);
-      await st.put(lk, lb);
+      if (titles && !x.test && !x.xmInvalid) {
+        if (Titles.match(acc,W,L,now,{ ranked:!x.cs, reports:!x.one && now-x.t >= 10 ? x.ts : undefined, gap:tr(L)-tr(W), profile:lgProf })) x.ttDone = now;
+      }
+      delete x.ts;
+      if (x.cs) {
+        for (const o of Object.values(acc)) await st.put("a:"+o.id,o);
+      } else {
+        const d = Math.max(1, Math.round(RK * (1 - 1 / (1 + Math.pow(10, (tr(L) - tr(W)) / 400)))));
+        const lk = "lbd:" + seaN(now), lb = (await st.get(lk)) || {};
+        const route = x.one ? (x.rp[a.id] ? "rate2_single_win" : "rate2_single_lose") : "rate2";
+        if (await leadGuard(st, day, rk, L, W, route)) { x.g = 1; x.p = L; }   // 点数でリードしていた側が負けにされた：負けた側のレートも負け数も動かさない
+        for (const i of W) await doublesRating(st, x, acc[i], d, now, protectFrom);
+        for (const i of L) { if (x.g) { x.d[i] = 0; continue; } await doublesRating(st, x, acc[i], -d, now, protectFrom); }
+        if (ranking) await Week.match(st, x, acc, W, L, !x.one, rankClock(now,x.test ? null : env));
+        for (const o of Object.values(acc)) { lb[o.id] = [o.drt ?? RT0, o.nm || "", o.ch || "", o.drw | 0, o.drl | 0]; await st.put("a:" + o.id, o); }
+        const ks = Object.keys(lb); if (ks.length > 1600) { ks.sort((p, q) => lb[q][0] - lb[p][0]).slice(1500).forEach(k => delete lb[k]); }
+        // パーティで組んだ2人組の順位表（表示だけ）。相手がパーティでなければ、相手2人のレートの平均を相手の強さとみる
+        await pairRating(st, x, W, L, aw, tr, acc, now);
+        await st.put(lk, lb);
+      }
     } else await st.put("a:" + a.id, a);
     if (Xmas.active(now) || env.SS_TEST_NOW === "1") x.xmAt = now;
     x.done = 1; await recordResult(st, "dqx:" + rk, x, ranking); try { await st.delete("hs:" + rk); } catch (e) {}
     return async st => {
       await snowDoubles(st);
-      if (!x.one) await lunchRated(st, rk, a.id, now);
+      if (!x.one) await lunchRated(st, rk, a.id, now, undefined, titles);
       return doublesReply();
     };
   });
@@ -3727,7 +3784,12 @@ await dropReq(a.clq, t.id);
     const cl = Object.keys(x.lf.c), hostStale = hh ? hbEl(hh, now) > 12 : null;
     const leave = !meGap && (hostStale === true || (hostStale === null && cl.includes(mate) && cl.some(i => x.B.includes(i)) && now - x.lf.t >= 12));
     if (!leave) { await st.put("dqx:" + rk, x); return J(now - x.lf.t >= 24 ? { ...view(a, now, CC), void: 1 } : { wait: 1 }); }
+    const acc = {};
+    if (!x.cs || titles) for (const i of [host, ...x.B]) { const o = i === a.id ? a : await st.get("a:" + i); if (o) { if (o !== a) season(o, now); acc[i] = o; } }
+    if (titles && !x.test) Titles.match(acc,x.B,[host],now,{ ranked:!x.cs, profile:lgProf,
+      gap:(acc[host]?.drt ?? RT0) - x.B.reduce((sum,i) => sum + (acc[i]?.drt ?? RT0),0)/2 });
     if (x.cs) {
+      if (titles) for (const o of Object.values(acc)) await st.put("a:"+o.id,o);
       Object.assign(x, { done: 1, lv: host, d: {} });
       await recordResult(st, "dqx:" + rk, x, ranking);
       await st.delete("hs:" + rk);
@@ -3737,7 +3799,6 @@ await dropReq(a.clq, t.id);
         return J({ ...view(a, now, CC), done: 1, lv: 1, mate: a.id === mate ? 1 : 0, d: 0, cs: 1 });
       };
     }
-    const acc = {}; for (const i of [host, ...x.B]) { const o = i === a.id ? a : await st.get("a:" + i); if (o) { if (o !== a) season(o, now); acc[i] = o; } }
     const tr = T => T.reduce((t, i) => t + ((acc[i] && acc[i].drt) || RT0), 0) / T.length;
     const d = Math.max(1, Math.round(RK * (1 - 1 / (1 + Math.pow(10, (tr([host]) - tr(x.B)) / 400)))));
     x.d = {}; const lk = "lbd:" + seaN(now), lb = (await st.get(lk)) || {};
@@ -3745,7 +3806,7 @@ await dropReq(a.clq, t.id);
     if (await leadGuard(st, day, rk, x.A, x.B, "dq_leave", null, x.lf)) { x.g = 1; x.p = [host]; x.d[host] = 0; }
     else { await doublesRating(st, x, acc[host], -d, now, protectFrom); if (hh?.q && !(x.pg && x.pg[host])) lqAdd(acc[host], rk, now); }   // 12/20：ランク保護で守った負けは、あとでランクも減らさない（シングルスと同じ）
     x.d[mate] = 0;
-    if (ranking) await Week.match(st, x, acc, x.B, x.A, false, rankClock(now));
+    if (ranking) await Week.match(st, x, acc, x.B, x.A, false, rankClock(now,x.test ? null : env));
     for (const o of Object.values(acc)) { lb[o.id] = [o.drt ?? RT0, o.nm || "", o.ch || "", o.drw | 0, o.drl | 0]; await st.put("a:" + o.id, o); }
     await st.put(lk, lb); x.done = 1; x.lv = host; await recordResult(st, "dqx:" + rk, x, ranking); try { await st.delete("hs:" + rk); } catch (e) {}
     try { const fk = "ffs:" + day, f = (await st.get(fk)) || {}; f.dq_leave = (f.dq_leave | 0) + 1; await st.put(fk, f); } catch (e) {}
@@ -4044,7 +4105,11 @@ await dropReq(a.clq, t.id);
     const o = await st.get("a:" + oid);
     if (!o) return J({ err: "no op" }, 404);
     season(o, now);
+    if (titles && !r.test) Titles.match({[a.id]:a,[oid]:o},[wid],[lid],now,{
+      ranked:!r.cs, profile:lgProf, gap:wid === a.id ? o.rt-a.rt : a.rt-o.rt
+    });
     if (r.cs) {
+      if (titles) { await st.put(accountKey,a); await st.put("a:"+oid,o); }
       Object.assign(r, { w: wid, d: 0, y, e: now });
       await recordResult(st, k, r, ranking); await after(() => sqDone(m, [a.id, oid], now));
       return async st => {
@@ -4070,7 +4135,7 @@ await dropReq(a.clq, t.id);
     await cwWin(st, W_, now);
     await after(async st => { const lb = await lbGet(st, "lb:" + seaN(now)); for (const x of [a, o]) lb[x.id] = [x.rt ?? RT0, x.nm || "", x.ch || "", x.rw | 0, x.rl | 0]; lbTrim(lb); lbDirty(st); });
     await susNote(st, day, W_, L_, fpn + 1, now);
-    if (ranking) await Week.match(st, r, [a, o], [wid], [lid], y.startsWith("done_"), rankClock(now));
+    if (ranking) await Week.match(st, r, [a, o], [wid], [lid], y.startsWith("done_"), rankClock(now,r.test ? null : env));
     r.w = wid; r.l = lid; r.d = d; r.loss = prot || pgd ? 0 : -d; if (prot) r.p = lid; r.y = y; r.e = now; await recordResult(st, k, r, ranking); await after(() => sqDone(m, [a.id, oid], now));   // y・e：決まった道と時刻（あとから「なぜ負けになったか」を記録で答えられるように）
     await st.put("a:" + o.id, o); await st.put("a:" + a.id, a);
     return J({ ...view(a, now, CC), ...delta(r), d: singlesDelta(r, a.id), prot: r.p === a.id ? 1 : 0, why: ffWhy(y), win: wid === a.id ? 1 : 0, pg: pgOf(r, a.id) });
@@ -4110,7 +4175,7 @@ await dropReq(a.clq, t.id);
     if (!match || (match.np && !match.b)) return J({ err: "match" }, 400);   // 列で組んでいない試合（np）は、相手も同じ番号で登録していないと決めない（12/22）
     const cs = !!match.cs, started = match.started ?? match.t;
     if (!pending) {
-      await st.put(mk, { id: a.id, op, win, cs, started, reported: typeof b.win === "boolean", t: now }); await st.put("a:" + a.id, a);
+      await st.put(mk, { id: a.id, op, win, cs, started, reported: typeof b.win === "boolean", ...(titles && b.ts && {ts:Titles.stats(b.ts)}), t: now }); await st.put("a:" + a.id, a);
       // 先に送った側（ふつうは部屋を作った側）は、前は「待ち」だけ返されて、22秒後の聞き直しまでレートの増減が結果画面に出なかった。
       // 相手の結果はふつう1秒以内に届くので、ここで4秒まで待ち、決まったらその結果を返す（a は古くなるので読み直す。ここから先は a を書かない）
       return async st => {
@@ -4162,6 +4227,12 @@ await dropReq(a.clq, t.id);
     const pk = "rw:" + day + ":" + (win ? a.id + ">" + op : op + ">" + a.id), pn = (await st.get(pk)) | 0;   // 同じ人が同じ相手に勝った回数（勝ったり負けたりの連戦は何回でも動く）
     let d = 0, loss = 0;
     const result = { t: now, cs, both: !!both, w: win ? a.id : op, l: win ? op : a.id, d: 0, loss: 0 };
+    if (titles && !start?.test && !r.test && r.reported && typeof b.win === "boolean") {
+      Titles.match({[a.id]:a,[op]:o},[result.w],[result.l],now,{
+        ranked:!cs, profile:lgProf, gap:win ? o.rt-a.rt : a.rt-o.rt,
+        reports:confirmed ? { [op]:r.ts, [a.id]:Titles.stats(b.ts) } : {}
+      });
+    }
     if (!cs && pn < PAIR_MAX) {
       const W_ = win ? a : o, L_ = win ? o : a, rw = W_.rt || RT0, rl = L_.rt || RT0;
       d = Math.max(1, Math.round(RK * (1 - 1 / (1 + Math.pow(10, (rl - rw) / 400)))));
@@ -4170,7 +4241,7 @@ await dropReq(a.clq, t.id);
       else { loss = useProtection(L_, "s", started, protectFrom) ? 0 : -d; L_.rt = Math.max(0, rl + loss); L_.rl = (L_.rl | 0) + 1; }
       W_.rt = rw + d; peak(W_); W_.rw = (W_.rw | 0) + 1;
       await cwWin(st, W_, now);
-      if (ranking) await Week.match(st, result, [a, o], [W_.id], [L_.id], route === "rate" || route === "rate_single_lose", rankClock(now));
+      if (ranking) await Week.match(st, result, [a, o], [W_.id], [L_.id], route === "rate" || route === "rate_single_lose", rankClock(now,start?.test || r.test ? null : env));
       await st.put(pk, pn + 1); await susNote(st, day, W_, L_, pn + 1, now);
       await after(async st => { const lb = await lbGet(st, "lb:" + seaN(now)); for (const x of [a, o]) lb[x.id] = [x.rt ?? RT0, x.nm || "", x.ch || "", x.rw | 0, x.rl | 0]; lbTrim(lb); lbDirty(st); });
     }
@@ -4188,7 +4259,7 @@ await dropReq(a.clq, t.id);
         await Xmas.rated(st, m, [win ? a.id : op], [win ? op : a.id], now, env);
         if (!await reloadAccount()) return J({ err: "auth" }, 401);
       }
-      if (both) await lunchRated(st, m, a.id, now, [win ? a.id : op, win ? op : a.id]);
+      if (both) await lunchRated(st, m, a.id, now, [win ? a.id : op, win ? op : a.id], titles);
       return J({ ...view(a, now, CC), ...delta(result), ...singlesResult(result, a.id), cap: !cs && pn >= PAIR_MAX ? 1 : 0, cs: cs ? 1 : 0 });
     };
   });
@@ -4324,6 +4395,11 @@ export async function refSettle(st, m, s, verdict, env, now = Math.floor(Date.no
     const valid = W.length && ids.every(i => acc[i]);
     const tr = T => T.reduce((v, i) => v + (acc[i][rt] ?? RT0), 0) / T.length;
     const d = valid ? Math.max(1, Math.round(RK * (1 - 1 / (1 + 10 ** ((tr(host ? [L[0]] : L) - tr(W)) / 400))))) : 0;
+    const ttScore = valid && titlesOn(env) && !room.test && !x.test && !unresolved;
+    if (ttScore) {
+      Titles.match(acc,W,host ? [L[0]] : L,now,{ ranked:!room.cs, profile:lgProf, gap:tr(L)-tr(W) });
+      if (finish) for (const id of W) Titles.result(acc[id],s[win],s[1-win],false);
+    }
     const lb = dbl ? (await tx.get("lbd:" + seaN(now))) || {} : {};
     for (const id of ids) {
       const a = acc[id], before = a?.[rt] ?? RT0, winner = W.includes(id);
@@ -4343,7 +4419,7 @@ export async function refSettle(st, m, s, verdict, env, now = Math.floor(Date.no
       result[id] = { m, d: after - before, rt: after, win: !!valid && winner, prot: protect };
       if (a && valid) {
         if (env?.SS_RANK === "1" && !room.cs && !(host && id === L[1]) && !a.ban)
-          result[id].rkd = await Week.score(tx, a, dbl ? "d" : "s", before, winner ? L : W, winner, finish, rankClock(now));
+          result[id].rkd = await Week.score(tx, a, dbl ? "d" : "s", before, winner ? L : W, winner, finish, rankClock(now,ttScore ? env : null));
         lb[id] = [after, a.nm || "", a.ch || "", a[rw] | 0, a[rl] | 0];
         await tx.put("a:" + id, a);
       }
@@ -4353,6 +4429,7 @@ export async function refSettle(st, m, s, verdict, env, now = Math.floor(Date.no
       await tx.put("lbd:" + seaN(now), lb);
       const row = { A: teams[0], B: teams[1], pt: room.pt, t: x.t, done: 1, rp: {}, d: {} };
       for (const id of ids) { row.d[id] = result[id].d; row.rp[id] = +result[id].win; }
+      if (ttScore) row.ttScore = true;
       if (host) row.lv = L[0];
       if (!finish || !valid) row.one = 1;
       if (valid && finish) await pairRating(tx, row, W, L, win === 0, tr, acc, now);
@@ -4361,7 +4438,7 @@ export async function refSettle(st, m, s, verdict, env, now = Math.floor(Date.no
       const pk = "rw:" + day + ":" + W[0] + ">" + L[0], count = ((await tx.get(pk)) | 0) + 1;
       await tx.put(pk, count);
       await susNote(tx, day, acc[W[0]], acc[L[0]], count, now);
-      await tx.put("rd:" + m, { t: now, both: finish, w: W[0], l: L[0], d });
+      await tx.put("rd:" + m, { ...(ttScore && {ttScore:true}), t: now, both: finish, w: W[0], l: L[0], d });
     }
     const out = { t: x.t, end: now, s, ...(dispute ? { dispute } : {}), finish: !!valid && finish, result };
     await tx.put(key, out);

@@ -1,3 +1,4 @@
+import { division as titleDivision, war } from "./titles.js";
 // 部の線。人数を先に決め、今のレートの並びからその人数になる所に引く（2026-12-23 の集計：7日以内に遊んだ人）。
 // シーズンの変わり目に数え直し、from（始めるシーズン）を付けて下に足す。途中のシーズンの線は動かさない。
 const TABLE = [{
@@ -7,7 +8,7 @@ const TABLE = [{
 }];
 export const LOWEST = 8;
 export const lines = (k, sea) => (TABLE.findLast(x => sea >= x.from) || TABLE[0])[k];
-const SIZE = 20, GAP = 150, OPEN = 5, DAILY = 10, SAME = 3, HISTORY = 12;
+const SIZE = 20, GAP = 150, OPEN = 5, DAILY = 10, SAME = 3, HISTORY = 16;
 const WIN = 3, LOSS = 1, LEFT = 0, TOP = 5, PER = 4;
 const division = (k, rt, sea) => {
   const line = lines(k, sea);
@@ -50,13 +51,14 @@ async function close(tx, k, r, id, sea, initial) {
   return { wk: r.wk, lv: r.lv, pos, n, to, ...(why && { why }) };
 }
 
-async function state(tx, a, k, before, { sea, wk, today }) {
+async function state(tx, a, k, before, { sea, wk, today, titles }) {
   const states = a.weekRank ||= {};
   let r = states[k];
   if (!r || r.sea !== sea || r.wk !== wk) {
     const initial = division(k, before, sea);
     const last = r?.no ? await close(tx, k, r, a.id, sea, initial) : r?.last;
     const lv = r?.sea === sea ? (last && r.no ? last.to : r.lv) : initial;
+    if (titles) titleDivision(a,k,lv,r?.no ? last : null);
     r = states[k] = { wk, sea, lv, no: 0, go: 0, h: r?.h || [], last };
   }
   if (r.date !== today) Object.assign(r, { date: today, day: 0, foes: {} });
@@ -96,6 +98,7 @@ export async function score(tx, a, k, before, foes, win, finished, clock) {
   if (!a || a.ban) return;
   const { wk, today } = clock, rt = rate(a, k);
   const r = await state(tx, a, k, before, clock);
+  if (clock.titles && win && a.cww) war(a);
   const g = r.no ? await tx.get(key(k, r)) : await join(tx, k, r, a.id, before, today);
   if (g.date !== today) {
     g.date = today;
@@ -153,6 +156,10 @@ function player(a, api) {
     hd: outfit(a, api), title: a.title || "" };
 }
 
+export async function roll(tx,a,clock) {
+  for (const k of ["s","d"]) if (a.weekRank?.[k]) await state(tx,a,k,rate(a,k),clock);
+}
+
 export async function read(st, action, b, id, clock, api) {
   const k = b.k;
   if (k !== "s" && k !== "d") return { err: "bad" };
@@ -162,7 +169,7 @@ export async function read(st, action, b, id, clock, api) {
     if (!a || a.ban) return { err: "none" };
     clock.season(a, clock.now);
     const w = a[k === "s" ? "rw" : "drw"] | 0;
-    return { ...player(a, api), rt: rate(a, k), games: w + (a[k === "s" ? "rl" : "drl"] | 0), w, h: a.weekRank?.[k]?.h || [] };
+    return { ...player(a, api), rt: rate(a, k), games: w + (a[k === "s" ? "rl" : "drl"] | 0), w, h: a.weekRank?.[k]?.h?.slice(-12) || [] };
   }
   const result = await st.transaction(async tx => {
     const a = await tx.get("a:" + id);
