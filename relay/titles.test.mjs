@@ -16,7 +16,8 @@ test("68件の固定キー。旧アカウントの勝敗・持ち物・開封数
   f.rows.set("lunch:"+a.id,{opened:105});
   f.env.SS_RANK = "1";
   const r = await a.api("ttl");
-  assert.equal(r.list.length,68);
+  assert.equal(r.list.length,69);   // 68件＋今のシーズンの大会王者
+  assert.ok(r.list.some(x => /^cup\d+$/.test(x.key)));
   assert.equal(Object.keys(catalog).length,68);
   assert.equal(entry(r,"allChars").n,4);
   assert.equal(entry(r,"win1k").n,100);
