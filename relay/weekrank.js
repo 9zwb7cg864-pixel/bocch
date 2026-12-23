@@ -153,7 +153,7 @@ export function outfit(a, api) {
 function player(a, api) {
   const pr = api.profile(a.p);
   return { nm: api.safe(a.nm || pr?.name || ""), ch: api.char(pr?.ch?.eq || a.ch),
-    hd: outfit(a, api), title: a.title || "" };
+    hd: outfit(a, api), cs: api.costume?.(a) || "", title: a.title || "" };
 }
 
 export async function roll(tx,a,clock) {
@@ -219,7 +219,7 @@ export async function outfits(st, ids, api) {
   const keys = [...new Set(ids)].filter(id => !out.has(id)).map(id => "a:" + id);
   while (keys.length) {
     const page = await st.get(keys.splice(0, 10));
-    for (const [key, a] of page) out.set(key.slice(2), outfit(a, api));
+    for (const [key, a] of page) out.set(key.slice(2), { hd: outfit(a, api), cs: api.costume?.(a) || "" });
   }
-  return id => out.get(id) || "0";
+  return id => out.get(id) || { hd: "0", cs: "" };
 }

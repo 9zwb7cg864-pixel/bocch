@@ -1671,6 +1671,11 @@ function isoSince(t0, t1) {   // t0 より後・t1 より前に始まったほ�
 // 大会のジェムを必ず台帳と合わせてから始める操作（起動・大会・ジェムを使うもの）。ほかは、大会のジェムが動いてから5分間だけ合わせる
 const TN_SETTLE = new Set(["me", "tnmine", "tnmk", "buy", "gacha", "cosga", "bpc", "cl_new", "mail", "mclaim"]);
 const TN_SPEND = new Set(["buy", "gacha"]);   // 書く時にも台帳を確かめる操作（クラン作成は下で別に見る）
+// 着けている衣装の鍵。端末の控えにあっても、サーバーで持っていない物・別のキャラの物は出さない（ランキングとプロフィールの絵に使う。12/23）
+function costumeOf(a, now) {
+  const pr = lgProf(a.p) || {}, ch = profileChar(pr.ch?.eq), key = pr.cos?.eq?.[ch];
+  return typeof key === "string" && key.startsWith(ch + "_") && cosOf(a, now).includes(key) ? key : "";
+}
 const tnDeps = env => ({
   ...(titlesOn(env) && { titles: Titles.tournament }),
   profile: lgProf, profileChar, cosOf, beats: RHB, bad: ngBad, safe: ngSafe, day: jstDay, base: RT0, season,
@@ -2991,7 +2996,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const reply = await titleAction();
     return J(reply,reply.err === "auth" ? 403 : reply.err ? 400 : 200);
   }
-  const rankApi = ranking && { profile: lgProf, gear: SS_GEAR, safe: ngSafe, char: profileChar, pk: pkOf };
+  const rankApi = ranking && { profile: lgProf, gear: SS_GEAR, safe: ngSafe, char: profileChar, pk: pkOf, costume: a => costumeOf(a, now) };
   if (ranking && ["rk", "rkseen", "rkw"].includes(action)) {
     if (a.ban) return J({ err: "ban" }, 403);
     const data = await Week.read(st, action, b, a.id, rankClock(now,env), rankApi);
@@ -3293,7 +3298,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const base = { title: t.title || "", nm: ngSafe(typeof name === "string" ? name : ""), lv: pr.lv | 0, lp: pr.lp | 0, rt: t.rt || 0, rtx: peakOf(t, "rt"), drt: t.drt || RT0, drtx: peakOf(t, "drt"), rw: t.rw | 0, rl: t.rl | 0, ch: profileChar(pr.ch?.eq),
       rk: eq("rk", pr.rk), sh: eq("sh", gr.sh), gt: eq("gt", gr.gt), hd: eq("hd", gr.hd), tech: PROFILE_SKILLS.has(skill) ? skill : "", cl, me: t.id === a.id ? 1 : 0 };
     if (!titles) return J({ prof:base });
-    const prof = Titles.profile(t,base,jstWeek(now));
+    const prof = { ...Titles.profile(t,base,jstWeek(now)), cs: costumeOf(t, now) };
     for (const k of ["s","d"]) {
       const board = k === "s" ? await lbGet(st,"lb:"+sn) : await st.get("lbd:"+sn);
       if (board?.[id]) prof.r[k].pos = Object.keys(board).sort((x,y) => board[y][0]-board[x][0]).indexOf(id)+1;
@@ -4419,7 +4424,7 @@ await dropReq(a.clq, t.id);
     const i = all.findIndex(x => x[0].split("+").includes(a.id)), off = Math.max(0, Math.min(all.length, b.off | 0));
     const pg = all.slice(off, off + 100), title = await titleIndex(st, pg.flatMap(([id]) => id.split("+")));
     const hd = ranking && await Week.outfits(st, pg.flatMap(([id]) => id.split("+")), rankApi);
-    return J({ off, top: pg.map(([id, v]) => ({ ...(ranking && { hd: hd(id.split("+")[0]), hd2: hd(id.split("+")[1]) }), title: title(id.split("+")[0]), title2: title(id.split("+")[1]), me: id.split("+").includes(a.id) ? 1 : 0, rt: v[0], nm: ngSafe(v[1] || ""), nm2: ngSafe(v[2] || ""), ch: profileChar(v[3]), ch2: profileChar(v[4]), w: v[5], l: v[6] })), my: i < 0 ? 0 : i + 1, n: all.length, band: [], ...view(a, now, CC) });
+    return J({ off, top: pg.map(([id, v]) => ({ ...(ranking && { hd: hd(id.split("+")[0]).hd, cs: hd(id.split("+")[0]).cs, hd2: hd(id.split("+")[1]).hd, cs2: hd(id.split("+")[1]).cs }), title: title(id.split("+")[0]), title2: title(id.split("+")[1]), me: id.split("+").includes(a.id) ? 1 : 0, rt: v[0], nm: ngSafe(v[1] || ""), nm2: ngSafe(v[2] || ""), ch: profileChar(v[3]), ch2: profileChar(v[4]), w: v[5], l: v[6] })), my: i < 0 ? 0 : i + 1, n: all.length, band: [], ...view(a, now, CC) });
   }
   if (action === "lb") {
     const lb = b.k === "d" ? (await st.get("lbd:" + seaN(now))) || {} : await lbGet(st, "lb:" + seaN(now));
@@ -4429,7 +4434,7 @@ await dropReq(a.clq, t.id);
     const pg = all.slice(off, off + 100), pks = await Promise.all(pg.map(([id]) => pkOf(st, id)));
     const title = await titleIndex(st, pg.map(([id]) => id));
     const hd = ranking && await Week.outfits(st, pg.map(([id]) => id), rankApi);
-    return J({ off, ...(ranking && { myGr: Week.grade(i + 1) }), top: pg.map(([id, v], n) => ({ ...(ranking && { hd: hd(id), gr: Week.grade(off + n + 1) }), title: title(id), me: id === a.id ? 1 : 0, rt: v[0], nm: ngSafe(v[1] || ""), ch: profileChar(v[2]), w: v[3], l: v[4], pk: pks[n] })), my: i < 0 ? 0 : i + 1, n: all.length, band: RBAND, ...view(a, now, CC) });
+    return J({ off, ...(ranking && { myGr: Week.grade(i + 1) }), top: pg.map(([id, v], n) => ({ ...(ranking && { hd: hd(id).hd, cs: hd(id).cs, gr: Week.grade(off + n + 1) }), title: title(id), me: id === a.id ? 1 : 0, rt: v[0], nm: ngSafe(v[1] || ""), ch: profileChar(v[2]), w: v[3], l: v[4], pk: pks[n] })), my: i < 0 ? 0 : i + 1, n: all.length, band: RBAND, ...view(a, now, CC) });
   }
   if (action === "bpc") {   // バトルパス：段のジェム・チケット・シューズ／ガットを受け取る（1段1回。有料の列はアップグレードしたシーズンだけ）。コインと経験値はゲーム側
     const t = b.t | 0, row = b.row === "p" ? "p" : "f", sn = seaN(now);
