@@ -1,4 +1,4 @@
-import { tournament, tournamentAlarm } from "./tournament.js";
+import { tournament, tournamentAlarm, tournamentSettle } from "./tournament.js";
 import { matchPattern, won } from "./referee.js";
 import {business, ingest} from "./business.js";
 import { titleIndex } from "./titles.js";
@@ -1638,7 +1638,7 @@ function isoSince(t0, t1) {   // t0 より後・t1 より前に始まったほ�
   const o = {}; for (let k = 0; k < 8192 && k < ISO.i; k++) { const n = (ISO.i - 1 - k) & 8191, t = ISO.T[n]; if (t <= t0) break; if (t < t1) o[ISO.G[n]] = (o[ISO.G[n]] | 0) + 1; } return o;
 }
 const tnDeps = () => ({
-  profile: lgProf, profileChar, cosOf, beats: RHB, bad: ngBad, day: jstDay, base: RT0, season,
+  profile: lgProf, profileChar, cosOf, beats: RHB, bad: ngBad, safe: ngSafe, day: jstDay, base: RT0, season,
   random: n => rnd(n, ID_A), hash: sha, ...ssPaid
 });
 export const ssTournamentAlarm = (st, now) => tournamentAlarm(st, now, tnDeps());
@@ -2031,7 +2031,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   const txt = pre ? pre.t : await req.text();
   if (txt.length > (action === "save" ? 70000 : action === "rhput" || action === "pres_in" ? 1300000 : action === "rpt" ? 140000 : 40000)) return J({ err: "too large" }, 413);   // pres_in は最大3万人分（1人約20文字）   // rhput はバトル履歴（50試合を縮めたもの）   // 保存は土台（bs）も一緒に来るので大きめ
   let b; if (pre && pre.b !== undefined) b = pre.b; else try { b = JSON.parse(txt || "{}"); } catch (e) { return J({ err: "bad" }, 400); }
-  if (action === "otnlog" || (action === "tnstop" && b?.code)) {
+  if (action === "otnlog" || action === "otnsw" || (action === "tnstop" && b?.code)) {
     const denied = await ownerError(b?.code);
     if (denied) return denied;
     return J(await tournament(st, action, b, null, true, now, tnDeps()));
@@ -2765,7 +2765,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     return J({ id: (await st.get("s:" + String(b.sub || ""))) || "" });
   }
 
-  const tn = ["tnmk","tnls","tnget","tnjoin","tnleave","tnready","tnres","tnfix","tnstop"].includes(action);
+  const tn = ["tnmk","tnls","tnget","tnjoin","tnleave","tnready","tnres","tnfix","tnstop","tnmine","tnwish"].includes(action);
   if (tn && (!b || typeof b !== "object")) return J({ err: "bad" }, 400);
   const official = action === "tnmk" && !!b.off;
   if (official) {
@@ -2780,6 +2780,8 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   const reloadAccount = async () => { a = await st.get(accountKey); return signedIn(a, hh); };
   // 旧アプリの adel は auth を削除成功として扱う。アカウントがない場合も端末のデータを残す。
   if (!signedIn(a, hh)) { await new Promise(r => setTimeout(r, 300)); return J({ err: action === "adel" ? "verify" : "auth" }, 401); }
+  // 大会の賞金・預かりは台帳が正。ほかの処理の古い上書きで食い違っていたら、使う前にそろえる。
+  { const fixed = await tournamentSettle(st, a.id, action === "me" || action === "tnmine", now, tnDeps); if (fixed) { a = fixed; if (!signedIn(a, hh)) return J({ err: "auth" }, 401); } }
   if (tn) {
     if (a.ban) return J({ err: "ban" }, 403);
     const result = await tournament(st, action, b, a, official, now, { ...tnDeps(), minBv, valid: x => signedIn(x, hh) });
