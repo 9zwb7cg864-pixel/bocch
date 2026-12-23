@@ -996,3 +996,18 @@ test("口座が上書きされても、大会を開けるのは1日1回",async()
   f.rows.set("a:"+h.id,old); await h.call("me"); await f.post("tnstop",{id,code:f.code}); assert.equal(h.gem(),600);
   assert.equal((await h.mk()).err,"daily"); f.tick(86400); assert.ok((await h.mk()).id);
 });
+test("支払いの途中に預かりが入っても、残高はマイナスにならない",async()=>{
+  for (const [op,body] of [["gacha",{kind:"sh",n:1}],["cl_new",{name:"あたらしい",nm:"x"}]]) for (let at=1;at<=5;at++) {
+    const f=fixture(), h=await f.user(); h.account().gem=100;
+    const orig=f.storage.get, tr=f.storage.transaction; let hit=0, inTx=0, done=0;
+    f.storage.transaction=fn=>tr.call(f.storage,async t=>{ inTx++; try { return await fn(t); } finally { inTx--; } });
+    f.storage.get=async k=>{ const v=await orig(k); if (/^(a|tnG):/.test(k) && !inTx && ++hit===at) { f.storage.get=orig; done=1; assert.ok((await h.mk({pz:100})).id || 1); } return v; };
+    await h.call(op,{...body,fid:h.fid}); f.storage.get=orig; await h.call("me"); await h.call("me");
+    assert.ok(h.gem()>=0,[op,at,h.gem()].join());
+  }
+});
+test("主催者が出直しても、開けるのは1日1回",async()=>{
+  const f=fixture(), h=await f.user(), {id}=await h.mk({play:1}); delete h.account().tnDay;
+  assert.equal((await h.call("tnleave",{id})).ok,1); assert.equal((await h.join(id)).ok,1); await f.post("tnstop",{id,code:f.code});
+  assert.equal((await h.mk()).err,"daily");
+});

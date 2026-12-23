@@ -186,6 +186,13 @@ export async function tournamentSettle(st, id, always, now, depsOf) {
     return a;
   });
 }
+// ジェムを使う操作の書き込み。読んでから書くまでの間に大会のジェムが動いていたら、書かずに false（残高が足りるかを見直すため）。
+export const tournamentSpend = (st, a) => st.transaction(async tx => {
+  const L = await tx.get("tnG:" + a.id);
+  if (L && L.n !== (a.tng || 0)) return false;
+  await tx.put("a:" + a.id, a);
+  return true;
+});
 const mark = (st, t, now) => {
   const m = touched.get(st) || new Map();
   touched.set(st, m);
@@ -532,6 +539,7 @@ function view(t, uid, now) {
 async function remember(tx, uid, id, exp, now, made) {
   const key = "tnMine:" + uid, ids = (await tx.get(key)) || [];
   const rest = ids.filter(x => x.id !== id);
+  made ||= ids.find(x => x.id === id)?.o;   // 主催者が出直しても、開いた日の印は残す
   // 数が増えたら、もう終わった大会を実際の状態で見分ける（予定より早く終わった・止まったもの）。
   if (rest.length >= 20) for (const x of rest) if (x.x > now && !active((await tx.get("tn:" + x.id)) || {})) x.x = 0;
   const live = rest.filter(x => x.x > now);

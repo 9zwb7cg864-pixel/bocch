@@ -1,4 +1,4 @@
-import { tournament, tournamentAlarm, tournamentSettle } from "./tournament.js";
+import { tournament, tournamentAlarm, tournamentSettle, tournamentSpend } from "./tournament.js";
 import { matchPattern, won } from "./referee.js";
 import {business, ingest} from "./business.js";
 import { titleIndex } from "./titles.js";
@@ -1639,6 +1639,7 @@ function isoSince(t0, t1) {   // t0 より後・t1 より前に始まったほ�
 }
 // 大会のジェムを必ず台帳と合わせてから始める操作（起動・大会・ジェムを使うもの）。ほかは、大会のジェムが動いてから5分間だけ合わせる
 const TN_SETTLE = new Set(["me", "tnmine", "tnmk", "buy", "gacha", "cosga", "bpc", "cl_new"]);
+const TN_SPEND = new Set(["buy", "gacha"]);   // 書く時にも台帳を確かめる操作（クラン作成は下で別に見る）
 const tnDeps = () => ({
   profile: lgProf, profileChar, cosOf, beats: RHB, bad: ngBad, safe: ngSafe, day: jstDay, base: RT0, season,
   random: n => rnd(n, ID_A), hash: sha, ...ssPaid
@@ -2790,7 +2791,10 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     return J(result, result.err ? 409 : 200);
   }
   if (a.ban && BAN_NO.has(action)) return J({ err: "ban" }, 403);   // 停止したアカウント（持ち主の oban）：保存・ランダム対戦のレート・ごほうびの受け取り・ガチャを受け付けない（読み込み・購入・アカウント削除はできる）
-  const put = async () => { await st.put("a:" + a.id, a); return J(view(a, now, CC)); };
+  const put = async () => {
+    if (TN_SPEND.has(action)) { if (!await tournamentSpend(st, a)) return J({ err: "busy" }, 503); } else await st.put("a:" + a.id, a);
+    return J(view(a, now, CC));
+  };
   const day = jstDay(now);
 
   if (now < GO_1219 && app && (b.av | 0) >= 7 && (action === "me" || action === "lunch")) {   // 審査用：12/19 より前にアプリ1.0.4で開いた人に、ランチボックスを1つだけ渡す（相手も1.0.4でないと箱がたまらないため。公開は 12/19 以降なので、審査する人だけ）
@@ -3382,7 +3386,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       const ds = cs(b.ds, 100); if (ngBad(ds)) return J({ err: "ds" }, 400);
       c = { id, n, em: emOk(b.em), jm: Math.abs(b.jm | 0) % 3, ds, ic: rnd(6, CODE_A), mem: [m], req: [], t: now };
 await dropReq(a.clq);
-      a.gem -= COST; paidClamp(a); a.cl = id; delete a.clq; await st.put("a:" + a.id, a); await saveC(c);
+      a.gem -= COST; paidClamp(a); a.cl = id; delete a.clq; if (!await tournamentSpend(st, a)) return J({ err: "busy" }, 503); await saveC(c);
       return J({ gem: a.gem | 0, clan: { id: c.id, n: c.n, em: c.em, jm: c.jm, rs: c.rs, ds: c.ds, ic: c.ic, r: 2, mem: [{ k: m.k, nm, r: 2, rt: m.rt, ch, fid: myFid, me: 1, on: "on" }], req: [] } });
     }
     if (action === "cl_join") {
@@ -3890,7 +3894,7 @@ await dropReq(a.clq, t.id);
     for (const [id] of got) have.add(id); a.gear[kind] = [...have];
     (a.glog = a.glog || []).push({ t: now, kind, n }); a.glog = a.glog.slice(-50);
     if (a.gd && a.gd.v === GD_V) a.gd.gc = Math.min(60000, (+a.gd.gc || 0) + n * 280);   // かぶりのコイン（1回280まで）を、保存の使える分に足す（12/16）
-    const v = await put(); const o = await v.json(); return J({ ...o, got });
+    const v = await put(); if (v.status >= 400) return v; const o = await v.json(); return J({ ...o, got });
   }
   if (action === "cosga") {   // 衣装ガチャ：抽選・天井・支払い（ジェムか10連券）・衣装の記録を1つのトランザクションでサーバーが行う（端末から送られた結果や枚数では渡さない）
     const n = b.n === 10 ? 10 : 1, ch = String(b.ch || ""), useTk = n === 10 && !!b.tk;
