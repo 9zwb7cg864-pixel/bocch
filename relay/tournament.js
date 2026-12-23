@@ -529,14 +529,14 @@ function view(t, uid, now) {
     me, got, lost, by:t.by || "", ...(uid === t.owner && { back:t.back || 0 }), isHost:Number(uid === t.owner), players, matches, next:matches.find(m => m.id === mine?.id) || null };
 }
 
-async function remember(tx, uid, id, exp, now) {
+async function remember(tx, uid, id, exp, now, made) {
   const key = "tnMine:" + uid, ids = (await tx.get(key)) || [];
   const rest = ids.filter(x => x.id !== id);
   // 数が増えたら、もう終わった大会を実際の状態で見分ける（予定より早く終わった・止まったもの）。
   if (rest.length >= 20) for (const x of rest) if (x.x > now && !active((await tx.get("tn:" + x.id)) || {})) x.x = 0;
   const live = rest.filter(x => x.x > now);
   // 終わっていない大会は残し、終わったものは新しい順に20件まで。
-  await tx.put(key, [{ id, x:exp }, ...live, ...rest.filter(x => x.x <= now).slice(0, 20)]);
+  await tx.put(key, [{ id, x:exp, ...(made && { o:made }) }, ...live, ...rest.filter(x => x.x <= now).slice(0, 20)]);
 }
 // 念のための上限（予定の終わりから30日）。終わったかどうかは、ふだんは実際の状態で見分ける。
 const expiry = t => (t.deadlines.at(-1) ?? t.t0) + 30 * 86400;
@@ -733,7 +733,7 @@ export async function tournament(st, action, b, account, owner, now, deps) {
     }
     if (create) {
       const day = deps.day(now);
-      if (a.tnDay === day) return error("daily");
+      if (a.tnDay === day || ((await tx.get("tnMine:" + a.id)) || []).some(x => x.o === day)) return error("daily");
       if (opts.pz && !opts.off && ((deps.profile(a.p)?.lv | 0) < HOST_LV || now - (a.t || 0) < HOST_AGE)) return error("hostlv");
       // 前に開いた大会が終わるまでは、次を開けない（一覧があふれないように）。
       if (!opts.off) for (const x of (await tx.get("tnMine:" + a.id)) || []) {
@@ -762,7 +762,7 @@ export async function tournament(st, action, b, account, owner, now, deps) {
         t.gy = t.gp ? a.gy - Math.round(a.gy * (a.gp - t.gp) / a.gp) : 0;
         await move(tx, a, t, now, "hold", -t.held, -t.gp, -t.gy, deps);
       } else await tx.put("a:" + a.id, a);
-      await remember(tx, a.id, tid, expiry(t), now);
+      await remember(tx, a.id, tid, expiry(t), now, t.off ? "" : day);
       await persist(t);
       return { id:tid, gem:a.gem };
     }

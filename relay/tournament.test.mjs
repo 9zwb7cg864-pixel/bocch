@@ -983,3 +983,16 @@ test("どの操作の途中に賞金・返金・預かりが入っても、大�
     assert.equal(x.gem-before-other,delta,[op,at,kind,x.gem,before,other].join());
   }
 });
+test("古い口座の上書きのあと長くたっても、ジェムを使う前に必ず台帳と合わせる",async()=>{
+  const f=fixture(), h=await f.user(); h.account().gem=100;
+  const old=structuredClone(h.account()), {id}=await h.mk({pz:100}); f.rows.set("a:"+h.id,structuredClone(old)); f.tick(301);
+  assert.equal((await h.call("gacha",{kind:"sh",n:1})).err,"gem"); assert.equal(h.gem(),0);
+  const g=fixture(), {id:t,ps:[a,b]}=await g.start({pz:100},2); Object.assign(a.account(),{gem:100,gp:100,gy:200});
+  const o=structuredClone(a.account()); await play(t,a,b); g.rows.set("a:"+a.id,o); g.tick(301);
+  assert.ok((await a.call("gacha",{kind:"sh",n:1})).got); await a.call("me"); assert.deepEqual(balance(a),[160,100,200]);
+});
+test("口座が上書きされても、大会を開けるのは1日1回",async()=>{
+  const f=fixture(), h=await f.user(), old=structuredClone(h.account()), {id}=await h.mk({pz:50});
+  f.rows.set("a:"+h.id,old); await h.call("me"); await f.post("tnstop",{id,code:f.code}); assert.equal(h.gem(),600);
+  assert.equal((await h.mk()).err,"daily"); f.tick(86400); assert.ok((await h.mk()).id);
+});

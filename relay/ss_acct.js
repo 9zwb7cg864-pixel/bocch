@@ -1637,6 +1637,8 @@ export function isoNote(tag) {
 function isoSince(t0, t1) {   // t0 より後・t1 より前に始まったほかの処理の数（入れ物ごと）
   const o = {}; for (let k = 0; k < 8192 && k < ISO.i; k++) { const n = (ISO.i - 1 - k) & 8191, t = ISO.T[n]; if (t <= t0) break; if (t < t1) o[ISO.G[n]] = (o[ISO.G[n]] | 0) + 1; } return o;
 }
+// 大会のジェムを必ず台帳と合わせてから始める操作（起動・大会・ジェムを使うもの）。ほかは、大会のジェムが動いてから5分間だけ合わせる
+const TN_SETTLE = new Set(["me", "tnmine", "tnmk", "buy", "gacha", "cosga", "bpc", "cl_new"]);
 const tnDeps = () => ({
   profile: lgProf, profileChar, cosOf, beats: RHB, bad: ngBad, safe: ngSafe, day: jstDay, base: RT0, season,
   random: n => rnd(n, ID_A), hash: sha, ...ssPaid
@@ -2781,7 +2783,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   // 旧アプリの adel は auth を削除成功として扱う。アカウントがない場合も端末のデータを残す。
   if (!signedIn(a, hh)) { await new Promise(r => setTimeout(r, 300)); return J({ err: action === "adel" ? "verify" : "auth" }, 401); }
   // 大会の賞金・預かりは台帳が正。ほかの処理の古い上書きで食い違っていたら、使う前にそろえる。ほかの操作の書き方は変えない。
-  { const fixed = await tournamentSettle(st, a.id, action === "me" || action === "tnmine", now, tnDeps); if (fixed) { a = fixed; if (!signedIn(a, hh)) return J({ err: "auth" }, 401); } }
+  { const fixed = await tournamentSettle(st, a.id, TN_SETTLE.has(action), now, tnDeps); if (fixed) { a = fixed; if (!signedIn(a, hh)) return J({ err: "auth" }, 401); } }
   if (tn) {
     if (a.ban) return J({ err: "ban" }, 403);
     const result = await tournament(st, action, b, a, official, now, { ...tnDeps(), minBv, valid: x => signedIn(x, hh) });
