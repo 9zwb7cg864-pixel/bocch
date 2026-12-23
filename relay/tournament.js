@@ -200,12 +200,37 @@ const mark = (st, t, now) => {
   for (const uid of t[MOVED] || []) m.set(uid, now);
 };
 
+// 大会の称号（初陣・表彰台・覇者・主催者）。大会の確定と同じ取引で、選手ごとに1回だけ数える（12/23）。
+// 打っていない人（不戦勝だけ・不戦敗だけ）は数えない。主催者は出場した人数で数える。
+async function honor(tx, t, now, deps) {
+  const base = { done:1 }, joined = t.teams.flat(), host = t.owner, seen = new Set();
+  const write = async (uid, info) => {
+    const a = await tx.get("a:" + uid);
+    if (!a) return;
+    deps.titles(a, { ...base }, info);
+    await tx.put("a:" + uid, a);
+  };
+  for (const [i, team] of t.teams.entries()) {
+    const played = t.matches.some(m => sides(m).includes(i) && m.games.some(g => Object.keys(g.reports || {}).length));
+    const place = t.ranks.findIndex(r => r.includes(i)) + 1;
+    for (const k of team) {
+      const uid = player2(t, k).uid;
+      seen.add(uid);
+      if (played || uid === host) await write(uid, { played, official:!!t.off, place, host:uid === host, entrants:joined.length });
+    }
+  }
+  if (!seen.has(host)) await write(host, { played:false, official:!!t.off, place:0, host:true, entrants:joined.length });
+}
+
 // 同じ取引の中で残高・台帳・未精算額・大会の状態をまとめて確定する。
 async function finish(tx, t, now, st, deps) {
   if (!active(t)) return;
   t.st = st;
   t.end = now;
-  if (st === "done") t.ranks = standings(t);
+  if (st === "done") {
+    t.ranks = standings(t);
+    if (deps.titles) await honor(tx, t, now, deps);
+  }
   if (!t.held) return;
   const pays = [];   // [選手, ジェム]
   t.unpaid = [];     // 渡さなかった分と理由（主催者に返す）

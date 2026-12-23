@@ -65,7 +65,7 @@ function fixture() {
     return {h,id,ps};
   }
   return {env:obj.env,storage,rows,stats,user,start,code,now,post,tick:s=>now+=s,fail:k=>fail=k,
-    run:async()=>{ assert.ok(alarm && alarm<=now*1000); alarm=null; await ssTournamentAlarm(storage,now); }};
+    run:async()=>{ assert.ok(alarm && alarm<=now*1000); alarm=null; await ssTournamentAlarm(storage,now,obj.env); }};
 }
 
 async function room(id,...ps) {
@@ -1033,4 +1033,29 @@ test("メールの重複分の補正の前にも台帳と合わせる",async()=>
   const f=fixture(), h=await f.user(), o=await f.user(); h.account().gem=300; h.account().mc={s_t1gem:1}; f.rows.set("mcf2:s_t1gem",{[h.fid]:o.id});
   const old=structuredClone(h.account()); await h.mk({pz:100}); f.rows.set("a:"+h.id,old); f.tick(301);
   await h.call("mail",{fid:h.fid}); await h.call("me"); assert.ok(h.gem()>=0,String(h.gem())); assert.equal(h.account().mcdx,2);
+});
+
+test("大会の称号：公式の入賞・初陣・32人の主催は確定と同じ取引で1回だけ。止めてある時と不戦勝だけの人には付かない",async()=>{
+  for (const on of [true,false]) {
+    const f=fixture(); if (on) f.env.SS_RANK="1";
+    const {h,id,ps:[a,b,c,d]}=await f.start({off:1,code:f.code});
+    assert.equal(f.rows.get("tn:"+id).off,1);
+    const pair=async()=>{ for(const m of f.rows.get("tn:"+id).matches.filter(m=>m.win==null&&m.b!=null)) { const t=f.rows.get("tn:"+id), u=i=>[a,b,c,d].find(x=>x.id===t.players.find(p=>p.k===t.teams[i][0]).uid); await play(id,u(m.a),u(m.b)); } };
+    await a.get(id); await f.run?.().catch(()=>{});
+    await pair(); await pair();
+    const t=f.rows.get("tn:"+id); assert.equal(t.st,"done");
+    const uid=i=>t.players.find(p=>p.k===t.teams[i][0]).uid, has=(u,k)=>!!f.rows.get("a:"+u).titles?.includes(k);
+    const [w]=t.ranks[0], [s]=t.ranks[1];
+    assert.equal(has(uid(w),"champion"),on); assert.equal(has(uid(w),"podium"),on); assert.equal(has(uid(s),"podium"),on);
+    assert.equal(has(uid(s),"champion"),false);
+    for (const u of [a,b,c,d]) assert.equal(has(u.id,"debut"),on);
+    assert.equal(has(h.id,"debut"),false); assert.equal(has(h.id,"host32"),false);
+    assert.equal(f.rows.get("a:"+h.id).tt?.host,on?4:undefined);
+    await a.get(id); assert.equal(f.rows.get("a:"+uid(w)).tt?.cups,on?1:undefined);
+  }
+  // だれも打たずに終わった大会：初陣も入賞も付かない
+  const f=fixture(); f.env.SS_RANK="1";
+  const {id,ps}=await f.start({off:1,code:f.code},2);
+  for (let i=0;i<40 && f.rows.get("tn:"+id).st!=="done" && f.rows.get("tn:"+id).st!=="cancel";i++) { f.tick(200); await ps[0].get(id); try { await f.run(); } catch {} }
+  for (const u of ps) assert.equal((f.rows.get("a:"+u.id).titles||[]).length,0);
 });

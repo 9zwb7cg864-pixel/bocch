@@ -1025,7 +1025,7 @@ export class Topic extends DurableObject {
     if (await this.ctx.storage.get("ref")) return Ref.alarm(this);
     isoNote("alarm");
     const name = await this.ctx.storage.get("name");
-    if (!name) return ssTournamentAlarm(this.ctx.storage, Math.floor(Date.now() / 1000));
+    if (!name) return ssTournamentAlarm(this.ctx.storage, Math.floor(Date.now() / 1000), this.env);
     if (this.players(null) > 0) return;
     const live = this.env.TOPIC.get(this.env.TOPIC.idFromName("bocch-v1-live"));
     await live.fetch(new Request("https://relay/bocch-v1-live", { method: "POST", body: JSON.stringify({ t: "end", room: name.slice(9), why: "gone" }) }));

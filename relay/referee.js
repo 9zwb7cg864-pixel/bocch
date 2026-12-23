@@ -133,6 +133,14 @@ export function upgrade(ctx, req, m) {
   return new Response(null, { status: 101, webSocket: client });
 }
 
+// 有効時に保存した結果も、停止後の再照会では従来の形で返す。
+function sendResult(obj, ws, result) {
+  if (result?.rkd && obj.env?.SS_RANK !== "1") {
+    const { rkd, ...original } = result;
+    return send(ws, original);
+  }
+  return send(ws, result);
+}
 function send(ws, data) {
   try { ws.send(JSON.stringify(data)); } catch {}
 }
@@ -173,7 +181,7 @@ export async function receive(obj, ws, raw) {
   const now = Date.now();
   const r = await st.get("ref") || (join && start(m, teams, now));
   if (!r || r.m !== m || (!join && r.live[a.id]?.key !== a.key)) return;
-  if (r.result) return send(ws, r.result[a.id]);
+  if (r.result) return sendResult(obj, ws, r.result[a.id]);
   if (r.verdict) return send(ws, r.verdict.legacy ? { waiting: true } : { ready: true, n: r.n });
   const waiting = !joined(r);
   timeout(r, now);
@@ -226,6 +234,6 @@ export async function alarm(obj) {
   await st.deleteAlarm();
   for (const ws of obj.ctx.getWebSockets("ref")) {
     const a = ws.deserializeAttachment();
-    if (a.id) send(ws, r.result[a.id]);
+    if (a.id) sendResult(obj, ws, r.result[a.id]);
   }
 }
