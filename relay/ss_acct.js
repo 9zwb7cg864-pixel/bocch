@@ -1,4 +1,4 @@
-import { tournament, tournamentAlarm, tournamentSettle, tournamentSpend } from "./tournament.js";
+import { tournament, tournamentAlarm, tournamentSettle, tournamentSpend, tournamentStale } from "./tournament.js";
 import { matchPattern, won } from "./referee.js";
 import {business, ingest} from "./business.js";
 import { titleIndex } from "./titles.js";
@@ -3385,8 +3385,8 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       const m = mk(); m.r = 2;
       const ds = cs(b.ds, 100); if (ngBad(ds)) return J({ err: "ds" }, 400);
       c = { id, n, em: emOk(b.em), jm: Math.abs(b.jm | 0) % 3, ds, ic: rnd(6, CODE_A), mem: [m], req: [], t: now };
-await dropReq(a.clq);
-      a.gem -= COST; paidClamp(a); a.cl = id; delete a.clq; if (!await tournamentSpend(st, a)) return J({ err: "busy" }, 503); await saveC(c);
+const oldReq = a.clq;
+      a.gem -= COST; paidClamp(a); a.cl = id; delete a.clq; if (!await tournamentSpend(st, a)) return J({ err: "busy" }, 503); await saveC(c); await dropReq(oldReq);   // 支払いとクランが決まってから、前の申請を消す
       return J({ gem: a.gem | 0, clan: { id: c.id, n: c.n, em: c.em, jm: c.jm, rs: c.rs, ds: c.ds, ic: c.ic, r: 2, mem: [{ k: m.k, nm, r: 2, rt: m.rt, ch, fid: myFid, me: 1, on: "on" }], req: [] } });
     }
     if (action === "cl_join") {
@@ -3815,6 +3815,7 @@ await dropReq(a.clq, t.id);
       return st.transaction(async tx => {
         const current = await tx.get(accountKey);
         if (!signedIn(current, hh)) return J({ err: "auth" }, 401);
+        if (await tournamentStale(tx, current)) return J({ err: "busy" }, 503);
         const t = Xmas.clock(current, now, env), sale = Xmas.active(t);
         // 古い画面のセール確認から通常価格で買わせない。旧アプリの通常購入も期間中は割引。
         if (t >= GEAR_DIRECT_END || (b.xmas && !sale)) return J({ err: "ended" }, 410);
@@ -3910,6 +3911,7 @@ await dropReq(a.clq, t.id);
       if (!signedIn(cur, hh)) return { s: 401, j: { err: "auth" } };
       if (cur.ban) return { s: 403, j: { err: "ban" } };
       if (rk) { const done = await tx.get(rk); if (done) return { a: cur, got: done.got }; }
+      if (await tournamentStale(tx, cur)) return { s: 503, j: { err: "busy" } };
       if (useTk) { if (!Xmas.consumeCostumeTen(cur)) return { s: 402, j: { err: "tk" } }; }
       else { const cost = COSGA.c1 * n; if ((cur.gem | 0) < cost) return { s: 402, j: { err: "gem", need: cost - (cur.gem | 0) } }; cur.gem -= cost; paidClamp(cur); }
       const rnd01 = () => crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296;

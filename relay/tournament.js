@@ -187,9 +187,9 @@ export async function tournamentSettle(st, id, always, now, depsOf) {
   });
 }
 // ジェムを使う操作の書き込み。読んでから書くまでの間に大会のジェムが動いていたら、書かずに false（残高が足りるかを見直すため）。
+export const tournamentStale = async (tx, a) => { const L = await tx.get("tnG:" + a.id); return !!L && L.n !== (a.tng || 0); };
 export const tournamentSpend = (st, a) => st.transaction(async tx => {
-  const L = await tx.get("tnG:" + a.id);
-  if (L && L.n !== (a.tng || 0)) return false;
+  if (await tournamentStale(tx, a)) return false;
   await tx.put("a:" + a.id, a);
   return true;
 });
@@ -542,9 +542,9 @@ async function remember(tx, uid, id, exp, now, made) {
   made ||= ids.find(x => x.id === id)?.o;   // 主催者が出直しても、開いた日の印は残す
   // 数が増えたら、もう終わった大会を実際の状態で見分ける（予定より早く終わった・止まったもの）。
   if (rest.length >= 20) for (const x of rest) if (x.x > now && !active((await tx.get("tn:" + x.id)) || {})) x.x = 0;
-  const live = rest.filter(x => x.x > now);
+  const live = rest.filter(x => x.x > now), last = ids.reduce((d, x) => x.o > d ? x.o : d, "");   // 最後に開いた日の印は、件数に関係なく残す（1日1回のため）
   // 終わっていない大会は残し、終わったものは新しい順に20件まで。
-  await tx.put(key, [{ id, x:exp, ...(made && { o:made }) }, ...live, ...rest.filter(x => x.x <= now).slice(0, 20)]);
+  await tx.put(key, [{ id, x:exp, ...(made && { o:made }) }, ...live, ...rest.filter(x => x.x <= now).filter((x, i) => i < 20 || (x.o && x.o === last))]);
 }
 // 念のための上限（予定の終わりから30日）。終わったかどうかは、ふだんは実際の状態で見分ける。
 const expiry = t => (t.deadlines.at(-1) ?? t.t0) + 30 * 86400;

@@ -997,7 +997,7 @@ test("口座が上書きされても、大会を開けるのは1日1回",async()
   assert.equal((await h.mk()).err,"daily"); f.tick(86400); assert.ok((await h.mk()).id);
 });
 test("支払いの途中に預かりが入っても、残高はマイナスにならない",async()=>{
-  for (const [op,body] of [["gacha",{kind:"sh",n:1}],["cl_new",{name:"あたらしい",nm:"x"}]]) for (let at=1;at<=5;at++) {
+  for (const [op,body] of [["gacha",{kind:"sh",n:1}],["cl_new",{name:"あたらしい",nm:"x"}],["cosga",{ch:"sausage",n:1,rq:"q1"}],["buy",{kind:"rk",k:"1"}]]) for (let at=1;at<=5;at++) {
     const f=fixture(), h=await f.user(); h.account().gem=100;
     const orig=f.storage.get, tr=f.storage.transaction; let hit=0, inTx=0, done=0;
     f.storage.transaction=fn=>tr.call(f.storage,async t=>{ inTx++; try { return await fn(t); } finally { inTx--; } });
@@ -1009,5 +1009,23 @@ test("支払いの途中に預かりが入っても、残高はマイナスに�
 test("主催者が出直しても、開けるのは1日1回",async()=>{
   const f=fixture(), h=await f.user(), {id}=await h.mk({play:1}); delete h.account().tnDay;
   assert.equal((await h.call("tnleave",{id})).ok,1); assert.equal((await h.join(id)).ok,1); await f.post("tnstop",{id,code:f.code});
+  assert.equal((await h.mk()).err,"daily");
+});
+
+test("衣装ガチャ・セール・クラン作成も、途中で古い口座に上書きされたらマイナスにせず見送る",async()=>{
+  for (const [op,body] of [["gacha",{kind:"sh",n:1}],["cosga",{ch:"sausage",n:1,rq:"q1"}],["cl_new",{name:"あたらしい",nm:"x"}]]) for (let at=1;at<=3;at++) {
+    const f=fixture(), h=await f.user(); h.account().gem=100; h.account().clq="oldclan1";
+    f.rows.set("cl:oldclan1",{id:"oldclan1",n:"前",mem:[],req:[{id:h.id}],jm:1});
+    const old=structuredClone(h.account()), orig=f.storage.get, tr=f.storage.transaction; let hit=0, inTx=0;
+    f.storage.transaction=fn=>tr.call(f.storage,async t=>{ inTx++; try { return await fn(t); } finally { inTx--; } });
+    f.storage.get=async k=>{ const v=await orig(k); if (/^(a|tnG):/.test(k) && !inTx && ++hit===at) { f.storage.get=orig; await h.mk({pz:100}); f.rows.set("a:"+h.id,structuredClone(old)); } return v; };
+    const r=await h.call(op,{...body,fid:h.fid}); f.storage.get=orig; await h.call("me");
+    assert.ok(h.gem()>=0,[op,at,h.gem(),r.err].join());
+    if (op==="cl_new" && r.err) assert.equal(f.rows.get("cl:oldclan1").req.length,1);
+  }
+});
+test("開いた日の印は、ほかの大会の履歴が増えても残る",async()=>{
+  const f=fixture(), h=await f.user(), {id}=await h.mk(); await f.post("tnstop",{id,code:f.code}); delete h.account().tnDay;
+  for (let i=0;i<25;i++) { const u=await f.user(), r=await u.mk(); assert.equal((await h.join(r.id)).ok,1); await u.call("tnstop",{id:r.id}); await h.call("tnmine"); }
   assert.equal((await h.mk()).err,"daily");
 });
