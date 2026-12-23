@@ -928,7 +928,7 @@ test("決まらない試合の保留は、不戦敗までの設定によらず3�
 test("好きな時間の大会も、サーバーが止まっていた分は期限を延ばす",async()=>{
   const f=fixture(), {id,h}=await f.start({deadlines:[f.now+7200,f.now+14400]},4); await f.run().catch(()=>{});
   f.tick(7140+121); await f.run(); assert.equal(f.rows.get("tn:"+id).round,1);
-  f.tick(200); await f.run(); assert.equal(f.rows.get("tn:"+id).round,2);
+  f.tick(90); await f.run(); assert.equal(f.rows.get("tn:"+id).round,2);
 });
 test("続いている大会は、終わった大会が増えても自分の一覧に残る",async()=>{
   const f=fixture(), h=await f.user(), a=await f.user(), {id}=await h.mk({t0:f.now+20*86400}); await a.join(id);
