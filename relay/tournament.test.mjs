@@ -674,7 +674,10 @@ test("決着のあとに届いた結果も、打った人数に入れる。大�
   }
   const T=()=>f.rows.get("tn:"+id); assert.equal(T().st,"done"); assert.equal(T().cup,0);
   const ranks=JSON.stringify(T().ranks);
-  for (const [x,gi,win] of late) assert.equal((await x.res(id,gi,win)).ok,1);
+  // 1人につき1回だけ数える。2試合目の分は、もう数えたので断る
+  const seen=new Set();
+  for (const [x,gi,win] of late) { assert.equal((await x.res(id,gi,win)).ok,seen.has(x.id)?undefined:1); seen.add(x.id); }
+  assert.equal(new Set(T().on).size,8); assert.equal(T().on.length,8);
   assert.ok(T().cup); assert.equal(JSON.stringify(T().ranks),ranks);
   const win=T().teams[T().ranks[0][0]].map(k=>at(T(),k).id);
   for (const x of ps) { assert.equal(cups(x).length,win.includes(x.id)?1:0); assert.ok(x.account().titles.includes("debut")); }
