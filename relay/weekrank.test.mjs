@@ -294,3 +294,20 @@ test("降格は下位5人のうち線に届いていない人だけ。昇格決�
   f.tick(7 * 86400);
   assert.equal((await low[3].rk()).lv, 8);
 });
+
+test("口座の記録が古い写しに戻っても、同じ組に二重に入らない。点は前の続き", async t => {
+  const f = fixture(t), a = await f.user(), b = await f.user();
+  const match = async () => {
+    const m = code(); f.rows.set("rf:" + m, { a: a.id, b: b.id, op: b.id, t: f.now() - 20 });
+    await Promise.all([a.api("rate", { m, op: b.id, win: true }), b.api("rate", { m, op: a.id, win: false })]);
+  };
+  await match();
+  const before = (await a.rk()).ps.find(x => x.me).p;
+  assert.equal(before, 3);
+  delete a.read().weekRank;
+  await match();
+  const r = await a.rk();
+  assert.equal(r.ps.filter(x => x.me).length, 1);
+  assert.equal(r.ps.length, 2);
+  assert.equal(r.ps.find(x => x.me).p, 6);
+});

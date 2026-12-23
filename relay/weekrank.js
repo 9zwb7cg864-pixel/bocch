@@ -21,6 +21,8 @@ const rate = (a, k) => a[k === "s" ? "rt" : "drt"] ?? 1000;
 export const grade = pos => pos > 0 ? ["S","A","B","C","D","E"][[20,60,150,300,600,1000].findIndex(n => pos <= n)] || "" : "";
 const pool = (k, r) => ["week", k, r.sea, r.wk, r.lv].join(":");
 const key = (k, r) => pool(k, r) + ":" + r.no;
+// その週にその人が入った組。口座の記録が古い写しに戻っても、もう一度別の行を作らないため
+const seat = (k, r, id) => ["weekSeat", k, r.sea, r.wk, id].join(":");
 const sort = rows => rows.slice().sort((a, b) => b.p - a.p || a.seq - b.seq);
 
 async function active(tx, g) {
@@ -59,6 +61,7 @@ async function state(tx, a, k, before, { sea, wk, today, titles }) {
     const last = r?.no ? await close(tx, k, r, a.id, sea, initial) : r?.last;
     const lv = r?.sea === sea ? (last && r.no ? last.to : r.lv) : initial;
     if (titles) titleDivision(a,k,lv,r?.no ? last : null);
+    if (r?.no) await tx.delete(seat(k, r, a.id));
     r = states[k] = { wk, sea, lv, no: 0, go: 0, h: r?.h || [], last };
   }
   if (r.date !== today) Object.assign(r, { date: today, day: 0, foes: {} });
@@ -66,6 +69,11 @@ async function state(tx, a, k, before, { sea, wk, today, titles }) {
 }
 
 async function join(tx, k, r, id, rt, today) {
+  const at = await tx.get(seat(k, r, id));
+  if (at) {
+    const g = await tx.get(key(k, { ...r, ...at }));
+    if (g?.rows.some(x => x.id === id)) { r.lv = at.lv; r.no = at.no; return g; }
+  }
   const name = pool(k, r), index = await tx.get(name) || { serial: 0, open: [] };
   const distance = x => Math.abs(rt - x.sum / x.n);
   let x = index.open.sort((a, b) => distance(a) - distance(b))[0];
@@ -80,6 +88,7 @@ async function join(tx, k, r, id, rt, today) {
   if (++x.n === SIZE) index.open.splice(index.open.indexOf(x), 1);
   await tx.put(name, index);
   g.rows.push({ id, p: 0, seq: ++g.serial, joined: today });
+  await tx.put(seat(k, r, id), { lv: r.lv, no: r.no });
   return g;
 }
 

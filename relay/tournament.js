@@ -144,6 +144,7 @@ function apply(a, L, deps) {
     a.gp = Math.max(0, a.gp + e.gp);
     a.gy = Math.max(0, a.gy + e.gy);
     deps.paidClamp(a);
+    if (e.h) deps.titles?.(a, { done:1 }, e.h);
     a.tng = e.s;
     n++;
   }
@@ -168,6 +169,11 @@ async function move(tx, a, t, now, kind, d, gp, gy, deps) {
   await tx.put(key, L);
   await tx.put("a:" + a.id, a);
   await log(tx, t, now, { kind, uid:a.id, from:t.owner, amount:d, gp, gy });
+}
+// すでに取引の中にいる時（退会など）に使う。口座は書かないので、呼んだ側で使うか書く。
+export async function tournamentCatch(tx, a, now, deps) {
+  const L = await tx.get("tnG:" + a.id);
+  return L ? catchUp(tx, a, L, now, deps) : 0;
 }
 // 認証で口座を読んだ直後に呼ぶ。食い違いがあれば直した口座を返す。
 export async function tournamentSettle(st, id, always, now, depsOf) {
@@ -201,13 +207,20 @@ const mark = (st, t, now) => {
 };
 
 // 大会の称号（初陣・表彰台・覇者・主催者）。大会の確定と同じ取引で、選手ごとに1回だけ数える（12/23）。
+// ジェムと同じ台帳に書くので、口座が古い写しで上書きされても、次に読んだ時に一緒に反映し直せる。
 // 打っていない人（不戦勝だけ・不戦敗だけ）は数えない。主催者は出場した人数で数える。
 async function honor(tx, t, now, deps) {
-  const base = { done:1 }, joined = t.teams.flat(), host = t.owner, seen = new Set();
-  const write = async (uid, info) => {
+  const entrants = t.teams.flat().length, host = t.owner, seen = new Set();
+  const write = async (uid, h) => {
     const a = await tx.get("a:" + uid);
     if (!a) return;
-    deps.titles(a, { ...base }, info);
+    const key = "tnG:" + uid, L = (await tx.get(key)) || { n:0, e:[] };
+    await catchUp(tx, a, L, now, deps);
+    (t[MOVED] ||= []).push(uid);
+    L.e.push({ s:++L.n, d:0, gp:0, gy:0, id:t.id, kind:"title", t:now, h });
+    if (L.e.length > KEEP) L.e = L.e.slice(-KEEP);
+    apply(a, L, deps);
+    await tx.put(key, L);
     await tx.put("a:" + uid, a);
   };
   for (const [i, team] of t.teams.entries()) {
@@ -216,10 +229,10 @@ async function honor(tx, t, now, deps) {
     for (const k of team) {
       const uid = player2(t, k).uid;
       seen.add(uid);
-      if (played || uid === host) await write(uid, { played, official:!!t.off, place, host:uid === host, entrants:joined.length });
+      if (played || uid === host) await write(uid, { played, official:!!t.off, place, host:uid === host, entrants });
     }
   }
-  if (!seen.has(host)) await write(host, { played:false, official:!!t.off, place:0, host:true, entrants:joined.length });
+  if (!seen.has(host)) await write(host, { played:false, official:!!t.off, place:0, host:true, entrants });
 }
 
 // 同じ取引の中で残高・台帳・未精算額・大会の状態をまとめて確定する。

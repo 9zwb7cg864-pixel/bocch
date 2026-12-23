@@ -44,10 +44,10 @@ const inc = (p, key, n = 1) => { p[key] = number((p[key] || 0) + n); };
 const best = (p, key, n) => { p[key] = Math.max(p[key] || 0, number(n)); };
 const known = key => typeof key === "string" && Object.hasOwn(catalog, key);
 const own = (a, key) => known(key) && !!a.titles?.includes(key);
-const add = (a, key) => {
+const add = (a, key, news = true) => {
   if (own(a, key)) return;
   (a.titles ||= []).push(key);
-  (a.titleNew ||= []).push(key);
+  if (news) (a.titleNew ||= []).push(key);
 };
 async function equip(tx, a, key) {
   a.title = key;
@@ -58,10 +58,11 @@ async function equip(tx, a, key) {
   }
   await tx.put("title:" + a.id, key);
 }
-export async function grantTitle(tx, a, key) {
+// news＝新着の知らせを残すか。新しい称号を止めている間は、保存の中身を今までと同じにする
+export async function grantTitle(tx, a, key, news = true) {
   if (!known(key)) throw Error("unknown title");
   if (own(a, key)) return;
-  add(a, key);
+  add(a, key, news);
   if (key === "holyNight") await equip(tx, a, key);
 }
 

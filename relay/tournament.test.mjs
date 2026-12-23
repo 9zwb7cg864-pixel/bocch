@@ -1059,3 +1059,30 @@ test("大会の称号：公式の入賞・初陣・32人の主催は確定と同
   for (let i=0;i<40 && f.rows.get("tn:"+id).st!=="done" && f.rows.get("tn:"+id).st!=="cancel";i++) { f.tick(200); await ps[0].get(id); try { await f.run(); } catch {} }
   for (const u of ps) assert.equal((f.rows.get("a:"+u.id).titles||[]).length,0);
 });
+
+// 口座の行を、前の写しに戻す（読んでから書くまでに大会が動いた時の上書きと同じ状態）
+const rewind=(f,u,old)=>f.rows.set("a:"+u.id,structuredClone(old));
+
+test("古い写しで上書きされても、優勝の称号・回数・賞金が1回ぶんだけ戻る",async()=>{
+  const f=fixture(); f.env.SS_RANK="1";
+  const {id,ps}=await f.start({off:1,code:f.code,pz:100,split:[100]},4);
+  const pair=async()=>{ for(const m of f.rows.get("tn:"+id).matches.filter(m=>m.win==null&&m.b!=null)) { const t=f.rows.get("tn:"+id), u=i=>ps.find(x=>x.id===t.players.find(p=>p.k===t.teams[i][0]).uid); await play(id,u(m.a),u(m.b)); } };
+  await ps[0].get(id); await f.run().catch(()=>{}); await pair();
+  const olds=new Map(ps.map(u=>[u.id,structuredClone(u.account())]));
+  await pair();
+  const t=f.rows.get("tn:"+id); assert.equal(t.st,"done");
+  const w=ps.find(u=>u.id===t.players.find(p=>p.k===t.teams[t.ranks[0][0]][0]).uid), gem=w.gem();
+  assert.ok(w.account().titles.includes("champion")); assert.equal(w.account().tt.cups,1);
+  rewind(f,w,olds.get(w.id)); assert.ok(!w.account().titles?.includes("champion"));
+  await w.call("tnmine"); await w.call("tnmine");
+  assert.equal(w.gem(),gem); assert.ok(w.account().titles.includes("champion")); assert.equal(w.account().tt.cups,1);
+});
+
+test("退会の控えは、古い写しに戻っていても大会のジェムと合う（預けた分は増えない・受け取った分は消えない）",async()=>{
+  const f=fixture(), h=await f.user(), old=structuredClone(h.account());
+  const {id}=await h.mk({pz:100}); assert.ok(id); assert.equal(h.gem(),500);
+  rewind(f,h,old); assert.equal(h.gem(),600);
+  f.tick(400);
+  const r=await h.call("adel"); assert.equal(r.ok,1,JSON.stringify(r));
+  assert.equal(f.rows.get("dela:"+h.id).gem,500);
+});
