@@ -884,3 +884,13 @@ test("部屋を渡した後に片方が閉じたら、待っている方が勝�
   for (let i=0;i<120 && (await s.h.get(s.id)).st==="live";i++) { g.tick(5); for (const u of s.ps) hold|=(await u.ready(s.id)).hold||0; }
   assert.equal(hold,1); assert.equal((await s.h.get(s.id)).st,"done");
 });
+
+test("サーバーが止まって処理が遅れても、まとめて不戦敗にしない",async()=>{
+  const f=fixture(), {id,h,ps}=await f.start({wait:3});
+  f.tick(400);                                            // 開始の処理が6分以上おくれた
+  await f.run(); assert.equal((await h.get(id)).matches.length,2);
+  f.tick(900); await f.run();                             // 呼び出しの途中で15分止まった
+  const t=await h.get(id); assert.equal(t.st,"live"); assert.ok(t.matches.every(m=>m.win==null));
+  f.tick(200); await f.run().catch(()=>{}); f.tick(1); await f.run().catch(()=>{});
+  assert.ok((await h.get(id)).matches[0].win!=null);
+});

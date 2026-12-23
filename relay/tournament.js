@@ -299,7 +299,7 @@ async function judge(tx, t, m, now, deps) {
   }
   const i = votes[0].length ? 0 : 1, foe = hb[1-i].filter(x => x?.s);
   if (!votes[i][0].win && (t.sg || foe.length)) return decide(1-i, "loss");
-  if (foe.length && foe.every(x => x.t >= r.first - (t.sg ? 15 : 30) && x.s[1] >= 3 && x.s[1] >= x.s[0]))
+  if (foe.length && foe.every(x => x.t >= r.first - 60 && x.s[1] >= 3 && x.s[1] >= x.s[0]))
     return decide(i, "disconnect");
   retry();
 }
@@ -310,7 +310,13 @@ async function advance(tx, t, now, deps) {
     if (count(t) < t.min) return finish(tx, t, now, "cancel", deps);
     draw(t);
   }
-  let callTime = t.round === 1 && !t.gi ? t.t0 : now;
+  // サーバーが止まっていて処理が遅れた分は、呼び出しの期限を延ばす（止まっていた間に来られなかった人を不戦敗にしない）。
+  const late = t.st === "live" && t.due && now - t.due > 60 ? now - t.due : 0;
+  if (late) for (const m of round(t)) if (m.win == null && m.called && !t.deadlines[m.round-1]) {
+    m.until += late + 60;
+    if (m.room) m.room.until += late + 60;
+  }
+  let callTime = now;
   while (t.st === "live") {
     const serial = t.watch && t.round + t.offset >= t.watch;
     const deadline = t.deadlines[t.round-1];
@@ -707,7 +713,8 @@ export async function tournament(st, action, b, account, owner, now, deps) {
       const t = { ...opts, id:tid, st:"open", owner:a.id, host:clean(deps.safe(a.nm || deps.profile(a.p)?.name || "")).slice(0,12) || "NONAME",
         digest, due:opts.t0, held:opts.pz, players:[], teams:[], matches:[], changes:[], ranks:[],
         gi:0, seq:0, serial:0, round:0, events:0 };
-      if (t.play) {
+      // ペアで申し込む大会は、相方を決めてから主催者も申し込む。
+      if (t.play && (t.sg || !t.pair || b.mate)) {
         const joined = enter(t,a,mateId,deps,now);
         if (joined.err) return joined;
       }
