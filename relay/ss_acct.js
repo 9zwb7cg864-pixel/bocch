@@ -214,7 +214,7 @@ const SS_VER = 3;
 //           それより前のアプリはオンライン対戦の入口だけ止まる。ひろとさんの決まり（12/16）：新しい版が出たら、更新しないと遊べない
 //           → ふだんは APP_VER と同じ数（下の行のまま）。新しい版を App Store に出して、ページで更新できるのを確かめてから APP_VER を進める。
 //  APP_URL＝App Store のページ。
-const APP_VER = 8, APP_MIN = APP_VER, APP_URL = "https://apps.apple.com/jp/app/id6845876443";
+const APP_VER = 9, APP_MIN = APP_VER, APP_URL = "https://apps.apple.com/jp/app/id6845876443";
 const T1_LST = "sysm_t1top";   // 試験版に誘う上位10人の一覧の置き場
 // 運営の決まったメール（合言葉なしで出す分）。lst があるものは、出した瞬間の対象者を1回だけ数えて、その人たちにだけ届ける
 const SYSM = [
@@ -241,6 +241,9 @@ const SYSM = [
   { id: "s_v3", t: 1797399811, g: 0, ti: "調整は「なるべく早く」に決まりました",   // いつ調整するかの投票の結果（① 2,495票・② 562票）。全員に届く
     bo: "いつもSausage Smashで遊んでいただき、ありがとうございます。\n\n調整をいつ入れるかの投票は、12月15日 23:59に締め切りました。\n\n① なるべく早く調整する：2,495票\n② シーズンが終わるのを待つ：562票\n\nこの結果から、調整はシーズンの途中で、なるべく早く入れます。投票してくださったみなさん、ありがとうございました。\n\nいまは、ランキング上位の方々と一緒に調整を進めています。本番に入れる前の試験版を遊んでもらい、その手応えをもとに数値を決めてから入れます。入れる日が決まったら、またお知らせします。\n\n投票の時にお伝えしたとおり、調整のあとは次のようにします。\n・調整のすぐあとの数試合は、負けてもレートが下がらないようにします\n・レートが変わらない対戦も作り、新しい調整に慣れる練習ができるようにします\n\nこれからもSausage Smashをよろしくお願いします。",
     tr: { en: { ti: "The fix will come as soon as possible", bo: "Thank you for playing Sausage Smash.\n\nThe vote on when to make the fix closed on December 15 at 23:59 (Japan time).\n\n1. Fix it as soon as possible: 2,495 votes\n2. Wait until the season ends: 562 votes\n\nBased on this result, the fix will be made as soon as possible, during the season. Thank you to everyone who voted.\n\nWe are now working on the fix together with top-ranked players. They are playing a test build before it goes live, and we will set the numbers based on their feedback. We will let you know once the date is decided.\n\nAs promised when the vote started, after the fix:\n- For the first few matches right after the fix, your rating will not go down even if you lose\n- We will add matches where your rating does not change, so you can practice and get used to the new balance\n\nThank you for your continued support of Sausage Smash." } } },
+  { id: "s_107", t: 1798068995, g: 0, ti: "不具合を修正しました（1.0.7）",   // 1.0.7 の不具合修正のお知らせ。全員に届く（12/24）
+    bo: "いつもSausage Smashで遊んでいただき、ありがとうございます。\n\n不具合の修正を行いました。\n\n【直したこと】\n・クランランキングを開くと落ちることがある\n・フレンド対戦や観戦で、画面が固まることがある\n・ランダム対戦で勝っても、レートが付かないことがある\n・通信が遅れた時に、相手の球が急に飛ぶ\n・キャラクターの体が真っ黒になることがある\n・試合の後、ホームのキャラクターに試合中の姿勢や光が残る\n・シーズンパスの報酬を受け取る途中で、コインが消えることがある\n・iOS 16・17で、アプリを開いた瞬間に落ちることがある\n\n対戦中に回線が切れた時の、勝ち負けの決め方も見直しました。\n\n【アプリで遊んでいる方へ】\nApp Storeで1.0.7に更新してください。ブラウザ版は、そのまま遊べます。\n\n不具合を見つけた時は、公式Discordの不具合報告に送っていただけると助かります。",
+    tr: { en: { ti: "Bug fixes (1.0.7)", bo: "Thank you for playing Sausage Smash.\n\nWe have fixed several bugs.\n\n[Fixed]\n- The game could crash when opening the clan ranking\n- The screen could freeze in friend matches or while watching\n- Rating was sometimes not added after winning a random match\n- The opponent's shot could jump suddenly when the connection was slow\n- The character's body could turn completely black\n- The character on the home screen could keep its pose or glow from the match\n- Coins could disappear while claiming season pass rewards\n- On iOS 16 and 17, the app could crash right after opening\n\nWe also improved how the winner is decided when the connection drops during a match.\n\n[If you play in the app]\nPlease update to 1.0.7 on the App Store. The browser version needs no update.\n\nIf you find a bug, please report it in the bug report channel on our official Discord." } } },
 ];
 // 持ち主の道具・まとめて数える処理の読み込み（12/18）：この入れ物（SQLite）の読み込みは同期で、1回に数千件読むとその間（1〜2秒）全員の処理が止まっていた。
 // 12/17 の夜は混む時間に全件読みが続き、そのたびに試合の結果・保存が待たされて、結果が届かない試合が増えた（20:47 からは数分すべて 500）。
@@ -303,7 +306,7 @@ const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = awai
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
 const DELA_KEEP = 30 * 86400;
 const delaRest = a => { const { sh, shs, outh, code, p, glog, log, req, adj, gem, gp, gy, bpu, bpc, gear, cos, chars, cht, gtk, ctk10, cgp, spent, titles, srGot, xg, ...r } = a || {}; return r; };   // 控え dela: の rest（12/22）   // 消したアカウントの持ち物の控え（dela:）を残す日数（12/22）
-const SRV_VER = "12/24-cp5";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/24-cp6";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
