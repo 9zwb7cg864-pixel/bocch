@@ -306,7 +306,7 @@ const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = awai
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
 const DELA_KEEP = 30 * 86400;
 const delaRest = a => { const { sh, shs, outh, code, p, glog, log, req, adj, gem, gp, gy, bpu, bpc, gear, cos, chars, cht, gtk, ctk10, cgp, spent, titles, srGot, xg, ...r } = a || {}; return r; };   // 控え dela: の rest（12/22）   // 消したアカウントの持ち物の控え（dela:）を残す日数（12/22）
-const SRV_VER = "12/24-dc2";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/24-dc3";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -956,6 +956,40 @@ export const BNS = [
     b: ["新キャラやイベントのお知らせ、トップランカー紹介を投稿しています。", "ランキング10位以内の人は、試合の動画を送るとインスタで紹介されるかも！"],
     u: "https://www.instagram.com/sausagesmash/", ul: "インスタをひらく" },
 ];
+// 帯の訳：id → 言語 → [帯の大きい文字, 小さい文字, 窓の見出し, 本文の行, リンクのボタン]。帯を足す・変える時は、ここも6言語そろえる（12/24）。
+// 言語は端末から届く Accept-Language で決める（ゲームと同じ分け方。更新していないアプリにも効く）。訳が無ければ日本語のまま
+export const BNT = {
+  up1224: {
+    "en": ["Tournaments are here!", "What's new in 1.0.8", "Update 1.0.8", ["Tournaments are here. Open your own from level 5. Entry is free (there are no prizes).", "The ranking screen has been redesigned. Collect titles and show one on your profile.", "You can now save your builds and switch between them.", "Serves now land where you aim every time (aim too far and it goes out).", "Fixed back-court smashes often going long, and left and right flipping on sideways flicks.", "On the app, please update to 1.0.8 on the App Store."]],
+    "id": ["Turnamen telah hadir!", "Yang baru di 1.0.8", "Pembaruan 1.0.8", ["Turnamen telah hadir. Buka turnamenmu sendiri mulai level 5. Gratis ikut (tanpa hadiah).", "Layar peringkat diperbarui. Kumpulkan gelar dan pasang di profilmu.", "Kini kamu bisa menyimpan build dan menggantinya.", "Servis kini selalu jatuh di tempat yang kamu bidik (terlalu jauh akan keluar).", "Memperbaiki smes dari belakang yang sering keluar, dan arah kiri-kanan yang terbalik saat flick menyamping.", "Pengguna aplikasi, perbarui ke 1.0.8 di App Store."]],
+    "ko": ["대회가 생겼어요!", "1.0.8의 새로운 점", "1.0.8 업데이트 안내", ["대회가 생겼어요. 레벨 5부터 직접 열 수 있습니다. 참가는 무료입니다(상품은 없습니다).", "랭킹 화면을 새로 바꿨습니다. 칭호를 모아 프로필에 달 수 있습니다.", "빌드를 저장하고 바꿔 쓸 수 있습니다.", "서브가 노린 곳에 항상 똑같이 떨어집니다(너무 멀리 노리면 아웃).", "뒤에서 친 스매시가 자주 아웃되던 문제와, 옆으로 튕길 때 좌우가 바뀌던 문제를 고쳤습니다.", "앱을 쓰시는 분은 App Store에서 1.0.8로 업데이트해 주세요."]],
+    "th": ["มีทัวร์นาเมนต์แล้ว!", "มีอะไรใหม่ใน 1.0.8", "อัปเดต 1.0.8", ["มีทัวร์นาเมนต์แล้ว เปิดเองได้ตั้งแต่เลเวล 5 เข้าร่วมฟรี (ไม่มีของรางวัล)", "ปรับหน้าจออันดับใหม่ สะสมฉายาแล้วติดที่โปรไฟล์ได้", "บันทึกบิลด์และสลับใช้ได้แล้ว", "ลูกเสิร์ฟตกตรงจุดที่เล็งเหมือนกันทุกครั้ง (เล็งไกลไปจะออก)", "แก้ปัญหาตบจากแดนหลังแล้วออกบ่อย และซ้ายขวาสลับกันเมื่อปัดไปด้านข้าง", "ผู้ใช้แอป โปรดอัปเดตเป็น 1.0.8 ใน App Store"]],
+    "vi": ["Đã có giải đấu!", "Có gì mới ở 1.0.8", "Cập nhật 1.0.8", ["Đã có giải đấu. Từ cấp 5 bạn có thể tự mở giải. Tham gia miễn phí (không có giải thưởng).", "Màn hình xếp hạng được làm mới. Sưu tập danh hiệu và gắn lên hồ sơ.", "Giờ bạn có thể lưu build và chuyển đổi.", "Giao cầu luôn rơi đúng chỗ bạn nhắm (nhắm quá xa sẽ ra ngoài).", "Đã sửa lỗi đập cầu từ cuối sân hay ra ngoài, và lỗi đảo trái phải khi vuốt ngang.", "Nếu dùng ứng dụng, hãy cập nhật lên 1.0.8 trên App Store."]],
+    "zh-TW": ["比賽功能登場！", "1.0.8 的新內容", "1.0.8 更新通知", ["比賽功能登場。等級5起可以自己開辦比賽，免費參加（沒有獎品）。", "排行榜畫面全新改版。可收集稱號並顯示在個人檔案上。", "可以儲存配裝並隨時切換。", "發球會穩定落在瞄準的位置（瞄得太遠會出界）。", "修正後場殺球容易出界，以及往正側面滑動時左右相反的問題。", "使用App的玩家，請在App Store更新到1.0.8。"]] },
+  nc1223: {
+    "en": ["New character decided!", "Vote results", "The new character is Hot Dog!", ["Final vote results (217 votes)", "1st: Hot Dog - 93 votes", "2nd: Winnyaa (cat wiener) - 71 votes", "3rd: Octopus Wiener - 53 votes", "Thank you to everyone who voted. We will now start making Hot Dog. Look forward to it!"]],
+    "id": ["Karakter baru terpilih!", "Hasil voting", "Karakter barunya adalah Hot Dog!", ["Hasil voting final (217 suara)", "1. Hot Dog - 93 suara", "2. Winnyaa (sosis kucing) - 71 suara", "3. Sosis Gurita - 53 suara", "Terima kasih untuk semua yang memilih. Hot Dog akan segera dibuat. Nantikan ya!"]],
+    "ko": ["새 캐릭터 결정!", "투표 결과 발표", "새 캐릭터는 '핫도그'로 결정!", ["결선 투표 결과(217명 투표)", "1위 핫도그 93표", "2위 윈냐(고양이 비엔나) 71표", "3위 문어 비엔나 53표", "투표해 주신 여러분, 감사합니다. 핫도그는 이제부터 제작합니다. 기대해 주세요!"]],
+    "th": ["ได้ตัวละครใหม่แล้ว!", "ประกาศผลโหวต", "ตัวละครใหม่คือฮอตดอก!", ["ผลโหวตรอบชิง (217 คน)", "อันดับ 1 ฮอตดอก 93 คะแนน", "อันดับ 2 วินเนียว (ไส้กรอกแมว) 71 คะแนน", "อันดับ 3 ไส้กรอกปลาหมึก 53 คะแนน", "ขอบคุณทุกคนที่ร่วมโหวต เราจะเริ่มสร้างฮอตดอกต่อจากนี้ รอติดตามนะ!"]],
+    "vi": ["Đã chọn nhân vật mới!", "Kết quả bình chọn", "Nhân vật mới là Hot Dog!", ["Kết quả vòng cuối (217 người bình chọn)", "Hạng 1: Hot Dog - 93 phiếu", "Hạng 2: Winnyaa (xúc xích mèo) - 71 phiếu", "Hạng 3: Xúc xích bạch tuộc - 53 phiếu", "Cảm ơn mọi người đã bình chọn. Hot Dog sẽ được bắt đầu thực hiện. Hãy đón chờ nhé!"]],
+    "zh-TW": ["新角色決定！", "公布投票結果", "新角色是「熱狗」！", ["決選投票結果（217人投票）", "第1名　熱狗　93票", "第2名　貓咪維也納腸　71票", "第3名　章魚維也納腸　53票", "感謝所有投票的玩家。熱狗接下來會開始製作，敬請期待！"]] },
+  dc1224: {
+    "en": ["Join our Discord", "News, chat, requests", "Sausage Smash Official Discord", ["We post update news and hold votes for new characters. You can chat too.", "Bug reports and requests are also welcome on the official Discord."], "Join our Discord"],
+    "id": ["Gabung Discord resmi", "Info, ngobrol, saran", "Discord Resmi Sausage Smash", ["Kami membagikan info pembaruan dan voting karakter baru. Bisa ngobrol juga.", "Laporan bug dan saran juga diterima di Discord resmi."], "Gabung Discord resmi"],
+    "ko": ["공식 Discord 참가하기", "소식·교류·건의", "Sausage Smash 공식 Discord", ["업데이트 소식과 새 캐릭터 투표를 진행합니다. 잡담도 할 수 있습니다.", "버그 제보와 건의도 공식 Discord에서 받고 있습니다."], "공식 Discord 참가하기"],
+    "th": ["เข้าร่วม Discord ทางการ", "ข่าว พูดคุย ข้อเสนอ", "Discord ทางการของ Sausage Smash", ["แจ้งข่าวอัปเดตและโหวตตัวละครใหม่ พูดคุยกันได้ด้วย", "แจ้งบั๊กและส่งข้อเสนอได้ที่ Discord ทางการเช่นกัน"], "เข้าร่วม Discord ทางการ"],
+    "vi": ["Tham gia Discord", "Tin tức, trò chuyện, góp ý", "Discord chính thức của Sausage Smash", ["Đăng tin cập nhật và bình chọn nhân vật mới. Bạn cũng có thể trò chuyện.", "Báo lỗi và góp ý cũng được tiếp nhận trên Discord chính thức."], "Tham gia Discord"],
+    "zh-TW": ["加入官方Discord", "公告・交流・建議", "Sausage Smash 官方Discord", ["發布更新消息，並舉辦新角色投票，也可以閒聊。", "問題回報與建議也歡迎到官方Discord提出。"], "加入官方Discord"] },
+  ig1220: {
+    "en": ["Official Instagram", "Follow us", "Sausage Smash Official Instagram", ["We post news about new characters and events, and introduce top players.", "If you are in the top 10 of the ranking, send us a match video and you may be featured!"], "Open Instagram"],
+    "id": ["Instagram resmi", "Ikuti kami", "Instagram Resmi Sausage Smash", ["Kami membagikan info karakter baru, event, dan profil pemain top.", "Kalau kamu masuk 10 besar peringkat, kirim video pertandinganmu dan mungkin akan ditampilkan!"], "Buka Instagram"],
+    "ko": ["공식 인스타", "팔로우해 주세요", "Sausage Smash 공식 Instagram", ["새 캐릭터와 이벤트 소식, 톱 랭커 소개를 올리고 있습니다.", "랭킹 10위 안이라면 경기 영상을 보내 주세요. 인스타에 소개될지도 몰라요!"], "인스타 열기"],
+    "th": ["Instagram ทางการ", "ติดตามเรา", "Instagram ทางการของ Sausage Smash", ["โพสต์ข่าวตัวละครใหม่ อีเวนต์ และแนะนำผู้เล่นอันดับต้น", "ถ้าคุณอยู่ใน 10 อันดับแรก ส่งวิดีโอการแข่งมา อาจได้ลงใน Instagram!"], "เปิด Instagram"],
+    "vi": ["Instagram chính thức", "Theo dõi nhé", "Instagram chính thức của Sausage Smash", ["Đăng tin về nhân vật mới, sự kiện và giới thiệu người chơi hàng đầu.", "Nếu bạn nằm trong top 10 xếp hạng, hãy gửi video trận đấu, có thể bạn sẽ được giới thiệu!"], "Mở Instagram"],
+    "zh-TW": ["官方Instagram", "追蹤我們", "Sausage Smash 官方Instagram", ["發布新角色與活動消息，並介紹頂尖玩家。", "排行榜前10名的玩家，寄來比賽影片就有機會被介紹！"], "開啟Instagram"] }
+};
+export const bnLang = al => { const n = String(al || "ja").trim().toLowerCase(); return !n || n.startsWith("ja") || n.startsWith("*") ? "ja" : n.startsWith("id") || n.startsWith("in") ? "id" : n.startsWith("zh") ? "zh-TW" : n.startsWith("ko") ? "ko" : n.startsWith("th") ? "th" : n.startsWith("vi") ? "vi" : "en"; };
+export const bnTr = (L, lang) => lang === "ja" ? L : L.map(x => { const v = BNT[x.id] && BNT[x.id][lang]; return v ? { ...x, t: v[0], s: v[1], h: v[2], b: v[3], ul: x.ul ? v[4] || x.ul : x.ul } : x; });
 const CL_FIX_MSG = "クラン名が利用の決まりに合わなかったため、運営が仮の名前に変えました。リーダーの方は、設定から新しい名前を付けてください。";
 const bnAct = now => BNS.filter(x => x && x.id && now >= (x.t0 | 0) && now < (x.t1 | 0));
 const bnView = (a, now) => bnAct(now).map(x => ({ id: x.id, e: x.t1 | 0, c: x.c || null, t: x.t || "", s: x.s || "", h: x.h || x.t || "", b: x.b || [], u: x.u || "", ul: x.ul || "",
@@ -1803,6 +1837,7 @@ async function ssAcct0(obj, req, h, action, now, pre = null) {   // pre：ssAcct
       delete o.xc; delete o.xg; delete o.xs;
       if (o.p && typeof o.p === "object") { delete o.p["ss-xs"]; delete o.p["ss-xseen"]; }
     }
+    if (o && Array.isArray(o.bn)) { const lg = bnLang(req.headers.get("Accept-Language")); if (lg !== "ja") o = { ...o, bn: bnTr(o.bn, lg) }; }   // 帯を遊ぶ人の言語にする
     return new Response(JSON.stringify(o), { status: s, headers: { ...h, "Content-Type": "application/json", "Cache-Control": "no-store" } });
   };
   if (app && (action === "xclaim" || action === "xshare")) return J({ err: "forbidden" }, 403);
