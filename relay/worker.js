@@ -35,7 +35,7 @@ import { checkPass, digest } from "./security.js";
 // since は all / 90s / 15m / 3h / UNIX秒。
 import { DurableObject } from "cloudflare:workers";
 import * as Ref from "./referee.js";
-import { refJoin, refSettle, ssAcct, ssTournamentAlarm, isAppRequest, SS_PLINK, SS_SEA_PL, SEA_CC, isoNote, MAIL_OWNH } from "./ss_acct.js";
+import { refJoin, refSettle, ssAcct, ssTournamentAlarm, isAppRequest, SS_PLINK, SS_SEA_PL, SEA_CC, isoNote, MAIL_OWNH, ssTurn } from "./ss_acct.js";
 
 const KEEP_SEC = 12 * 3600;     // 保存期間
 const KEEP_IN = 30 * 86400;     // フレンドの受信箱の保存期間
@@ -99,6 +99,8 @@ export default {
     // 前はアカウントの入れ物で返していて、混む時間に入れ物が数秒止まると、ちゃんとつながっている人の ping も0.9秒で切れ、
     // 「とぎれた側の失点」の判定で、止まりに当たった側が失点にされていた（どちらがとぎれたかの判定がサーバーの止まりに左右された）
     if (topic === "ss-v1-acct" && parts[1] === "ping") return new Response('{"ok":1}', { headers: { ...cors(req), "Content-Type": "application/json", "Cache-Control": "no-store" } });
+    // 中継（TURN）の一時パスも入れ物まで送らずにここで返す（12/25）。アカウントの入れ物が落ちていた間に起動したゲームは、パスを受け取れず中継なしのままだった
+    if (topic === "ss-v1-acct" && parts[1] === "turn") return new Response(JSON.stringify(await ssTurn(env, Math.floor(Date.now() / 1000))), { headers: { ...cors(req), "Content-Type": "application/json", "Cache-Control": "no-store" } });
     if (topic === "ss-v1-ref") {
       if (!Ref.matchPattern.test(parts[1])) return new Response(null, { status: 400 });
       return env.TOPIC.get(env.TOPIC.idFromName("ss-v1-ref:" + parts[1])).fetch(req);
