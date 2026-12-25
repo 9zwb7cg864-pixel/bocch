@@ -303,13 +303,29 @@ async function sysmBuild(st, m, now) {
 const MAILC = {}, MAIL_OWNH = "04fcf3505f7daa525e468c08170298a387cd3e6543fa9be441c92360dbd733db";
 export { MAIL_OWNH };
 const TURNC = {};
+/* 中継（TURN）の一時パス（Cloudflare Realtime TURN、期限24時間）。30分は同じものを返す。now は秒。
+   12/25：アカウントの入れ物を通さず、入口（worker.js）でも返す。前は入れ物の中だけで返していて、入れ物が落ちた・重い時（12/25 13:12〜18:04）に
+   起動したゲームは一時パスを受け取れず、その後ずっと中継なしだった（つなぐ記録の56%が中継なし。ふだんは2%） */
+export async function ssTurn(env, now) {
+  if (!env.TURN_KEY_ID || !env.TURN_KEY_TOKEN) return { ice: [], why: "nokey:" + (env.TURN_KEY_ID ? 1 : 0) + (env.TURN_KEY_TOKEN ? 1 : 0) };
+  if (TURNC.v && now < TURNC.t + 1800) return { ice: TURNC.v };
+  try {
+    const r = await fetch("https://rtc.live.cloudflare.com/v1/turn/keys/" + String(env.TURN_KEY_ID).trim() + "/credentials/generate-ice-servers", { method: "POST", headers: { Authorization: "Bearer " + String(env.TURN_KEY_TOKEN).trim(), "Content-Type": "application/json" }, body: JSON.stringify({ ttl: 86400 }), signal: AbortSignal.timeout(5000) });
+    const j = await r.json().catch(() => ({})); let ice = j.iceServers || [];
+    if (!r.ok) return { ice: [], why: "api:" + r.status };
+    if (!Array.isArray(ice)) ice = [ice];
+    ice = ice.map(x => ({ ...x, urls: (Array.isArray(x.urls) ? x.urls : [x.urls]).filter(u => !/:53\b/.test(u)) }));
+    if (ice.length) { TURNC.v = ice; TURNC.t = now; }
+    return { ice };
+  } catch (e) { return { ice: [], why: "ex" }; }
+}
 const FQ_MOVE_END = Date.parse("2026-12-25T00:00:00+09:00") / 1000;   // 分ける前（12/18）の申請・さそいを ss-v1-acct から引き取るのはこの時まで
 const RMD = new Map();   // 決まった試合の結果（試合の番号 → { t, w: 勝った人, l: 負けた人, d: 動いたレート }）。15分だけ覚える
 const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = await st.get("rd:" + m); } catch (e) {} } return dn || null; };   // 結果（rate）で決まった試合か（メモリ → ストレージ。rd: は消さないので古い試合も分かる）
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
 const DELA_KEEP = 30 * 86400;
 const delaRest = a => { const { sh, shs, outh, code, p, glog, log, req, adj, gem, gp, gy, bpu, bpc, gear, cos, chars, cht, gtk, ctk10, cgp, spent, titles, srGot, xg, ...r } = a || {}; return r; };   // 控え dela: の rest（12/22）   // 消したアカウントの持ち物の控え（dela:）を残す日数（12/22）
-const SRV_VER = "12/25-pr2";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/25-pr3";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -2209,20 +2225,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   }
 
   // ---- 中継（TURN）の一時パス：端末どうしが直接つながらないときに使う。Cloudflare Realtime TURN ----
-  if (action === "turn") {
-    const env = obj.env || {};
-    if (!env.TURN_KEY_ID || !env.TURN_KEY_TOKEN) return J({ ice: [], why: "nokey:" + (env.TURN_KEY_ID ? 1 : 0) + (env.TURN_KEY_TOKEN ? 1 : 0) });
-    if (TURNC.v && now < TURNC.t + 1800) return J({ ice: TURNC.v });
-    try {
-      const r = await fetch("https://rtc.live.cloudflare.com/v1/turn/keys/" + String(env.TURN_KEY_ID).trim() + "/credentials/generate-ice-servers", { method: "POST", headers: { Authorization: "Bearer " + String(env.TURN_KEY_TOKEN).trim(), "Content-Type": "application/json" }, body: JSON.stringify({ ttl: 86400 }) });
-      const j = await r.json().catch(() => ({})); let ice = j.iceServers || [];
-      if (!r.ok) return J({ ice: [], why: "api:" + r.status });
-      if (!Array.isArray(ice)) ice = [ice];
-      ice = ice.map(x => ({ ...x, urls: (Array.isArray(x.urls) ? x.urls : [x.urls]).filter(u => !/:53\b/.test(u)) }));
-      if (ice.length) { TURNC.v = ice; TURNC.t = now; }
-      return J({ ice });
-    } catch (e) { return J({ ice: [], why: "ex" }); }
-  }
+  if (action === "turn") return J(await ssTurn(obj.env || {}, now));   // 12/25 から入口（worker.js）で返す。古い道（入れ物まで届いた時）も同じ中身を返す
   // ---- フレンド：申請・承認・さそいの預かり、オンライン表示（端末どうしの直接接続に頼らない）----
   if (action === "rhb") {   // 対戦中の合図（5秒おき）。届いた間隔が11秒を超えたら「途切れた」と記録する
     const m = String(b.m || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 24), id = String(b.id || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 20);
