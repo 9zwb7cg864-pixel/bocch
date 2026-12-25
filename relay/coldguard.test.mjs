@@ -34,16 +34,15 @@ test("大きい中身は処理中の合計が6MBまで・小さい中身は数�
   for (const x of rs) assert.notEqual(x.status, 503);
   assert.equal(hvForTest().bytes, 0);
 });
-test("同時に48件まで・残りは順番に待って全部通る・rate は待たない", async () => {
+test("列（同時48件）は 12/25-cg4 で止めた：200件が待たずに中へ進み、全部通る", async () => {
   let release; const gate = new Promise(r => { release = r; });
   const st = { get: async () => { await gate; return undefined; }, put: async () => {}, delete: async () => {}, list: async () => new Map(), transaction: async f => f(st) };
   const obj = { ctx: { storage: st }, env: {} }, now = Date.UTC(2026, 11, 25, 8) / 1000;
   const call = a => ssAcct(obj, new Request("https://x/ss-v1-acct/" + a, { method: "POST", body: JSON.stringify({ id: "u1", k: "x" }) }), {}, a, now);
   const ps = []; for (let i = 0; i < 200; i++) ps.push(call("me"));
   await new Promise(r => setTimeout(r, 30));
-  assert.equal(gateForTest().run, 48); assert.equal(gateForTest().q.length, 152);
+  assert.equal(gateForTest().q.length, 0);   // 列で待つ物はない（長く終わらない処理があると全部止まったため）
   const pr = call("rate"); await new Promise(r => setTimeout(r, 10));
-  assert.equal(gateForTest().run, 48);   // rate は列の外
   release(); const rs = await Promise.all([...ps, pr]);
   for (const x of rs) assert.notEqual(x.status, 503);
   assert.equal(gateForTest().run, 0); assert.equal(gateForTest().q.length, 0);
