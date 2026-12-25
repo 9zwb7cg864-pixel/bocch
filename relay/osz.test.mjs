@@ -5,7 +5,7 @@ import { ssAcct } from "./ss_acct.js";
 const digest = async s => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)))].map(x => x.toString(16).padStart(2, "0")).join("");
 test("osz は種類ごとに数え、続きを返し、何も変えない", async () => {
   const M = new Map(), c = v => v === undefined ? undefined : structuredClone(v);
-  const list = async (o = {}) => { const ks = [...M.keys()].sort().filter(k => (!o.prefix || k.startsWith(o.prefix)) && (!o.start || k >= o.start)).slice(0, o.limit || 1e9); return new Map(ks.map(k => [k, c(M.get(k))])); };
+  const list = async (o = {}) => { const ks = [...M.keys()].sort().filter(k => (!o.prefix || k.startsWith(o.prefix)) && (!o.start || k >= o.start) && (!o.end || k < o.end)).slice(0, o.limit || 1e9); return new Map(ks.map(k => [k, c(M.get(k))])); };
   let writes = 0;
   const st = { get: async k => c(M.get(k)), put: async (k, v) => { writes++; M.set(k, c(v)); }, delete: async k => { M.delete(k); }, list, transaction: async f => f(st), sql: { databaseSize: 12345 } };
   const code = "testcode", obj = { ctx: { storage: st }, env: { OWNER_HASH: await digest("ss-owner:" + code) } };
@@ -25,7 +25,7 @@ test("osz は種類ごとに数え、続きを返し、何も変えない", asyn
 });
 test("osweep は古い控え・記録だけを消し、dry では消さず、最近の分は受け付けない", async () => {
   const M = new Map(), c = v => v === undefined ? undefined : structuredClone(v);
-  const list = async (o = {}) => { const ks = [...M.keys()].sort().filter(k => (!o.prefix || k.startsWith(o.prefix)) && (!o.start || k >= o.start)).slice(0, o.limit || 1e9); return new Map(ks.map(k => [k, c(M.get(k))])); };
+  const list = async (o = {}) => { const ks = [...M.keys()].sort().filter(k => (!o.prefix || k.startsWith(o.prefix)) && (!o.start || k >= o.start) && (!o.end || k < o.end)).slice(0, o.limit || 1e9); return new Map(ks.map(k => [k, c(M.get(k))])); };
   const st = { get: async k => c(M.get(k)), put: async (k, v) => M.set(k, c(v)), delete: async k => { for (const x of [].concat(k)) M.delete(x); }, list, transaction: async f => f(st) };
   const code = "testcode", obj = { ctx: { storage: st }, env: { OWNER_HASH: await digest("ss-owner:" + code) } }, now = Date.UTC(2026, 11, 25, 5) / 1000;
   const post = async (a, b) => { const r = await ssAcct(obj, new Request("https://x/ss-v1-acct/" + a, { method: "POST", body: JSON.stringify(b) }), {}, a, now); return { s: r.status, j: await r.json() }; };
@@ -45,4 +45,16 @@ test("osweep は古い控え・記録だけを消し、dry では消さず、最
   assert.equal(r.j.del, 5); assert.equal([...M.keys()].filter(k => k.startsWith("tnLog:")).length, 5);
   assert.equal([...M.keys()].filter(k => k.startsWith("rd:")).length, 700);
   assert.ok(M.has("a:u1") && M.has("pw:u1:0"));
+});
+test("osz は履歴（rh:）を読まない", async () => {
+  const M = new Map(), c = v => v === undefined ? undefined : structuredClone(v);
+  let rhRead = 0;
+  const list = async (o = {}) => { const ks = [...M.keys()].sort().filter(k => (!o.prefix || k.startsWith(o.prefix)) && (!o.start || k >= o.start) && (!o.end || k < o.end)).slice(0, o.limit || 1e9); for (const k of ks) if (k.startsWith("rh:")) rhRead++; return new Map(ks.map(k => [k, c(M.get(k))])); };
+  const st = { get: async k => c(M.get(k)), put: async (k, v) => M.set(k, c(v)), delete: async () => {}, list, transaction: async f => f(st), sql: { databaseSize: 1 } };
+  const code = "testcode", obj = { ctx: { storage: st }, env: { OWNER_HASH: await digest("ss-owner:" + code) } };
+  const post = async (a, b) => { const r = await ssAcct(obj, new Request("https://x/ss-v1-acct/" + a, { method: "POST", body: JSON.stringify(b) }), {}, a, Date.UTC(2026, 11, 25, 5) / 1000); return { s: r.status, j: await r.json() }; };
+  for (let i = 0; i < 60; i++) { M.set("a:u" + i, { t: 1 }); M.set("rh:u" + i, { d: "x".repeat(1000) }); M.set("rht:u" + i, 1); M.set("sq:" + i, 1); }
+  assert.equal((await post("osz", { code, pfx: "rh:" })).s, 400);
+  const r = await post("osz", { code });
+  assert.equal(rhRead, 0); assert.equal(r.j.by["a:"].n, 60); assert.equal(r.j.by["rht:"].n, 60); assert.equal(r.j.by["sq:"].n, 60); assert.equal(r.j.by["rh:"], undefined);
 });
