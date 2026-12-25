@@ -306,7 +306,7 @@ const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = awai
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
 const DELA_KEEP = 30 * 86400;
 const delaRest = a => { const { sh, shs, outh, code, p, glog, log, req, adj, gem, gp, gy, bpu, bpc, gear, cos, chars, cht, gtk, ctk10, cgp, spent, titles, srGot, xg, ...r } = a || {}; return r; };   // 控え dela: の rest（12/22）   // 消したアカウントの持ち物の控え（dela:）を残す日数（12/22）
-const SRV_VER = "12/25-sz1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/25-sz2";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -2536,6 +2536,31 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     }
     let size = null; try { size = st.sql ? st.sql.databaseSize : null; } catch (e) {}
     return J({ size, n, by, next, ms: Date.now() - t1 });
+  }
+  if (action === "osweep") {   // 持ち主：容量の上限（12/25）で、古い控え・記録だけを消す。dry:1 は数えるだけ。1回 2秒まで、続きは next を start に
+    // hd:（1日1つのセーブの控え）は day より前の日付だけ。rd:/rf:/rm:/dqx:/tnLog: は中の t が before より前だけ。口座（a:）・今の控え（pw:）・ランキングは消さない
+    const denied = await ownerError(b.code); if (denied) return denied;
+    const KIND = { hd: "hd:", rd: "rd:", rf: "rf:", rm: "rm:", dqx: "dqx:", tnLog: "tnLog:" }, pfx = KIND[String(b.kind || "")];
+    if (!pfx) return J({ err: "kind" }, 400);
+    const day = String(b.day || "").replace(/[^0-9-]/g, "").slice(0, 10), before = +b.before || 0, dry = !!b.dry;
+    if (pfx === "hd:" ? !/^\d{4}-\d{2}-\d{2}$/.test(day) || day > jstDay(now - 3 * 86400) : !(before > 0 && before <= now - 7 * 86400)) return J({ err: "range" }, 400);   // 最近の分（hd は3日、ほかは7日）は消さない
+    const t1 = Date.now(); let start = typeof b.start === "string" && b.start.startsWith(pfx) ? b.start.slice(0, 200) : "", next = "", seen = 0, del = 0, bytes = 0;
+    while (Date.now() - t1 < 2000) {
+      const m = await st.list({ prefix: pfx, ...(start && { start }), limit: 300 }), gone = [];
+      let last = "";
+      for (const [k, v] of m) {
+        if (k === start) continue;
+        last = k; seen++;
+        const old = pfx === "hd:" ? k.slice(k.lastIndexOf(":") + 1) < day : v && typeof v === "object" && (v.t | 0) > 0 && (v.t | 0) < before;
+        if (!old) continue;
+        gone.push(k); try { bytes += k.length + JSON.stringify(v ?? null).length; } catch (e) {}
+      }
+      del += gone.length;
+      if (!dry) for (let i = 0; i < gone.length; i += 128) await st.delete(gone.slice(i, i + 128));
+      if (!last || m.size < 300) { next = ""; break; }
+      start = last; next = last;
+    }
+    return J({ kind: pfx, dry: dry ? 1 : 0, seen, del, bytes, next, ms: Date.now() - t1 });
   }
   if (action === "otr") {   // 持ち主：1つのフレンド番号の跡を探す（見るだけ・何も変えない）。番号の索引、消した記録、控え、名前の名簿、ほかの人のフレンド一覧などに残っているか
     const denied = await ownerError(b.code); if (denied) return denied;

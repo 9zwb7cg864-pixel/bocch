@@ -23,3 +23,24 @@ test("osz は種類ごとに数え、続きを返し、何も変えない", asyn
   assert.equal(p.j.n, 30); assert.equal(p.j.by["rd:"].n, 30);
   assert.equal(writes, 0);   // 書き込みなし（合言葉が合った時に前の失敗の印を消すだけ）
 });
+test("osweep は古い控え・記録だけを消し、dry では消さず、最近の分は受け付けない", async () => {
+  const M = new Map(), c = v => v === undefined ? undefined : structuredClone(v);
+  const list = async (o = {}) => { const ks = [...M.keys()].sort().filter(k => (!o.prefix || k.startsWith(o.prefix)) && (!o.start || k >= o.start)).slice(0, o.limit || 1e9); return new Map(ks.map(k => [k, c(M.get(k))])); };
+  const st = { get: async k => c(M.get(k)), put: async (k, v) => M.set(k, c(v)), delete: async k => { for (const x of [].concat(k)) M.delete(x); }, list, transaction: async f => f(st) };
+  const code = "testcode", obj = { ctx: { storage: st }, env: { OWNER_HASH: await digest("ss-owner:" + code) } }, now = Date.UTC(2026, 11, 25, 5) / 1000;
+  const post = async (a, b) => { const r = await ssAcct(obj, new Request("https://x/ss-v1-acct/" + a, { method: "POST", body: JSON.stringify(b) }), {}, a, now); return { s: r.status, j: await r.json() }; };
+  for (let i = 0; i < 700; i++) { M.set("hd:u" + i + ":2026-12-1" + (i % 10), { t: 1 }); M.set("rd:m" + i, { t: now - (i % 2 ? 30 : 1) * 86400 }); }
+  M.set("a:u1", { id: "u1", t: 1 }); M.set("pw:u1:0", { t: 1 });
+  assert.equal((await post("osweep", { code, kind: "a" })).s, 400);
+  assert.equal((await post("osweep", { code, kind: "hd", day: "2026-12-24" })).s, 400);   // 3日以内は消さない
+  assert.equal((await post("osweep", { code, kind: "rd", before: now - 86400 })).s, 400);
+  const d = await post("osweep", { code, kind: "hd", day: "2026-12-15", dry: 1 });
+  assert.equal(d.j.del, 350); assert.equal([...M.keys()].filter(k => k.startsWith("hd:")).length, 700);
+  let r = await post("osweep", { code, kind: "hd", day: "2026-12-15" }), n = r.j.del;
+  while (r.j.next) { r = await post("osweep", { code, kind: "hd", day: "2026-12-15", start: r.j.next }); n += r.j.del; }
+  assert.equal(n, 350); assert.ok([...M.keys()].filter(k => k.startsWith("hd:")).every(k => k.slice(-10) >= "2026-12-15"));
+  r = await post("osweep", { code, kind: "rd", before: now - 7 * 86400 }); n = r.j.del;
+  while (r.j.next) { r = await post("osweep", { code, kind: "rd", before: now - 7 * 86400, start: r.j.next }); n += r.j.del; }
+  assert.equal(n, 350); assert.equal([...M.keys()].filter(k => k.startsWith("rd:")).length, 350);
+  assert.ok(M.has("a:u1") && M.has("pw:u1:0"));
+});
