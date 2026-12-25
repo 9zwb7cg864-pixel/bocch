@@ -42,7 +42,13 @@ function mtrClean(v) { if (!v || typeof v !== "object") return null; const cl = 
 export const SS_PACKS = {          // 値段（円）→ ジェム
   p120: { yen: 120, gem: 60 }, p610: { yen: 610, gem: 320 }, p1220: { yen: 1220, gem: 680 },
   p3060: { yen: 3060, gem: 1800 }, p6100: { yen: 6100, gem: 3800 }, pass: { yen: 480, gem: 0, sub: 1 }, bp960: { yen: 960, gem: 0, bpu: 1 },
+  st480: { yen: 480, gem: 180, cht: 1, one: 1 },   // はじめてパック（12/25）：キャラ引換券1枚＋ジェム180個。まだお金を払っていない人が1回だけ
 };
+// はじめてパックを買えるか：まだ1回も払っていない・引換券で仲間にできるキャラが残っている
+const stCan = a => !a.st1 && !(a.spent > 0) && !a.pass && !(a.payHold || []).some(x => x.pack === "st480") &&
+  !(a.log || []).some(x => x?.pack && SS_PACKS[x.pack] && !x.rf && !x.sb && x.live !== false) &&
+  CHARS.filter(k => !CH_SOON.includes(k) && !(a.chars || []).includes(k)).length > (a.cht | 0);
+const stKey = id => "stPaid:" + id;
 // 有償ジェム（お金で買ったジェム）を無償と分けて数える（12/20。資金決済法の基準日未使用残高を出すため）。
 // gp＝持っているジェムのうち有償の個数、gy＝その円の値段。使う時は無償から先に減らすので、ジェムが gp より少なくなった分だけ有償が減る。
 // 配ったジェム（イベント・報酬・埋め合わせ）は無償のまま。試しの買い物（sb）・テストの支払い（live でない）は有償に数えない。
@@ -188,7 +194,7 @@ export async function adVerify(query, now, keyOf = adKey) {
 // App Store の商品の番号 → パック（月パスは、アプリではまだ売らない）
 const IAP_BUNDLE = "com.sausagesmash.game";
 export const SS_IAP = { "com.sausagesmash.game.gem60": "p120", "com.sausagesmash.game.gem320": "p610", "com.sausagesmash.game.gem680": "p1220",
-  "com.sausagesmash.game.gem1800": "p3060", "com.sausagesmash.game.gem3800": "p6100", "com.sausagesmash.game.bp960": "bp960" };
+  "com.sausagesmash.game.gem1800": "p3060", "com.sausagesmash.game.gem3800": "p6100", "com.sausagesmash.game.bp960": "bp960", "com.sausagesmash.game.start480": "st480" };
 const PKC = new Set();   // この入れ物の中で、もう索引を書いたプロフィールの鍵
 async function pkOf(st, id) { const pk = (await sha("pf:" + id)).slice(0, 16); if (!PKC.has(pk)) { PKC.add(pk); await st.put("px:" + pk, id); } return pk; }   // プロフィールを開くための鍵（アカウントの番号そのものは出さない）
 async function sha(s) { const b = new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(s))); return [...b].map(x => x.toString(16).padStart(2, "0")).join(""); }
@@ -309,7 +315,7 @@ const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = awai
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
 const DELA_KEEP = 30 * 86400;
 const delaRest = a => { const { sh, shs, outh, code, p, glog, log, req, adj, gem, gp, gy, bpu, bpc, gear, cos, chars, cht, gtk, ctk10, cgp, spent, titles, srGot, xg, ...r } = a || {}; return r; };   // 控え dela: の rest（12/22）   // 消したアカウントの持ち物の控え（dela:）を残す日数（12/22）
-const SRV_VER = "12/25-cg4";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/25-st1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -1640,6 +1646,11 @@ export async function settle(st, now, order) {
       }
       if ((owner && owner !== key) || paidBP(a, sn)) return hold("already");
     }
+    if (P.one) {   // 1人1回。2回目の支払いは渡さずに保留（持ち主が確かめて返金する）
+      const owner = await tx.get(stKey(id));
+      if (tid && owner === key && prev?.pack) return { a, dup: 1 };
+      if ((owner && owner !== key) || a.st1) return hold("already");
+    }
     if (pass && a.pass?.sub === pass.sub) return { dup: 1 };
     const used = (a.mon && a.mon[month]) || 0;
     if (!sb) {
@@ -1661,6 +1672,8 @@ export async function settle(st, now, order) {
         a.bpu = sn;
         await tx.put(bpKey(id, sn), key);
       }
+      if (P.cht) a.cht = (a.cht | 0) + P.cht;
+      if (P.one) { a.st1 = at; await tx.put(stKey(id), key); }
       const source = tid ? { iap: tid, sb: +sb } : { sea: +sea, ev: key };
       await appendPurchase(tx, a, { t: at, month, pack, yen, ...source, live: !!live });
     }
@@ -1836,6 +1849,7 @@ async function ssAcct0(obj, req, h, action, now, pre = null) {   // pre：ssAcct
     // rff の prot は従来の切断判定（数値）。旧版の画面が真偽値として読む。
     if (action === "rff") v.rateProt = protectionLeft(a, protectFrom, t);
     else v.prot = protectionLeft(a, protectFrom, t);
+    v.st = stCan(a) && (app || (SS_LINKS.st480 && !NO_SELL.includes(cc))) ? 1 : 0;   // はじめてパックを見せてよいか
     if (app && !b?.xmUi) Xmas.notice(v);
     return v;
   };
@@ -3525,7 +3539,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   if (action === "iapchk") {
     const pk = String(b.pack || ""), P = SS_PACKS[pk];
     if (!P || P.sub || !Object.values(SS_IAP).includes(pk)) return J({ err: "not ready" }, 503);
-    if (P.bpu && a.bpu === sn) return J({ err: "already" }, 409);
+    if ((P.bpu && a.bpu === sn) || (P.one && !stCan(a))) return J({ err: "already" }, 409);
     if (!ageKnown(a.age)) return J({ err: "age" }, 400);
     const used = (a.mon && a.mon[jstMon(now)]) | 0;
     if (used + P.yen > LIMIT[a.age]) return J({ err: "limit", left: Math.max(0, LIMIT[a.age] - used) }, 403);
@@ -3558,7 +3572,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
         const net = n => Math.floor(n * 0.85), msum = real.reduce((v, x) => v + (x.yen | 0), 0);   // 手取りの目安：Apple の手数料 15%（App Store Small Business Program）を引いた額
         const w = fetch("https://ntfy.sh/", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ topic: String(env.IAP_NTFY_TOPIC).trim(),
           title: sb ? "テスト購入（お金は動いていません）" : "iPhone で課金がありました", tags: [sb ? "test_tube" : "moneybag"],
-          message: (P.bpu ? "バトルパスのアップグレード" : "ジェム" + P.gem + "個") + "　" + yen(P.yen) + (sb ? "" : "（手取り 約" + yen(net(P.yen)) + "）\n今月：" + real.length + "件　" + yen(msum) + "（手取り 約" + yen(net(msum)) + "）"),
+          message: (P.one ? "はじめてパック" : P.bpu ? "バトルパスのアップグレード" : "ジェム" + P.gem + "個") + "　" + yen(P.yen) + (sb ? "" : "（手取り 約" + yen(net(P.yen)) + "）\n今月：" + real.length + "件　" + yen(msum) + "（手取り 約" + yen(net(msum)) + "）"),
           click: "https://sausagesmash.com/sales/" }) }).catch(() => {});
         if (obj.ctx.waitUntil) obj.ctx.waitUntil(w);
       }
@@ -4112,7 +4126,7 @@ await dropReq(a.clq, t.id);
   if (action === "link") {
     const pk = String(b.pack || ""), P = SS_PACKS[pk];
     if (!P || !SS_LINKS[pk] || NO_SELL.includes(CC)) return J({ err: "not ready" }, 503);
-    if (P.bpu && a.bpu === sn) return J({ err: "already" }, 409);
+    if ((P.bpu && a.bpu === sn) || (P.one && !stCan(a))) return J({ err: "already" }, 409);
     if (!ageKnown(a.age)) return J({ err: "age" }, 400);
     const sea = seaOn(CC) && SS_SEA[pk], yen = sea ? Math.round(P.yen / 2) : P.yen;
     const used = (a.mon && a.mon[jstMon(now)]) | 0;
