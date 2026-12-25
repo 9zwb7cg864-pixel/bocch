@@ -67,13 +67,13 @@ export const ssPaid = { paidInit, paidClamp, paidAdd };
 export const SS_PLINK = {
   plink_1UkMqHJtlikVXrFtUlvqef9E: "p120", plink_1UkMrMJtlikVXrFt9K3T60WB: "p610", plink_1UkMtZJtlikVXrFt7zi9vk2n: "p1220",
   plink_1UkMuWJtlikVXrFtn5My6kw6: "p3060", plink_1UkMvOJtlikVXrFtLD8Xc2tt: "p6100", plink_1UkMwEJtlikVXrFtdfSihDq7: "pass",
-  plink_1Ul7y9JtlikVXrFtMY2eKmwk: "bp960",
+  plink_1Ul7y9JtlikVXrFtMY2eKmwk: "bp960", plink_1UqWlVJtlikVXrFttpqivTdI: "st480",
 };
 export const SS_LINKS = {
   p120: "https://buy.stripe.com/fZudRae3qg3Ya0y49abEA02", p610: "https://buy.stripe.com/8x29AU5wU6to8Wu0WYbEA03",
   p1220: "https://buy.stripe.com/7sY3cw5wUdVQ1u27lmbEA04", p3060: "https://buy.stripe.com/eVqeVe6AY6to3Ca49abEA05",
   p6100: "https://buy.stripe.com/3cI3cw1gEbNI3Ca9tubEA06", pass: "https://buy.stripe.com/6oU5kEaReeZUc8GbBCbEA07",
-  bp960: "https://buy.stripe.com/9B69AU6AYeZUb4CcFGbEA0e",
+  bp960: "https://buy.stripe.com/9B69AU6AYeZUb4CcFGbEA0e", st480: "https://buy.stripe.com/28E7sMbVieZU0pY5debEA0f",
 };
 // 東南アジア（インドネシア・ベトナム・タイ）だけ半額。出すかどうかは、つないでいる国（Cloudflare の判定）で決める。
 // 払った後に、カードの発行国も確かめる（worker.js の hook。違えば自動で返金）
@@ -315,7 +315,7 @@ const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = awai
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
 const DELA_KEEP = 30 * 86400;
 const delaRest = a => { const { sh, shs, outh, code, p, glog, log, req, adj, gem, gp, gy, bpu, bpc, gear, cos, chars, cht, gtk, ctk10, cgp, spent, titles, srGot, xg, ...r } = a || {}; return r; };   // 控え dela: の rest（12/22）   // 消したアカウントの持ち物の控え（dela:）を残す日数（12/22）
-const SRV_VER = "12/25-st1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/25-st2";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた

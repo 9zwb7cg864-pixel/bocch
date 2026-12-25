@@ -55,9 +55,11 @@ test("払ったことがある人・キャラがそろっている人・上限�
   assert.equal((await f.api("iapchk", { pack }, 403)).err, "limit");
 });
 
-test("支払いのページが無い間は、ブラウザ版に見せない。売上の集計に入る", async () => {
+test("ブラウザ版の支払いのページに自分の番号が付く。売上の集計に入る", async () => {
   const f = await user(), web = await f.api("me", {}, 200, {});
   assert.equal(web.st, 0 + !!(await import("./ss_acct.js")).SS_LINKS.st480);
+  const l = await f.api("link", { pack }, 200, {}); assert.equal(l.url, "https://buy.stripe.com/28E7sMbVieZU0pY5debEA0f?client_reference_id=" + f.id);
+  assert.equal((await import("./ss_acct.js")).SS_PLINK.plink_1UqWlVJtlikVXrFttpqivTdI, pack);
   assert.equal(SS_IAP["com.sausagesmash.game.start480"], pack); assert.equal(SS_PACKS[pack].yen, 480);
   const r = await f.give("z"), index = new Map(); ingest(index, "e:iap:z", r.receipt);
   assert.equal(index.get("e:iap:z").yen, 480);
