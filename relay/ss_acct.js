@@ -42,9 +42,9 @@ function mtrClean(v) { if (!v || typeof v !== "object") return null; const cl = 
 export const SS_PACKS = {          // 値段（円）→ ジェム
   p120: { yen: 120, gem: 60 }, p610: { yen: 610, gem: 320 }, p1220: { yen: 1220, gem: 680 },
   p3060: { yen: 3060, gem: 1800 }, p6100: { yen: 6100, gem: 3800 }, pass: { yen: 480, gem: 0, sub: 1 }, bp960: { yen: 960, gem: 0, bpu: 1 },
-  st480: { yen: 480, gem: 180, cht: 1, one: 1 },   // はじめてパック（12/25）：キャラ引換券1枚＋ジェム180個。まだお金を払っていない人が1回だけ
+  st480: { yen: 480, gem: 180, cht: 1, one: 1 },   // 初心者パック（12/25）：キャラ引換券1枚＋ジェム180個。まだお金を払っていない人が1回だけ
 };
-// はじめてパックを買えるか：まだ1回も払っていない・引換券で仲間にできるキャラが残っている
+// 初心者パックを買えるか：まだ1回も払っていない・引換券で仲間にできるキャラが残っている
 const stCan = a => !a.st1 && !(a.spent > 0) && !a.pass && !(a.payHold || []).some(x => x.pack === "st480") &&
   !(a.log || []).some(x => x?.pack && SS_PACKS[x.pack] && !x.rf && !x.sb && x.live !== false) &&
   CHARS.filter(k => !CH_SOON.includes(k) && !(a.chars || []).includes(k)).length > (a.cht | 0);
@@ -1849,7 +1849,7 @@ async function ssAcct0(obj, req, h, action, now, pre = null) {   // pre：ssAcct
     // rff の prot は従来の切断判定（数値）。旧版の画面が真偽値として読む。
     if (action === "rff") v.rateProt = protectionLeft(a, protectFrom, t);
     else v.prot = protectionLeft(a, protectFrom, t);
-    v.st = stCan(a) && (app || (SS_LINKS.st480 && !NO_SELL.includes(cc))) ? 1 : 0;   // はじめてパックを見せてよいか
+    v.st = stCan(a) && (app || (SS_LINKS.st480 && !NO_SELL.includes(cc))) ? 1 : 0;   // 初心者パックを見せてよいか
     if (app && !b?.xmUi) Xmas.notice(v);
     return v;
   };
@@ -3572,7 +3572,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
         const net = n => Math.floor(n * 0.85), msum = real.reduce((v, x) => v + (x.yen | 0), 0);   // 手取りの目安：Apple の手数料 15%（App Store Small Business Program）を引いた額
         const w = fetch("https://ntfy.sh/", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ topic: String(env.IAP_NTFY_TOPIC).trim(),
           title: sb ? "テスト購入（お金は動いていません）" : "iPhone で課金がありました", tags: [sb ? "test_tube" : "moneybag"],
-          message: (P.one ? "はじめてパック" : P.bpu ? "バトルパスのアップグレード" : "ジェム" + P.gem + "個") + "　" + yen(P.yen) + (sb ? "" : "（手取り 約" + yen(net(P.yen)) + "）\n今月：" + real.length + "件　" + yen(msum) + "（手取り 約" + yen(net(msum)) + "）"),
+          message: (P.one ? "初心者パック" : P.bpu ? "バトルパスのアップグレード" : "ジェム" + P.gem + "個") + "　" + yen(P.yen) + (sb ? "" : "（手取り 約" + yen(net(P.yen)) + "）\n今月：" + real.length + "件　" + yen(msum) + "（手取り 約" + yen(net(msum)) + "）"),
           click: "https://sausagesmash.com/sales/" }) }).catch(() => {});
         if (obj.ctx.waitUntil) obj.ctx.waitUntil(w);
       }

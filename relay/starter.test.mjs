@@ -1,4 +1,4 @@
-// node --test starter.test.mjs。はじめてパック：1人1回・払ったことのない人だけ・引換券とジェムが1回だけ付く
+// node --test starter.test.mjs。初心者パック：1人1回・払ったことのない人だけ・引換券とジェムが1回だけ付く
 import test from "node:test";
 import assert from "node:assert/strict";
 import { ssAcct, settle, SS_IAP, SS_PACKS } from "./ss_acct.js";
