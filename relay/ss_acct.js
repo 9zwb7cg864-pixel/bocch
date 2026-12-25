@@ -306,7 +306,7 @@ const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = awai
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
 const DELA_KEEP = 30 * 86400;
 const delaRest = a => { const { sh, shs, outh, code, p, glog, log, req, adj, gem, gp, gy, bpu, bpc, gear, cos, chars, cht, gtk, ctk10, cgp, spent, titles, srGot, xg, ...r } = a || {}; return r; };   // 控え dela: の rest（12/22）   // 消したアカウントの持ち物の控え（dela:）を残す日数（12/22）
-const SRV_VER = "12/24-dc3";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/25-sz1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -2512,6 +2512,30 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       more = m.size === 500 ? 1 : 0; if (!more) break;
     }
     return J({ n, hit, next: more ? start : "" });
+  }
+  if (action === "osz") {   // 持ち主：置き場（SQLite）の大きさと、種類（キーの頭）ごとの件数・おおよその量を見る（見るだけ・何も変えない。12/25 容量の上限で止まった件）
+    // pfx を付けるとその頭だけ、付けないと全部を start から順に。1回 2.5秒まで読み、続きは next を start に渡す
+    const denied = await ownerError(b.code); if (denied) return denied;
+    const t1 = Date.now(), pfx = typeof b.pfx === "string" ? b.pfx.slice(0, 40) : "", by = {};
+    let start = typeof b.start === "string" ? b.start.slice(0, 200) : "", next = "", n = 0;
+    while (Date.now() - t1 < 2500) {
+      const m = await st.list({ ...(pfx && { prefix: pfx }), ...(start && { start }), limit: 500 });
+      let last = "";
+      for (const [k, v] of m) {
+        if (k === start) continue;
+        last = k; n++;
+        const head = pfx || (k.includes(":") ? k.slice(0, k.indexOf(":") + 1) : "(なし)");
+        const x = by[head] || (by[head] = { n: 0, b: 0, max: 0, mk: "", t0: 0, t1: 0 });
+        let len = 0; try { len = k.length + (typeof v === "string" ? v.length : JSON.stringify(v ?? null).length); } catch (e) {}
+        x.n++; x.b += len; if (len > x.max) { x.max = len; x.mk = k.slice(0, 60); }
+        const tt = v && typeof v === "object" ? (v.t | 0) : 0; if (tt) { if (!x.t0 || tt < x.t0) x.t0 = tt; if (tt > x.t1) x.t1 = tt; }
+      }
+      if (!last) { next = ""; break; }
+      start = last; next = last;
+      if (m.size < 500) { next = ""; break; }
+    }
+    let size = null; try { size = st.sql ? st.sql.databaseSize : null; } catch (e) {}
+    return J({ size, n, by, next, ms: Date.now() - t1 });
   }
   if (action === "otr") {   // 持ち主：1つのフレンド番号の跡を探す（見るだけ・何も変えない）。番号の索引、消した記録、控え、名前の名簿、ほかの人のフレンド一覧などに残っているか
     const denied = await ownerError(b.code); if (denied) return denied;
