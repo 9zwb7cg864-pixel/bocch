@@ -306,7 +306,7 @@ const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = awai
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
 const DELA_KEEP = 30 * 86400;
 const delaRest = a => { const { sh, shs, outh, code, p, glog, log, req, adj, gem, gp, gy, bpu, bpc, gear, cos, chars, cht, gtk, ctk10, cgp, spent, titles, srGot, xg, ...r } = a || {}; return r; };   // 控え dela: の rest（12/22）   // 消したアカウントの持ち物の控え（dela:）を残す日数（12/22）
-const SRV_VER = "12/25-sz3";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/25-cg1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -1733,6 +1733,8 @@ async function fxPut(st, fid, id, now) {
   }
   if (old !== id) await st.put("fx:" + fid, id);
 }
+const HV_ACTS = new Set(["rhget", "rhput"]), HV_MAX = 2, HV = { n: 0, shed: 0 };
+export const hvForTest = () => HV;
 export async function ssAcct(obj, req, h, action, now) {
   const M = monOf(obj), t0 = Date.now(), me = ++M.RUNN; let ok = 0, err = "";
   try {   // 止まりの合計（GT.S）：時計がまだ止まりを数えていなくても（止まりの後、時計より先に問い合わせが動いた時）ここで数える
@@ -1744,6 +1746,12 @@ export async function ssAcct(obj, req, h, action, now) {
     M.tkMax = 0; monTick(M);
     M.LASTT = t0; M.LASTA = String(action || "").slice(0, 16); M.RUN.set(me, M.LASTA); if (M.RUN.size > 500) M.RUN.clear();
   } catch (e) {}
+  // 大きい物（バトル履歴、最大125万字）の出し入れは同時に HV_MAX 件まで。こえた分はすぐ「混んでいる」（503）を返し、中身を読まない（12/25）。
+  // 12/25 16:39〜 入れ物が起動して数秒で落ちる（例外の文なし）のをくり返した。開き直した人の履歴の読み込み（rhget）が一斉に来ると、
+  // 1件で数MBずつメモリを使い、上限（128MB）に届く見込み。端末は失敗しても次に開いた時にまた同期する（遊び方は変わらない）
+  const hv = HV_ACTS.has(action);
+  if (hv && HV.n >= HV_MAX) { HV.shed++; ok = 1; return new Response('{"err":"busy"}', { status: 503, headers: { ...h, "Content-Type": "application/json", "Retry-After": "60" } }); }
+  if (hv) HV.n++;
   try { const r = await ssAcct1(obj, req, h, action, now); ok = 1; return r; }
   catch (e) { err = String(e && e.message || e).slice(0, 80); throw e; }
   finally {
@@ -1752,7 +1760,7 @@ export async function ssAcct(obj, req, h, action, now) {
       let x = M.ACTS.get(k); if (!x) { if (M.ACTS.size > 300) M.ACTS.clear(); x = [0, 0, 0, 0, 0]; M.ACTS.set(k, x); }
       x[0]++; x[1] += dt; if (dt > x[2]) x[2] = dt; if (dt >= 3000) x[3]++; if (!ok) x[4]++;
       if (dt >= 3000 || !ok) { M.SLOW.push({ t: Math.floor(t0 / 1000), a: k, ms: dt, e: err || undefined }); if (M.SLOW.length > 600) M.SLOW.splice(0, M.SLOW.length - 600); }
-      M.RUN.delete(me); M.LASTF = k; M.LFT = Date.now();
+      M.RUN.delete(me); M.LASTF = k; M.LFT = Date.now(); if (hv) HV.n = Math.max(0, HV.n - 1);
     } catch (e) {}
   }
 }
