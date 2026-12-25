@@ -5,6 +5,10 @@ import {business, ingest} from "./business.js";
 import * as Titles from "./titles.js";
 import { titleIndex, grantTitle } from "./titles.js";
 import * as Xmas from "./xmas.js";
+import * as NewYear from "./newyear.js";
+// 期間のあるイベントに、決着した試合を知らせる（イベントごとに1回だけ数える）
+const evOn = (now, env) => Xmas.active(now) || NewYear.active(now) || env.SS_TEST_NOW === "1";
+async function evRated(...x) { await Xmas.rated(...x); await NewYear.rated(...x); }
 export { ticketCount as costumeTenCount, consumeCostumeTen } from "./xmas.js";
 import { checkPass, cleanAdminData, reportImage, saveFields } from "./security.js";
 
@@ -109,7 +113,7 @@ const CH_SOON = ["bologna"];   // 近日公開（まだ買えない）
 // 衣装（キャラ専用。名前は「キャラ_衣装」）。COS_BP：シーズン番号 → そのシーズンのバトルパス有料50段目の衣装
 // 衣装ガチャの中身（ゲームの衣装の一覧 COSD から書き出したもの。サンタ・非公開・準備中は除く）。名前 → [キャラ, N/R/SR]
 export const SS_COS = {"sausage_hero":["sausage","N"],"sausage_hachimaki":["sausage","N"],"sausage_halo":["sausage","N"],"sausage_medal":["sausage","N"],"sausage_bandana":["sausage","N"],"chorizo_vampire":["chorizo","N"],"chorizo_champion":["chorizo","N"],"chorizo_medal":["chorizo","N"],"chorizo_bandana":["chorizo","N"],"chorizo_scarf":["chorizo","N"],"frank_king":["frank","N"],"frank_bowtie":["frank","N"],"frank_scarf":["frank","N"],"frank_halo":["frank","N"],"frank_hachimaki":["frank","N"],"wiener_knight":["wiener","N"],"wiener_scarf":["wiener","N"],"wiener_bandana":["wiener","N"],"wiener_medal":["wiener","N"],"wiener_bowtie":["wiener","N"],"bologna_angel":["bologna","N"],"bologna_ribbon":["bologna","N"],"bologna_scarf":["bologna","N"],"bologna_halo":["bologna","N"],"bologna_bandana":["bologna","N"],"sausage_neko":["sausage","N"],"sausage_tie":["sausage","N"],"sausage_hara":["sausage","N"],"chorizo_horns":["chorizo","N"],"chorizo_phones":["chorizo","N"],"chorizo_bell":["chorizo","N"],"frank_neko":["frank","N"],"frank_sash":["frank","N"],"frank_tie":["frank","N"],"wiener_phones":["wiener","N"],"wiener_hara":["wiener","N"],"wiener_horns":["wiener","N"],"bologna_neko":["bologna","N"],"bologna_bell":["bologna","N"],"bologna_sash":["bologna","N"],"sausage_cape_blue":["sausage","N"],"sausage_cape_black":["sausage","N"],"sausage_scarf_blue":["sausage","N"],"sausage_scarf_yellow":["sausage","N"],"sausage_phones_red":["sausage","N"],"sausage_horns_gold":["sausage","N"],"sausage_bow_red":["sausage","N"],"sausage_bow_black":["sausage","N"],"sausage_sash_white":["sausage","N"],"sausage_tie_blue":["sausage","N"],"sausage_bell_red":["sausage","N"],"sausage_bandana_red":["sausage","N"],"sausage_set_0":["sausage","N"],"sausage_set_1":["sausage","N"],"sausage_set_2":["sausage","N"],"chorizo_cape_purple":["chorizo","N"],"chorizo_cape_white":["chorizo","N"],"chorizo_scarf_red":["chorizo","N"],"chorizo_scarf_sky":["chorizo","N"],"chorizo_phones_silver":["chorizo","N"],"chorizo_horns_silver":["chorizo","N"],"chorizo_bow_black":["chorizo","N"],"chorizo_band_black":["chorizo","N"],"chorizo_hara_black":["chorizo","N"],"chorizo_sash_gold":["chorizo","N"],"chorizo_tie_black":["chorizo","N"],"chorizo_bandana_sky":["chorizo","N"],"chorizo_set_3":["chorizo","N"],"chorizo_set_4":["chorizo","N"],"chorizo_set_5":["chorizo","N"],"frank_cape_red":["frank","N"],"frank_cape_green":["frank","N"],"frank_scarf_blue":["frank","N"],"frank_scarf_purple":["frank","N"],"frank_phones_yellow":["frank","N"],"frank_horns_black":["frank","N"],"frank_band_red":["frank","N"],"frank_bandana_green":["frank","N"],"frank_hara_green":["frank","N"],"frank_bell_green":["frank","N"],"frank_bow_yellow":["frank","N"],"frank_tie_purple":["frank","N"],"frank_set_6":["frank","N"],"frank_set_7":["frank","N"],"frank_set_2":["frank","N"],"wiener_cape_red":["wiener","N"],"wiener_cape_pink":["wiener","N"],"wiener_scarf_green":["wiener","N"],"wiener_scarf_black":["wiener","N"],"wiener_phones_pink":["wiener","N"],"wiener_horns_gold":["wiener","N"],"wiener_band_white":["wiener","N"],"wiener_bandana_black":["wiener","N"],"wiener_sash_blue":["wiener","N"],"wiener_tie_red":["wiener","N"],"wiener_bell_blue":["wiener","N"],"wiener_hara_blue":["wiener","N"],"wiener_set_0":["wiener","N"],"wiener_set_4":["wiener","N"],"wiener_set_3":["wiener","N"],"bologna_cape_purple":["bologna","N"],"bologna_cape_sky":["bologna","N"],"bologna_scarf_blue":["bologna","N"],"bologna_scarf_yellow":["bologna","N"],"bologna_phones_purple":["bologna","N"],"bologna_horns_pink":["bologna","N"],"bologna_band_pink":["bologna","N"],"bologna_bow_sky":["bologna","N"],"bologna_hara_pink":["bologna","N"],"bologna_tie_pink":["bologna","N"],"bologna_bell_pink":["bologna","N"],"bologna_ribbon_sky":["bologna","N"],"bologna_set_8":["bologna","N"],"bologna_set_1":["bologna","N"],"bologna_set_6":["bologna","N"],"sausage_fx_fire":["sausage","R"],"sausage_fx_stars":["sausage","R"],"sausage_fx_rainbow":["sausage","R"],"sausage_fx_thunder":["sausage","R"],"chorizo_fx_dark":["chorizo","R"],"chorizo_fx_fire":["chorizo","R"],"chorizo_fx_bolt":["chorizo","R"],"chorizo_fx_boom":["chorizo","R"],"frank_fx_ice":["frank","R"],"frank_fx_sakura":["frank","R"],"frank_fx_gold":["frank","R"],"frank_fx_fire":["frank","R"],"wiener_fx_thunder":["wiener","R"],"wiener_fx_ice":["wiener","R"],"wiener_fx_star":["wiener","R"],"wiener_fx_comet":["wiener","R"],"bologna_fx_heart":["bologna","R"],"bologna_fx_rainbow":["bologna","R"],"bologna_fx_heart2":["bologna","R"],"bologna_fx_sakura":["bologna","R"],"sausage_fx2_0":["sausage","R"],"chorizo_fx2_0":["chorizo","R"],"frank_fx2_1":["frank","R"],"wiener_fx2_1":["wiener","R"],"bologna_fx2_2":["bologna","R"],"sausage_fx2_2":["sausage","R"],"chorizo_fx2_3":["chorizo","R"],"frank_fx2_3":["frank","R"],"wiener_fx2_4":["wiener","R"],"bologna_fx2_4":["bologna","R"],"sausage_fx2_5":["sausage","R"],"chorizo_fx2_5":["chorizo","R"],"frank_fx2_6":["frank","R"],"wiener_fx2_6":["wiener","R"],"bologna_fx2_7":["bologna","R"],"sausage_fx2_7":["sausage","R"],"chorizo_fx2_8":["chorizo","R"],"frank_fx2_8":["frank","R"],"wiener_fx2_9":["wiener","R"],"bologna_fx2_9":["bologna","R"],"sausage_fx2_10":["sausage","R"],"chorizo_fx2_10":["chorizo","R"],"frank_fx2_11":["frank","R"],"wiener_fx2_11":["wiener","R"],"bologna_fx2_12":["bologna","R"],"sausage_fx2_12":["sausage","R"],"chorizo_fx2_13":["chorizo","R"],"frank_fx2_13":["frank","R"],"wiener_fx2_14":["wiener","R"],"bologna_fx2_14":["bologna","R"],"sausage_fx2_15":["sausage","R"],"chorizo_fx2_15":["chorizo","R"],"frank_fx2_16":["frank","R"],"wiener_fx2_16":["wiener","R"],"bologna_fx2_17":["bologna","R"],"sausage_fx2_17":["sausage","R"],"chorizo_fx2_18":["chorizo","R"],"frank_fx2_18":["frank","R"],"wiener_fx2_19":["wiener","R"],"bologna_fx2_19":["bologna","R"],"sausage_fx2_20":["sausage","R"],"chorizo_fx2_20":["chorizo","R"],"frank_fx2_21":["frank","R"],"wiener_fx2_21":["wiener","R"],"bologna_fx2_22":["bologna","R"],"sausage_fx2_22":["sausage","R"],"chorizo_fx2_23":["chorizo","R"],"frank_fx2_23":["frank","R"],"wiener_fx2_24":["wiener","R"],"bologna_fx2_24":["bologna","R"],"sausage_fx2_25":["sausage","R"],"chorizo_fx2_25":["chorizo","R"],"frank_fx2_26":["frank","R"],"wiener_fx2_26":["wiener","R"],"bologna_fx2_27":["bologna","R"],"sausage_fx2_27":["sausage","R"],"chorizo_fx2_28":["chorizo","R"],"frank_fx2_28":["frank","R"],"wiener_fx2_29":["wiener","R"],"bologna_fx2_29":["bologna","R"],"sausage_fx2_30":["sausage","R"],"chorizo_fx2_30":["chorizo","R"],"frank_fx2_31":["frank","R"],"wiener_fx2_31":["wiener","R"],"bologna_fx2_32":["bologna","R"],"sausage_fx2_32":["sausage","R"],"chorizo_fx2_33":["chorizo","R"],"frank_fx2_33":["frank","R"],"wiener_fx2_34":["wiener","R"],"bologna_fx2_34":["bologna","R"],"sausage_fx2_35":["sausage","R"],"chorizo_fx2_35":["chorizo","R"],"frank_fx2_36":["frank","R"],"wiener_fx2_36":["wiener","R"],"bologna_fx2_37":["bologna","R"],"sausage_fx2_37":["sausage","R"],"chorizo_fx2_38":["chorizo","R"],"frank_fx2_38":["frank","R"],"wiener_fx2_39":["wiener","R"],"bologna_fx2_39":["bologna","R"],"sausage_fx2_40":["sausage","R"],"chorizo_fx2_40":["chorizo","R"],"frank_fx2_41":["frank","R"],"wiener_fx2_41":["wiener","R"],"bologna_fx2_42":["bologna","R"],"sausage_fx2_42":["sausage","R"],"chorizo_fx2_43":["chorizo","R"],"frank_fx2_43":["frank","R"],"frank_ousama":["frank","SR"],"frank_blackcoat":["frank","SR"],"frank_samurai":["frank","SR"],"frank_hoodie":["frank","SR"],"frank_wizard":["frank","SR"],"frank_adventurer":["frank","SR"],"frank_chef":["frank","SR"],"frank_aloha":["frank","SR"],"sausage_baseball":["sausage","SR"],"sausage_pilot":["sausage","SR"],"sausage_explorer":["sausage","SR"],"chorizo_firefighter":["chorizo","SR"],"chorizo_football":["chorizo","SR"],"chorizo_rock":["chorizo","SR"],"wiener_happi":["wiener","SR"],"wiener_basket":["wiener","SR"],"wiener_diver":["wiener","SR"],"wiener_matador":["wiener","SR"],"sausage_knight":["sausage","SR"],"sausage_detective":["sausage","SR"],"chorizo_cowboy":["chorizo","SR"]};
-const COS = ["sausage_santa", "chorizo_santa", "frank_santa", "wiener_santa", ...Object.keys(SS_COS)];
+const COS = ["sausage_santa", "chorizo_santa", "frank_santa", "wiener_santa", ...Object.keys(SS_COS), ...Object.keys(NewYear.COS)];
 // 衣装ガチャ（ひろとさん 12/17）：ジェムだけ。1回40・10連400（10連はレア以上1つ確定）。N80・R18・SR2%。SRが出ないまま100回目はSR確定（全キャラ合わせて数え、SRで0に戻る）。かぶりはコイン N35・R105・SR280
 export const COSGA_OFF = new Set(["frank_blackcoat", "frank_samurai", "frank_hoodie", "frank_wizard", "sausage_baseball"]);   // 衣装ガチャから外したスーパーレア（どのキャラも4着。持っている人の分はそのまま）
 export const COSGA = { c1: 40, odds: [["N", 80], ["R", 18], ["SR", 2]], ten: 100, dupe: { N: 35, R: 105, SR: 280 } };
@@ -331,7 +335,7 @@ const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = awai
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
 const DELA_KEEP = 30 * 86400;
 const delaRest = a => { const { sh, shs, outh, code, p, glog, log, req, adj, gem, gp, gy, bpu, bpc, gear, cos, chars, cht, gtk, ctk10, cgp, spent, titles, srGot, xg, ...r } = a || {}; return r; };   // 控え dela: の rest（12/22）   // 消したアカウントの持ち物の控え（dela:）を残す日数（12/22）
-const SRV_VER = "12/25-st4";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/25-ny1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -1067,7 +1071,7 @@ async function apSub(cred) {
 const pgOf = (r, id) => r && r.l === id && (r.d | 0) > 0 && r.loss === 0 && !r.p && !r.g ? 1 : 0;   // loss が無い記録（12/20-ref までの本番で決まった試合）は保護ではない
 function lqAdd(o, m, now) { if (!o || !m) return; const q = (Array.isArray(o.lq) ? o.lq : []).filter(x => x && x.m && now - x.t < 30 * 86400 && x.m !== m); q.push({ m, t: now }); o.lq = q.slice(-20); }
 // 停止（BAN）：データを書きかえた人に「もう一度やったら停止」と伝えた上で、またやった時に持ち主が oban で付ける（12/16 ひろとさん）。ゲームは今のところ何も出さない（保存などがエラーになるだけ）
-const BAN_NO = new Set(["lunchStart", "lunchPlay", "lunchEnd", "lunchOpen", "save", "rstart", "rate", "rff", "daily", "mission", "rank", "tvc", "mclaim", "bpc", "srack", "gacha", "cosga", "xclaim", "xshare"]);
+const BAN_NO = new Set(["lunchStart", "lunchPlay", "lunchEnd", "lunchOpen", "save", "rstart", "rate", "rff", "daily", "mission", "rank", "tvc", "mclaim", "bpc", "srack", "gacha", "cosga", "nyga", "xclaim", "xshare"]);
 // 利用権 (pass) と請求の有無 (passSubs) は別。利用期限を過ぎても未払いの再試行や更新通知の遅れがある。
 const ended = p => p.st === "canceled" || p.st === "incomplete_expired";
 const mayBill = p => !ended(p) && !(p.cancel === true && ["active", "trialing"].includes(p.st));
@@ -1361,7 +1365,7 @@ async function forfeitRewards(st, m, winners, now, env) {
   await st.transaction(async tx => {
     if (!(await tx.get("lunchMatch:" + m))?.done) await lunchAwardRated(tx, m, winners, now, winners.length);
   });
-  await Xmas.rated(st, m, winners, [], now, env);
+  await evRated(st, m, winners, [], now, env);
 }
 // wl は勝者を先に並べる（ふつうは [勝った人, 負けた人]。途中抜けは残った勝者だけ）。加点の決まりは lunchAward と同じ（勝ち2・負け1、10で1箱、1日5箱まで）。
 // もう加点した人（甘めに数えた分 aw）は二重に足さない
@@ -1439,7 +1443,7 @@ function accountView(a, now, cc, env) {
   const pass = !!(a.pass && a.pass.end > now && ["active", "trialing", "past_due"].includes(a.pass.st || "active"));
   const day = jstDay(now);
   return {
-    ...Xmas.info(a, now, env, GEAR_DIRECT_END),
+    ...Xmas.info(a, now, env, GEAR_DIRECT_END), ...NewYear.info(a, now, env),
     // gp＝持っているジェムのうち有償の個数（ゲームで有償・無償を分けて見せる）
     id: a.id, gem: a.gem | 0, gp: paidInit(a).gp | 0, spent: a.spent | 0, mon: (a.mon && a.mon[jstMon(now)]) | 0, age: a.age || "",
     pass, passRenewing: subscriptions(a).some(p => needsCheck(p, now)), passEnd: (a.pass && a.pass.end) | 0, passCancel: !!(a.pass && a.pass.cancel),
@@ -1464,7 +1468,7 @@ async function bugList(st) { const a = [...(await slowList(st, { prefix: "bug:",
 // lg:<id> = { day, days:[日ごとの控えの日付], pw:上書き前の控えの通し番号, e:[{ t, a:受け口, ... }] }（直近 LG_MAX 件）
 // hd:<id>:<日付> = その日の最初の保存の直前の中身（LG_DAYS 日分）／ pw:<id>:<0〜4> = 別の端末・持ち主の操作で置きかわる直前の中身（5世代）
 const LG_MAX = 400, LG_DAYS = 7, LG_PW = 5;
-const LG_ACT = new Set(["lunchOpen", "credit", "vote2", "rfn", "me", "mclaim", "gauth", "aauth", "glink", "take", "save", "buy", "daily", "mission", "rank", "tvc", "gacha", "cosga", "xclaim", "xshare", "bpc", "srack", "link", "iap", "adel", "olv", "ogear", "oadj", "obk", "odfl", "ogd", "oban"]);
+const LG_ACT = new Set(["lunchOpen", "credit", "vote2", "rfn", "me", "mclaim", "gauth", "aauth", "glink", "take", "save", "buy", "daily", "mission", "rank", "tvc", "gacha", "cosga", "nyga", "xclaim", "xshare", "bpc", "srack", "link", "iap", "adel", "olv", "ogear", "oadj", "obk", "odfl", "ogd", "oban"]);
 const lgProf = p => { try { const x = JSON.parse((p || {})["ss-prof"] || "null"); return x && typeof x === "object" ? x : null; } catch (e) { return null; } };
 const lgOwn = f => { const o = []; if (!f) return o; const ad = (k, x) => { if (x && x.own && typeof x.own === "object") for (const i of Object.keys(x.own)) o.push(k + ":" + i); }; ad("rk", f.rk); ad("ch", f.ch); if (f.gr && typeof f.gr === "object") for (const k of Object.keys(f.gr)) if (k !== "st") ad(k, f.gr[k]); return o; };
 const lgSum = p => { const f = lgProf(p); if (!f) return null; let fr = 0; try { const L = JSON.parse((p || {})["ss-friends"] || "[]"); fr = Array.isArray(L) ? L.length : 0; } catch (e) {} return { g: f.games | 0, w: f.wins | 0, lv: f.lv | 0, c: f.coin | 0, lp: f.lp | 0, bp: (f.bp && f.bp.p) | 0, own: lgOwn(f).length, fr }; };
@@ -2204,7 +2208,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   if (action === "ping") return J({ ok: 1 });   // 試合が止まっている間、ゲームが「自分はつながっているか」を確かめる（とぎれた側を決めるため）。何も読み書きしない
   if (action === "xstats") {
     const status = await obj.passStatus(req);
-    return status === 200 ? J(await Xmas.stats(st)) : J({ err: "forbidden" }, status);
+    return status === 200 ? J({ ...await Xmas.stats(st), ny: await NewYear.stats(st) }) : J({ err: "forbidden" }, status);
   }
 
   // ---- 中継（TURN）の一時パス：端末どうしが直接つながらないときに使う。Cloudflare Realtime TURN ----
@@ -3986,10 +3990,10 @@ await dropReq(a.clq, t.id);
     // レートは両チームから1件ずつで確定する。結晶は4席とも本人の一致した報告が必要。
     const doublesReply = () => J({ ...view(a, now, CC), ...delta(x), ...doublesResult(x, a.id), cs: x.cs ? 1 : 0, pg: x.pg && x.pg[a.id] ? 1 : 0 });
     const snowDoubles = async st => {
-      if (x.one || x.bad || x.lv || x.xmInvalid || !x.xmAt || now - x.xmAt > 120 || !(Xmas.active(now) || env.SS_TEST_NOW === "1")) return;
+      if (x.one || x.bad || x.lv || x.xmInvalid || !x.xmAt || now - x.xmAt > 120 || !evOn(now, env)) return;
       const w = x.rp[x.A[0]];
       if (w == null || !x.A.every(i => x.rp[i] === w) || !x.B.every(i => x.rp[i] === 1 - w)) return;
-      await Xmas.rated(st, rk, w ? x.A : x.B, w ? x.B : x.A, now, env);
+      await evRated(st, rk, w ? x.A : x.B, w ? x.B : x.A, now, env);
       a = await st.get(accountKey) || a;
     };
     if (x.done) {
@@ -4073,7 +4077,7 @@ await dropReq(a.clq, t.id);
         await st.put(lk, lb);
       }
     } else await st.put("a:" + a.id, a);
-    if (Xmas.active(now) || env.SS_TEST_NOW === "1") x.xmAt = now;
+    if (evOn(now, env)) x.xmAt = now;
     x.done = 1; await recordResult(st, "dqx:" + rk, x, ranking); try { await st.delete("hs:" + rk); } catch (e) {}
     return async st => {
       await snowDoubles(st);
@@ -4242,6 +4246,22 @@ await dropReq(a.clq, t.id);
     (a.glog = a.glog || []).push({ t: now, kind, n }); a.glog = a.glog.slice(-50);
     if (a.gd && a.gd.v === GD_V) a.gd.gc = Math.min(60000, (+a.gd.gc || 0) + n * 280);   // かぶりのコイン（1回280まで）を、保存の使える分に足す（12/16）
     const v = await put(); if (v.status >= 400) return v; const o = await v.json(); return J({ ...o, got });
+  }
+  if (action === "nyga") {   // お正月のおみくじ：抽選・支払い・景品を1つのトランザクションで確定。rq は端末が1回ごとに作る番号（送り直しても二重に引かない）
+    const rq = String(b.rq || "").replace(/[^0-9a-zA-Z_-]/g, "").slice(0, 40); if (!rq) return J({ err: "bad" }, 400);
+    const rk = "nyrq:" + a.id + ":" + rq;
+    const r = await st.transaction(async tx => {
+      const cur = await tx.get(accountKey);
+      if (!signedIn(cur, hh)) return { s: 401, err: "auth" };
+      if (cur.ban) return { s: 403, err: "ban" };
+      const done = await tx.get(rk); if (done) return { a: cur, got: done.got };
+      const d = await NewYear.draw(tx, cur, b, now, env, { clamp: paidClamp }); if (d.err) return d;
+      (cur.glog = cur.glog || []).push({ t: now, kind: "ny", n: d.got.length, pay: String(b.pay) }); cur.glog = cur.glog.slice(-50);
+      await tx.put(accountKey, cur); await tx.put(rk, { t: now, got: d.got });
+      return { a: cur, got: d.got };
+    });
+    if (r.err) return J({ err: r.err, need: r.need }, r.s);
+    a = r.a; return J({ ...view(a, now, CC), got: r.got });
   }
   if (action === "cosga") {   // 衣装ガチャ：抽選・天井・支払い（ジェムか10連券）・衣装の記録を1つのトランザクションでサーバーが行う（端末から送られた結果や枚数では渡さない）
     const n = b.n === 10 ? 10 : 1, ch = String(b.ch || ""), useTk = n === 10 && !!b.tk;
@@ -4587,8 +4607,8 @@ await dropReq(a.clq, t.id);
     try { await st.delete("hs:" + m); } catch (e) {}   // サーバーが入れかわっても返せるように、ストレージにも残す
     await st.put("a:" + o.id, o); await st.put("a:" + a.id, a);
     return async st => {
-      if (confirmed && (Xmas.active(now) || env.SS_TEST_NOW === "1")) {
-        await Xmas.rated(st, m, [win ? a.id : op], [win ? op : a.id], now, env);
+      if (confirmed && evOn(now, env)) {
+        await evRated(st, m, [win ? a.id : op], [win ? op : a.id], now, env);
         if (!await reloadAccount()) return J({ err: "auth" }, 401);
       }
       if (both) await lunchRated(st, m, a.id, now, [win ? a.id : op, win ? op : a.id], titles);
@@ -4783,7 +4803,7 @@ export async function refSettle(st, m, s, verdict, env, now = Math.floor(Date.no
   }
   if (record.finish) {
     const winners = ids.filter(i => record.result[i].win), losers = ids.filter(i => !record.result[i].win);
-    if (dbl || record.end - record.t >= 10) await Xmas.rated(st, m, winners, losers, now, env);
+    if (dbl || record.end - record.t >= 10) await evRated(st, m, winners, losers, now, env);
     await lunchRated(st, m, ids[0], now, dbl ? undefined : [...winners, ...losers]);
   }
   if (env?.SS_RANK !== "1" && record.result) {
