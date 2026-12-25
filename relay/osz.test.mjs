@@ -33,14 +33,16 @@ test("osweep は古い控え・記録だけを消し、dry では消さず、最
   M.set("a:u1", { id: "u1", t: 1 }); M.set("pw:u1:0", { t: 1 });
   assert.equal((await post("osweep", { code, kind: "a" })).s, 400);
   assert.equal((await post("osweep", { code, kind: "hd", day: "2026-12-24" })).s, 400);   // 3日以内は消さない
-  assert.equal((await post("osweep", { code, kind: "rd", before: now - 86400 })).s, 400);
+  assert.equal((await post("osweep", { code, kind: "rd", before: now - 30 * 86400 })).s, 400);   // 試合の記録は消さない
+  for (let i = 0; i < 10; i++) M.set("tnLog:" + i, { t: now - (i % 2 ? 30 : 1) * 86400 });
+  assert.equal((await post("osweep", { code, kind: "tnLog", before: now - 86400 })).s, 400);
   const d = await post("osweep", { code, kind: "hd", day: "2026-12-15", dry: 1 });
   assert.equal(d.j.del, 350); assert.equal([...M.keys()].filter(k => k.startsWith("hd:")).length, 700);
   let r = await post("osweep", { code, kind: "hd", day: "2026-12-15" }), n = r.j.del;
   while (r.j.next) { r = await post("osweep", { code, kind: "hd", day: "2026-12-15", start: r.j.next }); n += r.j.del; }
   assert.equal(n, 350); assert.ok([...M.keys()].filter(k => k.startsWith("hd:")).every(k => k.slice(-10) >= "2026-12-15"));
-  r = await post("osweep", { code, kind: "rd", before: now - 7 * 86400 }); n = r.j.del;
-  while (r.j.next) { r = await post("osweep", { code, kind: "rd", before: now - 7 * 86400, start: r.j.next }); n += r.j.del; }
-  assert.equal(n, 350); assert.equal([...M.keys()].filter(k => k.startsWith("rd:")).length, 350);
+  r = await post("osweep", { code, kind: "tnLog", before: now - 7 * 86400 });
+  assert.equal(r.j.del, 5); assert.equal([...M.keys()].filter(k => k.startsWith("tnLog:")).length, 5);
+  assert.equal([...M.keys()].filter(k => k.startsWith("rd:")).length, 700);
   assert.ok(M.has("a:u1") && M.has("pw:u1:0"));
 });
