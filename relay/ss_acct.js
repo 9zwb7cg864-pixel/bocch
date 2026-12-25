@@ -315,7 +315,7 @@ const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = awai
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
 const DELA_KEEP = 30 * 86400;
 const delaRest = a => { const { sh, shs, outh, code, p, glog, log, req, adj, gem, gp, gy, bpu, bpc, gear, cos, chars, cht, gtk, ctk10, cgp, spent, titles, srGot, xg, ...r } = a || {}; return r; };   // 控え dela: の rest（12/22）   // 消したアカウントの持ち物の控え（dela:）を残す日数（12/22）
-const SRV_VER = "12/25-st2";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/25-st3";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -1572,6 +1572,7 @@ async function appendPurchase(tx, a, item) {
 
 // 購入の合図と、付与先・商品・実際に付けた内容を同時に残す。途中で失敗したら全部を取り消す。
 // 同じ購入の再送は、月をまたいでも元の結果を使う。保留は付与済みと区別し、再送で解除しない。
+export { iapOld as iapOldForTest };
 export async function settle(st, now, order) {
   const { id, key, pack, tid, sb = false, sea = false, pass, live, hh } = order;
   const P = SS_PACKS[pack], yen = sea ? Math.round(P.yen / 2) : P.yen;
@@ -1681,6 +1682,21 @@ export async function settle(st, now, order) {
     await tx.put(ek, receipt);
     await tx.put("a:" + id, a);
     return { a, repaired: !!prev, receipt };
+  });
+}
+
+// 課金の一覧（iaplog）は新しい500件だけなので、あふれた分の件数と金額を月ごとに iapold に足す（12/25：売れたのに「これまで」が減って見えた）。
+// 初めて呼ばれた時は、購入の控え（e:iap:）のうち一覧より古い物から作る。値段の無い古い控えは u に件数だけ数える
+function iapOldAdd(o, t, yen) { const k = jstMon(t), m = o.m[k] || (o.m[k] = [0, 0]); m[0]++; m[1] += yen | 0; o.n++; o.yen += yen | 0; }
+async function iapOld(st) {
+  const have = await st.get("iapold"); if (have) return have;
+  const o = { n: 0, yen: 0, u: 0, m: {} }, rows = []; let after = "e:iap:";
+  for (;;) { const p = await st.list({ prefix: "e:iap:", startAfter: after, limit: 500 }); for (const [k, v] of p) { after = k; if (v && !v.sb && v.live !== false) rows.push([v.t, v.yen]); } if (p.size < 500) break; }
+  return st.transaction(async tx => {   // 数えている間に売れても二重にならないように、一覧は最後に読む
+    const now = await tx.get("iapold"); if (now) return now;
+    const L = (await tx.get("iaplog")) || []; if (L.length < 500) return { n: 0, yen: 0, u: 0, m: {} };
+    for (const [t, yen] of rows) if (t < L[0].t) { if (yen > 0) iapOldAdd(o, t, yen); else o.u++; }
+    await tx.put("iapold", o); return o;
   });
 }
 
@@ -2985,7 +3001,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   }
   if (action === "iaplist") {   // 持ち主：iPhone アプリの課金の一覧
     const denied = await ownerError(b.code); if (denied) return denied;
-    return J({ list: (await st.get("iaplog")) || [], now });
+    return J({ list: (await st.get("iaplog")) || [], old: await iapOld(st), now });
   }
   if (action === "seaheld") {   // 持ち主：保留になった支払いの一覧
     const denied = await ownerError(b.code); if (denied) return denied;
@@ -3565,14 +3581,16 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     try {
       const L = (await st.get("iaplog")) || [];
       L.push({ t: now, pk, yen: P.yen, gem: P.gem, bpu: P.bpu ? 1 : 0, sb: sb ? 1 : 0, nm: String(A.nm || "").slice(0, 20), sf: String(t.storefront || "").slice(0, 3), pr: t.price != null ? +t.price || 0 : null, cur: String(t.currency || "").slice(0, 3) });
+      const old = await st.get("iapold"), out = L.slice(0, -500);
+      if (old && out.length) { for (const x of out) if (!x.sb) iapOldAdd(old, x.t, x.yen); await st.put("iapold", old); }
       await st.put("iaplog", L.slice(-500));
       // 持ち主のスマホへの通知（ntfy）。設定 IAP_NTFY_TOPIC がある時だけ。中身は品物と値段だけ（名前は載せない）
       if (env.IAP_NTFY_TOPIC) {
-        const yen = n => "¥" + (n | 0).toLocaleString("en-US"), real = L.filter(x => !x.sb && jstMon(x.t) === jstMon(now));
-        const net = n => Math.floor(n * 0.85), msum = real.reduce((v, x) => v + (x.yen | 0), 0);   // 手取りの目安：Apple の手数料 15%（App Store Small Business Program）を引いた額
+        const yen = n => "¥" + (n | 0).toLocaleString("en-US"), real = L.filter(x => !x.sb && jstMon(x.t) === jstMon(now)), om = old?.m?.[jstMon(now)] || [0, 0];
+        const net = n => Math.floor(n * 0.85), msum = om[1] + real.reduce((v, x) => v + (x.yen | 0), 0);   // 手取りの目安：Apple の手数料 15%（App Store Small Business Program）を引いた額
         const w = fetch("https://ntfy.sh/", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ topic: String(env.IAP_NTFY_TOPIC).trim(),
           title: sb ? "テスト購入（お金は動いていません）" : "iPhone で課金がありました", tags: [sb ? "test_tube" : "moneybag"],
-          message: (P.one ? "初心者パック" : P.bpu ? "バトルパスのアップグレード" : "ジェム" + P.gem + "個") + "　" + yen(P.yen) + (sb ? "" : "（手取り 約" + yen(net(P.yen)) + "）\n今月：" + real.length + "件　" + yen(msum) + "（手取り 約" + yen(net(msum)) + "）"),
+          message: (P.one ? "初心者パック" : P.bpu ? "バトルパスのアップグレード" : "ジェム" + P.gem + "個") + "　" + yen(P.yen) + (sb ? "" : "（手取り 約" + yen(net(P.yen)) + "）\n今月：" + (om[0] + real.length) + "件　" + yen(msum) + "（手取り 約" + yen(net(msum)) + "）"),
           click: "https://sausagesmash.com/sales/" }) }).catch(() => {});
         if (obj.ctx.waitUntil) obj.ctx.waitUntil(w);
       }

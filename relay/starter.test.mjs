@@ -1,7 +1,7 @@
 // node --test starter.test.mjs。初心者パック：1人1回・払ったことのない人だけ・引換券とジェムが1回だけ付く
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ssAcct, settle, SS_IAP, SS_PACKS } from "./ss_acct.js";
+import { ssAcct, settle, SS_IAP, SS_PACKS, iapOldForTest as iapOld } from "./ss_acct.js";
 import { ingest } from "./business.js";
 
 const now = Date.parse("2026-12-26T00:00:00Z") / 1000, pack = "st480", APP = { "X-App": "1" };
@@ -63,4 +63,12 @@ test("ブラウザ版の支払いのページに自分の番号が付く。売�
   assert.equal(SS_IAP["com.sausagesmash.game.start480"], pack); assert.equal(SS_PACKS[pack].yen, 480);
   const r = await f.give("z"), index = new Map(); ingest(index, "e:iap:z", r.receipt);
   assert.equal(index.get("e:iap:z").yen, 480);
+});
+
+test("課金の一覧からあふれた分も合計に残る。2回目からは数え直さない", async () => {
+  const st = storage(); assert.equal((await iapOld(st)).n, 0); assert.equal(await st.get("iapold"), undefined);
+  for (let i = 0; i < 620; i++) await st.put("e:iap:" + String(i).padStart(4, "0"), i < 10 ? { t: now - 9000 + i, id: "a" } : { t: now - 9000 + i, id: "a", yen: 120, live: true, sb: i === 11 ? 1 : 0 });
+  await st.put("iaplog", Array.from({ length: 500 }, (_, i) => ({ t: now - 9000 + 120 + i, yen: 120, sb: 0 })));
+  const o = await iapOld(st); assert.deepEqual([o.n, o.yen, o.u], [109, 109 * 120, 10]); assert.deepEqual(o.m["2026-12"], [109, 109 * 120]);
+  await st.put("e:iap:0000", { t: 1, yen: 9 }); assert.deepEqual(await iapOld(st), o);
 });
