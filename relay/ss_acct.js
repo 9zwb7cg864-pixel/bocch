@@ -306,7 +306,7 @@ const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = awai
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
 const DELA_KEEP = 30 * 86400;
 const delaRest = a => { const { sh, shs, outh, code, p, glog, log, req, adj, gem, gp, gy, bpu, bpc, gear, cos, chars, cht, gtk, ctk10, cgp, spent, titles, srGot, xg, ...r } = a || {}; return r; };   // 控え dela: の rest（12/22）   // 消したアカウントの持ち物の控え（dela:）を残す日数（12/22）
-const SRV_VER = "12/25-cg1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/25-cg2";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -1733,7 +1733,9 @@ async function fxPut(st, fid, id, now) {
   }
   if (old !== id) await st.put("fx:" + fid, id);
 }
-const HV_ACTS = new Set(["rhget", "rhput"]), HV_MAX = 2, HV = { n: 0, shed: 0 };
+const HV_ACTS = new Set(["rhget", "rhput"]), HV_MAX = 2, HV_BYTES = 6000000, HV = { n: 0, shed: 0, bytes: 0 };
+const GATE_MAX = 48, GATE_Q = 3000, GATE = { run: 0, q: [] }, GATE_FREE = new Set(["v2res", "orl", "osz", "sus", "rate", "rate2", "dqff", "rff"]);   // 結果の送り（rate など）は相手の結果を最大4秒待つので、列で順番を取らない（待つ間に席をふさがない）
+export const gateForTest = () => GATE;
 export const hvForTest = () => HV;
 export async function ssAcct(obj, req, h, action, now) {
   const M = monOf(obj), t0 = Date.now(), me = ++M.RUNN; let ok = 0, err = "";
@@ -1749,9 +1751,20 @@ export async function ssAcct(obj, req, h, action, now) {
   // 大きい物（バトル履歴、最大125万字）の出し入れは同時に HV_MAX 件まで。こえた分はすぐ「混んでいる」（503）を返し、中身を読まない（12/25）。
   // 12/25 16:39〜 入れ物が起動して数秒で落ちる（例外の文なし）のをくり返した。開き直した人の履歴の読み込み（rhget）が一斉に来ると、
   // 1件で数MBずつメモリを使い、上限（128MB）に届く見込み。端末は失敗しても次に開いた時にまた同期する（遊び方は変わらない）
-  const hv = HV_ACTS.has(action);
-  if (hv && HV.n >= HV_MAX) { HV.shed++; ok = 1; return new Response('{"err":"busy"}', { status: 503, headers: { ...h, "Content-Type": "application/json", "Retry-After": "60" } }); }
-  if (hv) HV.n++;
+  // あわせて、処理中の問い合わせの中身（送られてきた文字の量）の合計を HV_BYTES までにする。大きい中身（10万字以上）だけを断る
+  const hv = HV_ACTS.has(action), len = Math.max(0, +(req.headers.get("Content-Length") || 0) || 0), big = len >= 100000 ? len : 0;
+  if ((hv && HV.n >= HV_MAX) || (big && HV.bytes + big > HV_BYTES)) { HV.shed++; ok = 1; return new Response('{"err":"busy"}', { status: 503, headers: { ...h, "Content-Type": "application/json", "Retry-After": "60" } }); }
+  if (hv) HV.n++; HV.bytes += big;
+  // 同時に中まで進める問い合わせは GATE_MAX 件まで。こえた分は順番に待つ（断らない）。待つ数が GATE_Q をこえたら「混んでいる」（12/25-cg2）。
+  // 起動直後は保存の読み込みが遅く、数百件が同時にアカウントや保存の中身を持ったまま待つ。その合計がメモリの上限（128MB）をこえて、入れ物が数秒ごとに作り直されていた
+  let gated = 0;
+  if (!GATE_FREE.has(action)) {
+    if (GATE.run >= GATE_MAX) {
+      if (GATE.q.length >= GATE_Q) { HV.shed++; if (hv) HV.n--; HV.bytes -= big; ok = 1; return new Response('{"err":"busy"}', { status: 503, headers: { ...h, "Content-Type": "application/json", "Retry-After": "10" } }); }
+      await new Promise(r => GATE.q.push(r));   // 前の人が終わった時に、ここで run を1つ受け取る
+    } else GATE.run++;
+    gated = 1;
+  }
   try { const r = await ssAcct1(obj, req, h, action, now); ok = 1; return r; }
   catch (e) { err = String(e && e.message || e).slice(0, 80); throw e; }
   finally {
@@ -1760,7 +1773,7 @@ export async function ssAcct(obj, req, h, action, now) {
       let x = M.ACTS.get(k); if (!x) { if (M.ACTS.size > 300) M.ACTS.clear(); x = [0, 0, 0, 0, 0]; M.ACTS.set(k, x); }
       x[0]++; x[1] += dt; if (dt > x[2]) x[2] = dt; if (dt >= 3000) x[3]++; if (!ok) x[4]++;
       if (dt >= 3000 || !ok) { M.SLOW.push({ t: Math.floor(t0 / 1000), a: k, ms: dt, e: err || undefined }); if (M.SLOW.length > 600) M.SLOW.splice(0, M.SLOW.length - 600); }
-      M.RUN.delete(me); M.LASTF = k; M.LFT = Date.now(); if (hv) HV.n = Math.max(0, HV.n - 1);
+      M.RUN.delete(me); M.LASTF = k; M.LFT = Date.now(); if (hv) HV.n = Math.max(0, HV.n - 1); HV.bytes = Math.max(0, HV.bytes - big); if (gated) { const nx = GATE.q.shift(); if (nx) nx(); else GATE.run = Math.max(0, GATE.run - 1); }
     } catch (e) {}
   }
 }
