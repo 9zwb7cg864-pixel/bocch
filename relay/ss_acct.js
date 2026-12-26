@@ -332,7 +332,7 @@ const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = awai
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
 const DELA_KEEP = 30 * 86400;
 const delaRest = a => { const { sh, shs, outh, code, p, glog, log, req, adj, gem, gp, gy, bpu, bpc, gear, cos, chars, cht, gtk, gtk10, ctk10, cgp, spent, titles, srGot, xg, ...r } = a || {}; return r; };   // 控え dela: の rest（12/22）   // 消したアカウントの持ち物の控え（dela:）を残す日数（12/22）
-const SRV_VER = "12/26-iv1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/27-hu1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -1535,6 +1535,9 @@ async function hkCheck(st, b, now) {
   if (!c) {
     try { const k = "cx:" + code, x = (await st.get(k)) || { n: 0 }; await st.put(k, { n: Math.min(999, (x.n | 0) + 1), t: now }); } catch (e) {}   // 様子を見るための数だけ残す（止めるのには使わない。持ち主の道具 oct の x:1 で見る）
     await new Promise(r => setTimeout(r, 600));
+    // 12/27：1回使って消したコード（cu:）なら「もう使った」と返す。前は「見つかりません・打ち間違い」と出て、覚えていたコードで戻していた人が理由を知らずに戻せなくなっていた
+    let used = null; try { for (const q of [code, hkNorm(b.pw).slice(0, 64)]) { if (!hkShape(q)) continue; const u = await st.get("cu:" + q); if (u && now - (u.t | 0) < 30 * 86400) { used = u; break; } } } catch (e) {}
+    if (used) return { res: [{ err: "wrong", why: "used", ut: used.t | 0 }, 401] };
     return { res: [{ err: "wrong", why: hkShape(code) ? "nocode" : "shape", len: code.length }, 401] };
   }
   const tries = (await st.get("ct:" + code)) || { n: 0, t: now };
@@ -1788,7 +1791,7 @@ export const gateForTest = () => GATE;
 export const hvForTest = () => HV;
 // ---- 自動の片づけ（12/25 ひろとさん「消して自動掃除も入れる」）----
 // 置き場が入れ物1つの上限（10GiB）に届いて止まったため、古い控え・記録を、ふだんの処理の合間に少しずつ消す。
-// 消す物：セーブの控え hd:（日付が3日より前）・pw:（中の t が3日より前）、試合の記録 rd:/rf:/rm:/dqx: と大会の記録 tnLog:（時刻が30日より前）。
+// 消す物：セーブの控え hd:（日付が3日より前）・pw:（中の t が3日より前）、試合の記録 rd:/rf:/rm:/dqx: と大会の記録 tnLog:・使った引き継ぎコードの印 cu:（時刻が30日より前）。
 // 口座（a:）・今のセーブ・レート・ランキング・バトル履歴（rh:）は消さない。端末の結果の送り直しは最大10分なので、30日前の試合の記録は二重数えに使われない。
 // 1歩＝1種類を最大 PR_N 件読むだけ。前の歩みが終わってから PR_GAP ms あける。処理中の問い合わせが PR_BUSY 件以上の時や、
 // 1歩が PR_SLOW ms をこえた時は、しばらく休む。止める：持ち主の oprune {off:1}（入れ物が作り直されると、置き場の prn:off を見て止まったまま）
@@ -1801,6 +1804,7 @@ const PR_KINDS = [
   { p: "rm:", n: 100, old: (k, v, now) => prT(v, "t") > 0 && prT(v, "t") < now - 30 * PR_DAY },
   { p: "dqx:", n: 100, old: (k, v, now) => prT(v, "t") > 0 && prT(v, "t") < now - 30 * PR_DAY },
   { p: "tnLog:", n: 100, old: (k, v, now) => prT(v, "t") > 0 && prT(v, "t") < now - 30 * PR_DAY },
+  { p: "cu:", n: 100, old: (k, v, now) => prT(v, "t") > 0 && prT(v, "t") < now - 30 * PR_DAY },   // 使った引き継ぎコードの印（12/27、30日で役目を終える）
 ];
 export const __PR = () => PR;   // 試験用
 const prT = (v, f) => v && typeof v === "object" ? (+v[f] || 0) : 0;
@@ -2893,7 +2897,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     if (!c || c.id !== k.c.id || c.ph !== k.c.ph) return J({ err: "wrong" }, 401);
     const a = await st.get("a:" + c.id); if (!a) return J({ err: "gone" }, 404);
     a.shs = [...(a.shs || []), hash].slice(-120); if (a.code === code) delete a.code; await st.put("a:" + a.id, a);
-    await st.delete("ct:" + code); await st.delete("c:" + code);   // 12/22：引き継ぎのコードは1回使ったら無効（前は合言葉を知っていれば何度でも、ほかの人の端末にも入れられた）。次に移す時は「コードを出す」で新しいコードになる
+    await st.delete("ct:" + code); await st.delete("c:" + code); await st.put("cu:" + code, { id: a.id, t: now });   // cu:＝使ったコードの印（30日だけ「もう使った」と答えるため。中身は持ち主の道具でだけ見る）   // 12/22：引き継ぎのコードは1回使ったら無効（前は合言葉を知っていれば何度でも、ほかの人の端末にも入れられた）。次に移す時は「コードを出す」で新しいコードになる
     return J({ id: a.id, sec, ...view(a, now, CC) });
   }
   if (action === "subwait") {   // 半額カードの照合待ちでも契約は開始済み。付与は従来どおり settle だけ。
