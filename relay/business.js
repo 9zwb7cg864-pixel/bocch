@@ -15,7 +15,7 @@ export function ingest(index,key,r) {
   const apple=key.startsWith("e:iap:");
   if(r?.sb || r?.live===false) return;
   if(!r?.id || !Number.isSafeInteger(r.t) || !Number.isSafeInteger(r.yen) || r.yen<=0 ||
-     !/^(p120|p610|p1220|p3060|p6100|bp960|pass)$/.test(r.pack) ||
+     !/^(p120|p610|p1220|p3060|p6100|bp960|st480|pass)$/.test(r.pack) ||
      !(apple && r.sb===0 || !apple && r.live===true)) {
     index.set(key,null);
     return;

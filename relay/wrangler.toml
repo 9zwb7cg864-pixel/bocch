@@ -2,6 +2,10 @@ name = "bocch"
 main = "worker.js"
 compatibility_date = "2025-09-01"
 
+# ランキング（部・組・称号）と大会の称号を動かす。"0" にして出し直すと止まる（RANKING.md）
+[vars]
+SS_RANK = "1"
+
 [[durable_objects.bindings]]
 name = "TOPIC"
 class_name = "Topic"

@@ -40,7 +40,10 @@ test("取り切れない件数と新着なしを区別する", async () => {
 // ---- 監視専用の鍵（env.RP_MONITOR_HASH）：実際の受け口 rpread を、にせの保存場所で通す ----
 import { createHash, randomUUID } from "node:crypto";
 import { monitorKey } from "./report_read.mjs";
-import { ssAcct } from "./ss_acct.js";
+import { ssAcct, __PR } from "./ss_acct.js";
+
+// 自動の片づけ（ほかの処理の合間に置き場を読んで古い控えを消す）は、下で数えている読み書きの数に混ざるので、この試験の間は止める
+__PR().off = 1;
 
 const sha = s => createHash("sha256").update(s, "utf8").digest("hex");
 const bearer = (key, query = "?view=recent") => new Request("https://example.invalid/ss-v1-acct/rpread" + query, { headers: key == null ? {} : { Authorization: "Bearer " + key } });

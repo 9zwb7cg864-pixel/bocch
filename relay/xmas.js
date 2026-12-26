@@ -80,7 +80,7 @@ export function reconcileCoins(a, out, local, base) {
   p.xmCoin = total;
   out["ss-prof"] = JSON.stringify(p);
 }
-async function grant(tx, a, now, kind, n) {
+async function grant(tx, a, now, kind, n, env) {
   if (kind === "coin") {
     const x = state(a), p = profile(a.p) || {};
     p.coin = Math.max(0, p.coin | 0) + n;
@@ -93,7 +93,7 @@ async function grant(tx, a, now, kind, n) {
       a.pd = "xm26";
     }
   } else if (kind === "title") {
-    await grantTitle(tx, a, n);
+    await grantTitle(tx, a, n, env?.SS_RANK === "1");
   } else a[kind] = (a[kind] | 0) + n;
 }
 export async function daily(tx, a, now, env) {
@@ -102,7 +102,7 @@ export async function daily(tx, a, now, env) {
   const i = Math.floor((t - START) / 86400), day = "2026-12-" + (19 + i);
   const x = state(a);
   if (x.days.includes(day)) return false;
-  await grant(tx, a, now, ...GIFTS[i]);
+  await grant(tx, a, now, ...GIFTS[i], env);
   x.days.push(day);
   const s = await stats(tx);
   inc(s.days, day);
@@ -123,7 +123,7 @@ async function finish(tx, m, winners, losers, now, env) {
     x.flakes += winners.includes(id) ? 3 : 1;
     for (const [step, kind, n] of STEPS) {
       if (before >= step || x.flakes < step) continue;
-      await grant(tx, a, now, kind, n);
+      await grant(tx, a, now, kind, n, env);
       counts ||= await stats(tx);
       inc(counts.steps, step);
     }
