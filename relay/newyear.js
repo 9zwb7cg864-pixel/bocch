@@ -1,9 +1,9 @@
 import * as Xmas from "./xmas.js";
 import { grantTitle } from "./titles.js";
 
-// お正月イベント「おみくじ」：2027/1/1 0:00 〜 1/15 0:00（日本時間、終わりは含まない）。時刻はすべてサーバーの秒。
-export const START = Date.parse("2027-01-01T00:00:00+09:00") / 1000;
-export const DAYS = 14, END = START + DAYS * 86400;
+// お正月イベント「おみくじ」：公開したらすぐ始まる（始まりの日は公開日より前にしてある）〜 2027/1/15 0:00（日本時間、終わりは含まない）。時刻はすべてサーバーの秒。
+export const START = Date.parse("2026-12-26T00:00:00+09:00") / 1000;
+export const DAYS = 20, END = START + DAYS * 86400;
 // 大大吉（ソーセージ）と大吉（ほかのキャラ）で出る晴れ着：衣装の名前 → キャラ。ふつうの衣装ガチャ（SS_COS）には入れない
 export const COS = { sausage_montsuki: "sausage", chorizo_shishimai: "chorizo", frank_daikoku: "frank", wiener_hitsuji: "wiener" };
 export const BIG = "sausage_montsuki";   // 大大吉の晴れ着
