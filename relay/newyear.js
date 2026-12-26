@@ -1,4 +1,5 @@
 import * as Xmas from "./xmas.js";
+import { grantTitle } from "./titles.js";
 
 // お正月イベント「おみくじ」：2027/1/1 0:00 〜 1/15 0:00（日本時間、終わりは含まない）。時刻はすべてサーバーの秒。
 export const START = Date.parse("2027-01-01T00:00:00+09:00") / 1000;
@@ -10,19 +11,24 @@ export const COST = 40, TOP = 70, TOP2 = 120;   // 1回のジェム／大吉が�
 // 運勢：[名前, 出る割合（%）, 種類, 個数]。割合は画面にそのまま出す
 export const ODDS = [["dd", 0.5, "cos", 1], ["dai", 1.5, "cos", 1], ["chu", 8, "gem", 20], ["kichi", 20, "gtk", 1], ["sho", 30, "coin", 200], ["sue", 40, "coin", 100]];
 export const FULL = ["gem", 120];   // その運勢の晴れ着を全部持っている人の大大吉・大吉
-export const NEED = 10, WIN = 3, LOSE = 1, FUDA_DAY = 2;   // 試合の点が10たまるごとに札1枚。1日2枚まで
+export const WIN = 3, LOSE = 1, KOB_DAY = 40;   // 小判：ランダム対戦の勝ちで3枚・負けで1枚、1日40枚まで
+export const TITLE = "hatsumode", RACKET = "101";   // お店だけの称号と、ガチャに出ないラケット「初日の出」
+// 小判のお店：[品物, 値段, 1日に買える数（0＝1人1つだけ）, 個数]
+export const SHOP = [["fuda", 10, 2, 1], ["coin", 10, 3, 300], ["gtk", 20, 1, 1], ["title", 50, 0, 1], ["rk", 200, 0, 1]];
 const STATS = "ny27:stats";
 export const active = t => START <= t && t < END;
 export const clock = Xmas.clock;
 const dayOf = t => Math.floor((t - START) / 86400);
-const state = a => a.ny27 ||= { p: 0, p2: 0, n: 0, fuda: 0, pts: 0, free: -1, d: -1, dn: 0 };
+const state = a => a.ny27 ||= { p: 0, p2: 0, n: 0, fuda: 0, kob: 0, free: -1, d: -1, dn: 0, sd: -1, sb: {} };   // kob＝小判、d・dn＝今日たまった数、sd・sb＝今日買った数
+const once = (a, k) => k === "title" ? !!a.titles?.includes(TITLE) : k === "rk" ? !!a.gear?.rk?.map(String).includes(RACKET) : false;
+const left = (a, x, d, [k, , day]) => day ? Math.max(0, day - (x.sd === d ? (x.sb?.[k] | 0) : 0)) : once(a, k) ? 0 : 1;
 
 export function info(a, now, env) {
   const t = clock(a, now, env), on = active(t), x = a.ny27 || {};
   if (t >= END + 7 * 86400) return {};   // 終わって1週間たったら、もう送らない
   const d = dayOf(t);
   return { ny: { active: on, now: t, start: START, end: END, ...(on ? {
-    free: x.free === d ? 0 : 1, fuda: x.fuda | 0, pts: x.pts | 0, need: NEED, left: x.d === d ? Math.max(0, FUDA_DAY - (x.dn | 0)) : FUDA_DAY, day: FUDA_DAY,
+    free: x.free === d ? 0 : 1, fuda: x.fuda | 0, kob: x.kob | 0, kn: x.d === d ? x.dn | 0 : 0, kd: KOB_DAY, win: WIN, lose: LOSE, shop: SHOP.map(y => [y[0], y[1], y[3], left(a, x, d, y), y[2]]), tt: a.title === TITLE ? 1 : 0, hn: a.titles?.includes("holyNight") ? 1 : 0,
     p: x.p | 0, top: TOP, p2: x.p2 | 0, top2: TOP2, big: BIG, cost: COST, odds: ODDS, full: FULL, cos: Object.keys(COS), next: Math.min(END, START + (d + 1) * 86400) } : {}) } };
 }
 const inc = (m, k, n = 1) => { m[k] = (m[k] | 0) + n; };
@@ -59,7 +65,23 @@ export async function draw(tx, a, b, now, env, { clamp, rnd = () => crypto.getRa
   return { got };
 }
 
-// 決着した試合で点をためる（同じ試合は1回だけ。端末の申告した数は使わない）
+// 小判で買う。認証・停止・送り直しの確認は呼ぶ側
+export async function buy(tx, a, k, now, env) {
+  const t = clock(a, now, env); if (!active(t)) return { err: "ended", s: 410 };
+  const x = state(a), d = dayOf(t), y = SHOP.find(z => z[0] === k); if (!y) return { err: "bad", s: 400 };
+  if (!left(a, x, d, y)) return { err: y[2] ? "sold" : "have", s: 409 };
+  if ((x.kob | 0) < y[1]) return { err: "kob", need: y[1] - (x.kob | 0), s: 402 };
+  if (x.sd !== d) { x.sd = d; x.sb = {}; }
+  x.kob -= y[1]; inc(x.sb, k);
+  if (k === "fuda") x.fuda = (x.fuda | 0) + 1;
+  else if (k === "title") { await grantTitle(tx, a, TITLE, false); }
+  else if (k === "rk") { const g = a.gear ||= {}; (g.rk ||= []).push(RACKET); }
+  else await Xmas.grant(tx, a, now, k, y[3], env);
+  const s = await stats(tx); inc(s.shop ||= {}, k); await tx.put(STATS, s);
+  return { ok: 1 };
+}
+
+// 決着した試合で小判をためる（同じ試合は1回だけ。端末の申告した数は使わない）
 export async function rated(st, m, winners, losers, now, env) {
   if (!active(now) && env.SS_TEST_NOW !== "1") return;
   await st.transaction(async tx => {
@@ -70,9 +92,8 @@ export async function rated(st, m, winners, losers, now, env) {
       const a = await tx.get("a:" + id); if (!a || a.ban) continue;
       const t = clock(a, now, env); if (!active(t)) continue;
       const x = state(a), d = dayOf(t); if (x.d !== d) { x.d = d; x.dn = 0; }
-      any = true; if (x.dn >= FUDA_DAY) continue;
-      x.pts += winners.includes(id) ? WIN : LOSE;
-      if (x.pts >= NEED) { x.pts -= NEED; x.fuda++; x.dn++; if (x.dn >= FUDA_DAY) x.pts = 0; }
+      any = true; const n = Math.min(winners.includes(id) ? WIN : LOSE, KOB_DAY - x.dn); if (n < 1) continue;
+      x.kob = (x.kob | 0) + n; x.dn += n;
       await tx.put("a:" + id, a);
     }
     if (any) await tx.put(key, now);

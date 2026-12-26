@@ -335,7 +335,7 @@ const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = awai
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
 const DELA_KEEP = 30 * 86400;
 const delaRest = a => { const { sh, shs, outh, code, p, glog, log, req, adj, gem, gp, gy, bpu, bpc, gear, cos, chars, cht, gtk, ctk10, cgp, spent, titles, srGot, xg, ...r } = a || {}; return r; };   // 控え dela: の rest（12/22）   // 消したアカウントの持ち物の控え（dela:）を残す日数（12/22）
-const SRV_VER = "12/26-ny3";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/26-ny4";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -1071,7 +1071,7 @@ async function apSub(cred) {
 const pgOf = (r, id) => r && r.l === id && (r.d | 0) > 0 && r.loss === 0 && !r.p && !r.g ? 1 : 0;   // loss が無い記録（12/20-ref までの本番で決まった試合）は保護ではない
 function lqAdd(o, m, now) { if (!o || !m) return; const q = (Array.isArray(o.lq) ? o.lq : []).filter(x => x && x.m && now - x.t < 30 * 86400 && x.m !== m); q.push({ m, t: now }); o.lq = q.slice(-20); }
 // 停止（BAN）：データを書きかえた人に「もう一度やったら停止」と伝えた上で、またやった時に持ち主が oban で付ける（12/16 ひろとさん）。ゲームは今のところ何も出さない（保存などがエラーになるだけ）
-const BAN_NO = new Set(["lunchStart", "lunchPlay", "lunchEnd", "lunchOpen", "save", "rstart", "rate", "rff", "daily", "mission", "rank", "tvc", "mclaim", "bpc", "srack", "gacha", "cosga", "nyga", "xclaim", "xshare"]);
+const BAN_NO = new Set(["lunchStart", "lunchPlay", "lunchEnd", "lunchOpen", "save", "rstart", "rate", "rff", "daily", "mission", "rank", "tvc", "mclaim", "bpc", "srack", "gacha", "cosga", "nyga", "nybuy", "xclaim", "xshare"]);
 // 利用権 (pass) と請求の有無 (passSubs) は別。利用期限を過ぎても未払いの再試行や更新通知の遅れがある。
 const ended = p => p.st === "canceled" || p.st === "incomplete_expired";
 const mayBill = p => !ended(p) && !(p.cancel === true && ["active", "trialing"].includes(p.st));
@@ -1468,7 +1468,7 @@ async function bugList(st) { const a = [...(await slowList(st, { prefix: "bug:",
 // lg:<id> = { day, days:[日ごとの控えの日付], pw:上書き前の控えの通し番号, e:[{ t, a:受け口, ... }] }（直近 LG_MAX 件）
 // hd:<id>:<日付> = その日の最初の保存の直前の中身（LG_DAYS 日分）／ pw:<id>:<0〜4> = 別の端末・持ち主の操作で置きかわる直前の中身（5世代）
 const LG_MAX = 400, LG_DAYS = 3, LG_PW = 2;   // 12/25 置き場の上限のため 7日・5世代 → 3日・2世代（ひろとさんの「はい」）
-const LG_ACT = new Set(["lunchOpen", "credit", "vote2", "rfn", "me", "mclaim", "gauth", "aauth", "glink", "take", "save", "buy", "daily", "mission", "rank", "tvc", "gacha", "cosga", "nyga", "xclaim", "xshare", "bpc", "srack", "link", "iap", "adel", "olv", "ogear", "oadj", "obk", "odfl", "ogd", "oban"]);
+const LG_ACT = new Set(["lunchOpen", "credit", "vote2", "rfn", "me", "mclaim", "gauth", "aauth", "glink", "take", "save", "buy", "daily", "mission", "rank", "tvc", "gacha", "cosga", "nyga", "nybuy", "xclaim", "xshare", "bpc", "srack", "link", "iap", "adel", "olv", "ogear", "oadj", "obk", "odfl", "ogd", "oban"]);
 const lgProf = p => { try { const x = JSON.parse((p || {})["ss-prof"] || "null"); return x && typeof x === "object" ? x : null; } catch (e) { return null; } };
 const lgOwn = f => { const o = []; if (!f) return o; const ad = (k, x) => { if (x && x.own && typeof x.own === "object") for (const i of Object.keys(x.own)) o.push(k + ":" + i); }; ad("rk", f.rk); ad("ch", f.ch); if (f.gr && typeof f.gr === "object") for (const k of Object.keys(f.gr)) if (k !== "st") ad(k, f.gr[k]); return o; };
 const lgSum = p => { const f = lgProf(p); if (!f) return null; let fr = 0; try { const L = JSON.parse((p || {})["ss-friends"] || "[]"); fr = Array.isArray(L) ? L.length : 0; } catch (e) {} return { g: f.games | 0, w: f.wins | 0, lv: f.lv | 0, c: f.coin | 0, lp: f.lp | 0, bp: (f.bp && f.bp.p) | 0, own: lgOwn(f).length, fr }; };
@@ -3537,7 +3537,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const gr = pr.gr || {};
     const eq = (kind, o) => {
       const id = typeof o?.eq === "string" || Number.isInteger(o?.eq) ? String(o.eq) : "";
-      return Object.hasOwn(SS_GEAR[kind], id) || (kind === "rk" && id === "100") ? id : "0";
+      return Object.hasOwn(SS_GEAR[kind], id) || (kind === "rk" && (id === "100" || id === NewYear.RACKET)) ? id : "0";
     };
     const skill = Array.isArray(pr.tech) ? pr.tech[0] : "";
     let cl = null; if (t.cl) { const c = await st.get("cl:" + t.cl); if (c) cl = { n: c.n, em: c.em }; }
@@ -4332,6 +4332,22 @@ await dropReq(a.clq, t.id);
     });
     if (r.err) return J({ err: r.err, need: r.need }, r.s);
     a = r.a; return J({ ...view(a, now, CC), got: r.got });
+  }
+  if (action === "nybuy") {   // お正月の小判のお店：支払いと品物を1つのトランザクションで確定。rq は端末が1回ごとに作る番号（送り直しても二重に買わない）
+    const rq = String(b.rq || "").replace(/[^0-9a-zA-Z_-]/g, "").slice(0, 40), k = String(b.k || ""); if (!rq) return J({ err: "bad" }, 400);
+    const rk = "nybq:" + a.id + ":" + rq;
+    const r = await st.transaction(async tx => {
+      const cur = await tx.get(accountKey);
+      if (!signedIn(cur, hh)) return { s: 401, err: "auth" };
+      if (cur.ban) return { s: 403, err: "ban" };
+      if (await tx.get(rk)) return { a: cur };
+      const d = await NewYear.buy(tx, cur, k, now, env); if (d.err) return d;
+      (cur.glog = cur.glog || []).push({ t: now, kind: "nyb", n: 1, pay: k }); cur.glog = cur.glog.slice(-50);
+      await tx.put(accountKey, cur); await tx.put(rk, { t: now });
+      return { a: cur };
+    });
+    if (r.err) return J({ err: r.err, need: r.need }, r.s);
+    a = r.a; return J({ ...view(a, now, CC), bought: k });
   }
   if (action === "cosga") {   // 衣装ガチャ：抽選・天井・支払い（ジェムか10連券）・衣装の記録を1つのトランザクションでサーバーが行う（端末から送られた結果や枚数では渡さない）
     const n = b.n === 10 ? 10 : 1, ch = String(b.ch || ""), useTk = n === 10 && !!b.tk;

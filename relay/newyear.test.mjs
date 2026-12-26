@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { ssAcct, SS_COS } from "./ss_acct.js";
-import { START, END, COS, BIG, ODDS, TOP, TOP2, NEED, FUDA_DAY, rated, draw, info } from "./newyear.js";
+import { START, END, COS, BIG, ODDS, TOP, TOP2, KOB_DAY, SHOP, TITLE, RACKET, rated, draw, buy, info } from "./newyear.js";
 
 const day = 86400, prof = a => JSON.parse(a.p["ss-prof"]);
 async function fixture() {
@@ -53,7 +53,7 @@ test("70回目までに大吉、120回目に大大吉。数え方は別々。晴
   assert.deepEqual(got[TOP2 - 1], ["dd", "cos", BIG]); assert.ok(got.slice(0, TOP2 - 1).every(g => g[2] !== BIG));
   assert.deepEqual([...a.cos].sort(), Object.keys(COS).sort()); assert.deepEqual(got[279], ["dai", "gem", 120]); assert.equal(a.ny27.n, 360);
   assert.equal((await tx.get("ny27:stats")).gem, 14400);
-  const z = { id: "z", gem: 0, cos: [], ny27: { p: TOP - 1, p2: TOP2 - 1, n: 0, fuda: 2, pts: 0, free: -1, d: -1, dn: 0 } }, one = async () => (await draw(tx, z, { pay: "fuda", n: 1 }, START, {}, { clamp() {}, rnd: () => .999 })).got[0][0];
+  const z = { id: "z", gem: 0, cos: [], ny27: { p: TOP - 1, p2: TOP2 - 1, n: 0, fuda: 2, kob: 0, free: -1, d: -1, dn: 0 } }, one = async () => (await draw(tx, z, { pay: "fuda", n: 1 }, START, {}, { clamp() {}, rnd: () => .999 })).got[0][0];
   assert.deepEqual([await one(), await one()], ["dd", "dai"]);   // 同時に確定した時は、大吉が次の回に残る
 });
 
@@ -70,16 +70,28 @@ test("画面に出す割合どおりに出る（20万回）", async () => {
   for (const [k, p] of ODDS) assert.ok(Math.abs(c[k] / 2000 - p) < .4, k + " " + c[k] / 2000);
 });
 
-test("試合の点で札がたまる。同じ試合は1回、1日2枚まで、次の日に戻る。停止中・期間外は数えない", async () => {
-  const f = await fixture(), u = await f.user(), v = await f.user(); let k = 0; const play = (w, l, t) => rated(f.st, "m" + k++, [w.id], [l.id], t, {});
-  await rated(f.st, "one", [u.id], [v.id], START, {}); await rated(f.st, "one", [u.id], [v.id], START, {}); assert.deepEqual([(await u.read()).ny27.pts, (await v.read()).ny27.pts], [3, 1]);
+test("試合で小判がたまる。同じ試合は1回、1日40枚まで、次の日に戻る。停止中・期間外は数えない", async () => {
+  const f = await fixture(), u = await f.user(), v = await f.user(); let k = 0; const play = (w, l, t) => rated(f.st, "m" + k++, [w.id], [l.id], t, {}), kob = async w => (await w.read()).ny27.kob;
+  await rated(f.st, "one", [u.id], [v.id], START, {}); await rated(f.st, "one", [u.id], [v.id], START, {}); assert.deepEqual([await kob(u), await kob(v)], [3, 1]);
   for (let i = 0; i < 30; i++) await play(u, v, START + i);
-  assert.equal((await u.read()).ny27.fuda, FUDA_DAY); assert.equal((await u.api("me")).ny.left, 0); assert.equal((await v.read()).ny27.fuda, FUDA_DAY);
-  await play(u, v, START + day); assert.equal((await u.read()).ny27.pts, 3); assert.equal((await u.api("me", {}, START + day)).ny.left, FUDA_DAY);
-  await u.pull("fuda"); await u.pull("fuda"); assert.equal((await u.pull("fuda", {}, START, 402)).err, "fuda");
-  await play(u, v, END); assert.equal((await u.read()).ny27.pts, 3);
-  await u.update({ ban: { t: 1 } }); await play(u, v, START + 2 * day); assert.equal((await u.read()).ny27.pts, 3); await u.pull("free", {}, START + 2 * day, 403);
-  assert.equal(NEED, 10);
+  assert.deepEqual([await kob(u), await kob(v)], [KOB_DAY, 31]); assert.equal((await u.api("me")).ny.kn, KOB_DAY);
+  await play(u, v, START + day); assert.equal(await kob(u), KOB_DAY + 3); assert.equal((await u.api("me", {}, START + day)).ny.kn, 3);
+  await play(u, v, END); assert.equal(await kob(u), KOB_DAY + 3);
+  await u.update({ ban: { t: 1 } }); await play(u, v, START + 2 * day); assert.equal(await kob(u), KOB_DAY + 3); await u.pull("free", {}, START + 2 * day, 403);
+});
+
+test("小判のお店：足りる時だけ、1日の数まで、1つだけの物は1回。送り直しで二重に買わない", async () => {
+  const f = await fixture(), u = await f.user(); let q = 0; const buyIt = (k, o = {}, ...x) => u.api("nybuy", { k, rq: "b" + q++, ...o }, ...x), set = async kob => { const a = await u.read(); await u.update({ ny27: { p: 0, p2: 0, n: 0, fuda: 0, free: -1, d: -1, dn: 0, ...a.ny27, kob } }); };
+  await u.update({ p: { "ss-prof": JSON.stringify({ coin: 100, lv: 5 }) } });
+  assert.equal((await buyIt("fuda", {}, START, 402)).need, 10); await set(9); assert.equal((await buyIt("fuda", {}, START, 402)).need, 1);
+  await set(400); const same = await Promise.all([buyIt("fuda", { rq: "same" }), buyIt("fuda", { rq: "same" })]); assert.equal(same[0].ny.fuda, 1); assert.equal((await u.read()).ny27.kob, 390);
+  await buyIt("fuda"); assert.equal((await buyIt("fuda", {}, START, 409)).err, "sold"); await buyIt("fuda", {}, START + day);
+  for (let i = 0; i < 3; i++) await buyIt("coin"); assert.equal((await buyIt("coin", {}, START, 409)).err, "sold"); assert.equal(prof(await u.read()).coin, 1000);
+  await buyIt("gtk"); assert.equal((await u.read()).gtk, 1);
+  await set(300); const j = await buyIt("rk"); assert.ok(j.gear.rk.includes(RACKET)); assert.equal((await buyIt("rk", {}, START + day, 409)).err, "have");
+  await buyIt("title"); const a = await u.read(); assert.ok(a.titles.includes(TITLE)); assert.equal(a.title, TITLE); assert.equal(a.ny27.kob, 50); assert.equal((await buyIt("title", {}, START, 409)).err, "have");
+  assert.deepEqual((await u.api("me")).ny.shop.filter(x => !x[4]).map(x => x[3]), [0, 0]); await buyIt("x", {}, START, 400); await buyIt("fuda", {}, END, 410); await u.api("nybuy", { k: "fuda" }, START, 400);
+  assert.equal(SHOP.length, 5); await u.pull("fuda"); await u.pull("fuda", {}, START + day); await u.pull("fuda", {}, START + day); assert.equal((await u.pull("fuda", {}, START + day, 402)).err, "fuda");
 });
 
 test("コインとガチャ券が付く。端末の古い保存が届いてもコインは消えない", async () => {
