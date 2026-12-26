@@ -133,3 +133,20 @@ test("日付の変わり目：前の日の一覧で受け取った保存が0時�
   claimD(pa, "win", 80); const j = await A.save(pa);
   assert.equal(F.prof(acc.id).coin, c0 + 80); assert.ok(!j.mdup);
 });
+
+// 12/26 たかな漬けさん：iPhone で今週のミッションを進めて受け取った後、先週の中身のままの端末が今週の一覧を作り直して保存すると、
+// 一覧がまるごと置きかわって進みが 0 に戻り「済なのに 0/5」、受け取る前のミッションの進みも消えていた
+test("今週のミッション：古い端末が一覧を作り直して保存しても、サーバーの進みは減らない", async () => {
+  const F = fixture(), acc = await F.raw("new", {});
+  const A = F.dev(acc, "iphone"), Bd = F.dev(acc, "web");
+  const old = base(); old.wk = { w: "2026-12-28", list: WKL.map(id => ({ id, p: 0, c: 0 })) };   // 先週の一覧
+  await A.save(old); A.load(); const pb = Bd.load();
+  const pa = A.load(); pa.wk = { w: WEEK, list: WKL.map(id => ({ id, p: 0, c: 0 })) }; await A.save(pa);
+  for (const m of pa.wk.list) { if (m.id === "smp20") { m.p = 7; continue; } m.p = 30; } pa.games += 3;
+  claimW(pa, "rwin"); claimW(pa, "win10"); await A.save(pa);
+  pb.wk = { w: WEEK, list: WKL.map(id => ({ id, p: 0, c: 0 })) }; pb.games += 1; await Bd.save(pb);   // 先週のままの端末が今週の一覧を作り直した
+  const L = F.prof(acc.id).wk.list, g = id => L.find(m => m.id === id);
+  assert.equal(g("rwin").c, 1); assert.equal(g("rwin").p, 30, "受け取りずみの進みは残る（0/5 にならない）");
+  assert.equal(g("smp20").p, 7, "受け取る前の進みも残る");
+  assert.equal(g("pf60").c, 0, "受け取っていない物に印は付かない");
+});

@@ -339,7 +339,7 @@ const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = awai
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
 const DELA_KEEP = 30 * 86400;
 const delaRest = a => { const { sh, shs, outh, code, p, glog, log, req, adj, gem, gp, gy, bpu, bpc, gear, cos, chars, cht, gtk, gtk10, ctk10, cgp, spent, titles, srGot, xg, ...r } = a || {}; return r; };   // 控え dela: の rest（12/22）   // 消したアカウントの持ち物の控え（dela:）を残す日数（12/22）
-const SRV_VER = "12/27-rpread5";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/27-mp2";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -715,6 +715,9 @@ function mcFix(a, pOut, lP, bP, now) {
     }
     const got = new Set(had); for (const m of r.list) if (m && m.c && mcId(m.id)) got.add(m.id);
     for (const m of r.list) if (m && typeof m === "object" && mcId(m.id) && got.has(m.id) && !m.c) { m.c = 1; chg = true; }   // 覚えている印を付け直す
+    // 12/26：進みも減らさない。一覧は端末ごとにまるごと採るので、別の端末で進めた（受け取った）後に、古い端末が今週の一覧を作り直して保存すると、
+    // 進みが 0 に戻り「済なのに 0/5」や、受け取る前の進みが消える形になっていた（たかな漬けさん）。同じ日（週）のサーバーの一覧の進みが大きければ、そちらを残す
+    if (s && s[dk] === k && Array.isArray(s.list)) for (const m of r.list) { if (!m || typeof m !== "object" || !mcId(m.id)) continue; const x = s.list.find(y => y && y.id === m.id), sp = x ? Math.max(0, Math.min(1e6, +x.p || 0)) : 0; if (sp > (+m.p || 0)) { m.p = sp; chg = true; } }
     a[recK] = mcPut(a[recK], k, got, keep);
   }
   if (B && L && (dupC || dupX || dupP || dupN)) {   // 二度目の受け取りの分を除いて、足し合わせ（prof3）をやり直す。同じ保存でコインを使っていても、使った分はそのまま引く（純増までで止めない）
