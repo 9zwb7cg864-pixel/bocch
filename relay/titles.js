@@ -36,7 +36,7 @@ group(7, {
   season20: ["top20",1], seasonFirst: ["first",1], pairFirst: ["pairFirst",1]
 });
 group(8, { debut: ["debut",1], podium: ["podium",1], champion: ["cups",1], host32: ["host",32] });
-group(9, { holyNight: ["flakes",100], newYear: ["newYear",1], loss100: ["losses",100], serve100: ["serve",100], inventor: ["inventor",1] });
+group(9, { holyNight: ["flakes",100], newYear: ["newYear",1], loss100: ["losses",100], serve100: ["serve",100], inventor: ["inventor",1], hatsumode: ["hatsumode",1] });   // hatsumode＝お正月のお店で買う（数えて付けることはない）
 
 const characters = ["sausage","chorizo","frank","wiener","bologna"];
 const number = v => Number.isSafeInteger(v) && v > 0 ? Math.min(v, 999999999) : 0;
@@ -65,7 +65,7 @@ export async function grantTitle(tx, a, key, news = true) {
   if (!known(key)) throw Error("unknown title");
   if (own(a, key)) return;
   add(a, key, news);
-  if (key === "holyNight") await equip(tx, a, key);
+  if (key === "holyNight" || key === "hatsumode") await equip(tx, a, key);
 }
 
 // 初回はレートを更新する前に呼ぶ。端末の games・wins はCPU戦も含むので使わない。

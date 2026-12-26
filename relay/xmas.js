@@ -80,7 +80,7 @@ export function reconcileCoins(a, out, local, base) {
   p.xmCoin = total;
   out["ss-prof"] = JSON.stringify(p);
 }
-async function grant(tx, a, now, kind, n, env) {
+export async function grant(tx, a, now, kind, n, env) {
   if (kind === "coin") {
     const x = state(a), p = profile(a.p) || {};
     p.coin = Math.max(0, p.coin | 0) + n;
