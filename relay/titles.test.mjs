@@ -7,7 +7,7 @@ const entry = (r,key) => r.list.find(v => v.key === key);
 const huge = { jump: 99999, perfect: 99999, smash: 999, serve: 999, net: -2, slide: 1.1,
   counter: "1000", wonRally: 999, wins: 99999, upset: 1, cups: 8, spare: 1 };
 
-test("68件の固定キー。旧アカウントの勝敗・持ち物・開封数を初回だけ引き継ぐ", async t => {
+test("69件の固定キー。旧アカウントの勝敗・持ち物・開封数を初回だけ引き継ぐ", async t => {
   const f = fixture(t,false), a = await f.user();
   Object.assign(a.read(), { rw: 92, rl: 70, drw: 6, drl: 30, rrew: { s:0, w:2, l:3 },
     gear: { rk:Array.from({length:30},(_,i) => String(i+1)).concat("1","999") },
@@ -16,9 +16,9 @@ test("68件の固定キー。旧アカウントの勝敗・持ち物・開封数
   f.rows.set("lunch:"+a.id,{opened:105});
   f.env.SS_RANK = "1";
   const r = await a.api("ttl");
-  assert.equal(r.list.length,69);   // 68件＋今のシーズンの大会王者
+  assert.equal(r.list.length,70);   // 69件＋今のシーズンの大会王者
   assert.ok(r.list.some(x => /^cup\d+$/.test(x.key)));
-  assert.equal(Object.keys(catalog).length,68);
+  assert.equal(Object.keys(catalog).length,69);
   assert.equal(entry(r,"allChars").n,4);
   assert.equal(entry(r,"win1k").n,100);
   assert.equal(entry(r,"allRackets").n,30);
