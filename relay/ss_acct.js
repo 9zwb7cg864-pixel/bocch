@@ -1,3 +1,4 @@
+import { reportReadKey, recentReports, monitorKey } from "./report_read.mjs";
 import { tournament, tournamentAlarm } from "./tournament.js";
 import * as Week from "./weekrank.js";
 import { matchPattern, won } from "./referee.js";
@@ -338,7 +339,7 @@ const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = awai
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
 const DELA_KEEP = 30 * 86400;
 const delaRest = a => { const { sh, shs, outh, code, p, glog, log, req, adj, gem, gp, gy, bpu, bpc, gear, cos, chars, cht, gtk, gtk10, ctk10, cgp, spent, titles, srGot, xg, ...r } = a || {}; return r; };   // 控え dela: の rest（12/22）   // 消したアカウントの持ち物の控え（dela:）を残す日数（12/22）
-const SRV_VER = "12/27-mp1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/27-mp2";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -2214,14 +2215,22 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const L = await sysmList(st, { lst: T1_LST, top: 10 }, now);
     return J({ t: L.t, top: (L.top || []).map((x, i) => ({ i: i + 1, nm: ngSafe(x[1] || ""), rt: x[0] })) });
   }
-  // 不具合の報告を読むだけの鍵（見回り用）：GET ?k=鍵&h=何時間前から。書きかえはできない。合言葉とは別
+  // 不具合の報告を読むだけの鍵（見回り用）：Authorization: Bearer と時間指定 h を使う。書きかえはできない。合言葉とは別
+  // 監視専用の鍵（env.RP_MONITOR_HASH。入れていない間は無効）は、さらにせまい：Authorization: Bearer だけ・view=recent だけ・
+  // 返すのは報告の番号と時刻だけ（本文・名前・全件の一覧は返さない）。まちがいの数えと締め出しは見回り用の鍵と同じ枠で1回だけ数える
   if (req.method === "GET" && action === "rpread") {
-    const u = new URL(req.url), k = String(u.searchParams.get("k") || "");
+    const u = new URL(req.url), k = reportReadKey(req), mon = await monitorKey(req, env.RP_MONITOR_HASH);
     const T = (t, s = 200) => new Response(t, { status: s, headers: { ...h, "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
-    const status = await checkPass(st, req, "reports", k, env.RPREAD_HASH ?? "8dfd6bd9dea13f3e3efac59939d166b8d1fb455a634300131d3db10fc5cd8c5c", "ss-rpread:");
+    const status = mon ? await checkPass(st, req, "reports", mon, env.RP_MONITOR_HASH, "ss-monitor:")
+      : await checkPass(st, req, "reports", k, env.RPREAD_HASH ?? "8dfd6bd9dea13f3e3efac59939d166b8d1fb455a634300131d3db10fc5cd8c5c", "ss-rpread:");
     if (status === 401) await new Promise(r => setTimeout(r, 300));
     if (status !== 200) return T("auth\n", status);
     const hr = Math.max(0.1, Math.min(72, +u.searchParams.get("h") || 1.1)), since = now - hr * 3600;
+    if (mon && u.searchParams.get("view") !== "recent") return T("view\n", 403);   // 監視専用の鍵では、全件を読む一覧（下）へ進ませない
+    if (u.searchParams.get("view") === "recent") {
+      const data = await recentReports(st, now, hr, !mon && u.searchParams.get("text") === "1");
+      return new Response(JSON.stringify(data), { headers: { ...h, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } });
+    }
     const all = await bugList(st), nw = all.filter(r => r.t >= since);
     const fmt = r => { let i = {}; try { i = JSON.parse(r.inf || "{}"); } catch (e) {} return "- " + new Date(r.t * 1000 + 9 * 3600e3).toISOString().slice(5, 16).replace("T", " ") + " ［" + (r.nm || "名前なし") + "］ " + (i.pc ? "PC" : "スマホ") + "・" + (i.lang || "") + (r.img ? "・スクショあり" : "") + "\n  " + String(r.txt || "").replace(/\s+/g, " ").slice(0, 300); };
     return T("直近" + hr + "時間の新しい報告：" + nw.length + "件／まだ対応していない報告：" + all.filter(r => r.s !== "done").length + "件\n" + nw.map(fmt).join("\n") + "\n");
