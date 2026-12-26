@@ -58,3 +58,18 @@ test("osz は履歴（rh:）を読まない", async () => {
   const r = await post("osz", { code });
   assert.equal(rhRead, 0); assert.equal(r.j.by["a:"].n, 60); assert.equal(r.j.by["rht:"].n, 60); assert.equal(r.j.by["sq:"].n, 60); assert.equal(r.j.by["rh:"], undefined);
 });
+test("osz sql:1 は値を読まずに SQL で数える・osweep pw は3日より前だけ", async () => {
+  const M = new Map(), c = v => v === undefined ? undefined : structuredClone(v); let listed = 0, q = null;
+  const list = async (o = {}) => { listed++; const ks = [...M.keys()].sort().filter(k => (!o.prefix || k.startsWith(o.prefix)) && (!o.start || k >= o.start) && (!o.end || k < o.end)).slice(0, o.limit || 1e9); return new Map(ks.map(k => [k, c(M.get(k))])); };
+  const st = { get: async k => c(M.get(k)), put: async (k, v) => M.set(k, c(v)), delete: async k => { for (const x of [].concat(k)) M.delete(x); }, list, transaction: async f => f(st),
+    sql: { databaseSize: 7, exec: (s, lo, hi) => { q = [s, lo, hi]; return [...M.keys()].sort().filter(k => k > lo && k < hi).slice(0, 1000).map(k => ({ key: k, l: M.get(k).length }))[Symbol.iterator](); } } };
+  for (const [i, l] of [50, 200, 50].entries()) M.set("rh:u" + i, "x".repeat(l));
+  const code = "testcode", obj = { ctx: { storage: st }, env: { OWNER_HASH: await digest("ss-owner:" + code) } }, now = Date.UTC(2026, 11, 25, 12) / 1000;
+  const post = async (a, b) => { const r = await ssAcct(obj, new Request("https://x/ss-v1-acct/" + a, { method: "POST", body: JSON.stringify(b) }), {}, a, now); return { s: r.status, j: await r.json() }; };
+  const r = await post("osz", { code, pfx: "rh:", sql: 1 });
+  assert.equal(r.j.sql, 1); assert.equal(r.j.n, 3); assert.equal(r.j.b, 300); assert.equal(r.j.max, 200); assert.equal(r.j.next, ""); assert.equal(listed, 0); assert.equal(q[1], "rh:"); assert.equal(q[2], "rh;");
+  for (let i = 0; i < 10; i++) M.set("pw:u" + i + ":" + (i % 5), { t: now - (i % 2 ? 5 : 1) * 86400 });
+  assert.equal((await post("osweep", { code, kind: "pw", before: now - 86400 })).s, 400);   // 3日以内は消さない
+  const d = await post("osweep", { code, kind: "pw", before: now - 3 * 86400 });
+  assert.equal(d.j.del, 5); assert.equal([...M.keys()].filter(k => k.startsWith("pw:")).length, 5);
+});

@@ -1,8 +1,8 @@
-// node --test newyear.test.mjs。お正月のおみくじ：無料・札・ジェムの支払い、50回で確定、重複なし、期間、送り直し
+// node --test newyear.test.mjs。お正月のおみくじ：無料・札・ジェムの支払い、70回・120回で確定、重複なし、期間、送り直し
 import test from "node:test";
 import assert from "node:assert/strict";
 import { ssAcct, SS_COS } from "./ss_acct.js";
-import { START, END, COS, ODDS, TOP, NEED, FUDA_DAY, rated, draw, info } from "./newyear.js";
+import { START, END, COS, BIG, ODDS, TOP, TOP2, NEED, FUDA_DAY, rated, draw, info } from "./newyear.js";
 
 const day = 86400, prof = a => JSON.parse(a.p["ss-prof"]);
 async function fixture() {
@@ -46,17 +46,27 @@ test("ジェムは足りる時だけ引かれる。無償から先に減る", as
   assert.equal(j.got.length, 10); assert.equal(a.gem, 100 + back); assert.equal(a.gp, 100); assert.equal(a.gy, 160);
 });
 
-test("50回目までに必ず大吉。晴れ着はかぶらず、全部そろうとジェム。回数は1ずつ進む", async () => {
+test("70回目までに大吉、120回目に大大吉。数え方は別々。晴れ着はかぶらず、そろうとジェム", async () => {
   const a = { id: "x", gem: 1e6, cos: [] }, m = new Map(), tx = { get: async k => structuredClone(m.get(k)), put: async (k, v) => void m.set(k, structuredClone(v)) };
-  const got = []; for (let i = 0; i < 25; i++) got.push(...(await draw(tx, a, { pay: "gem", n: 10 }, START + 5, {}, { clamp() {}, rnd: () => .999 })).got);
-  got.forEach((g, i) => assert.equal(g[0] === "dai", (i + 1) % TOP === 0, String(i)));
-  assert.deepEqual([...a.cos].sort(), Object.keys(COS).sort()); assert.deepEqual(got[249], ["dai", "gem", 120]); assert.equal(a.ny27.n, 250);
-  assert.equal((await tx.get("ny27:stats")).gem, 10000);
+  const got = []; for (let i = 0; i < 36; i++) got.push(...(await draw(tx, a, { pay: "gem", n: 10 }, START + 5, {}, { clamp() {}, rnd: () => .999 })).got);
+  got.forEach((g, i) => { assert.equal(g[0] === "dai", (i + 1) % TOP === 0, String(i)); assert.equal(g[0] === "dd", i + 1 === TOP2, String(i)); });
+  assert.deepEqual(got[TOP2 - 1], ["dd", "cos", BIG]); assert.ok(got.slice(0, TOP2 - 1).every(g => g[2] !== BIG));
+  assert.deepEqual([...a.cos].sort(), Object.keys(COS).sort()); assert.deepEqual(got[279], ["dai", "gem", 120]); assert.equal(a.ny27.n, 360);
+  assert.equal((await tx.get("ny27:stats")).gem, 14400);
+  const z = { id: "z", gem: 0, cos: [], ny27: { p: TOP - 1, p2: TOP2 - 1, n: 0, fuda: 2, pts: 0, free: -1, d: -1, dn: 0 } }, one = async () => (await draw(tx, z, { pay: "fuda", n: 1 }, START, {}, { clamp() {}, rnd: () => .999 })).got[0][0];
+  assert.deepEqual([await one(), await one()], ["dd", "dai"]);   // 同時に確定した時は、大吉が次の回に残る
+});
+
+test("大吉は持っているキャラの晴れ着を先に出す。大大吉はソーセージだけで、持っていたらジェム", async () => {
+  const tx = { get: async () => undefined, put: async () => {} }, o = r => ({ clamp() {}, rnd: () => r });
+  for (const r of [.006, .019]) { const a = { id: "x", gem: 1e4, cos: [], chars: ["wiener"] }, g = []; for (let i = 0; i < 4; i++) g.push((await draw(tx, a, { pay: "gem", n: 1 }, START, {}, o(r))).got[0]);
+    assert.equal(g[0][2], "wiener_haregi"); assert.equal(new Set(g.slice(0, 3).map(x => x[2])).size, 3); assert.ok(!a.cos.includes(BIG)); assert.deepEqual(g[3], ["dai", "gem", 120]); }
+  const a = { id: "y", gem: 1e4, cos: [] }; for (const w of [["dd", "cos", BIG], ["dd", "gem", 120]]) assert.deepEqual((await draw(tx, a, { pay: "gem", n: 1 }, START, {}, o(.004))).got[0], w);
 });
 
 test("画面に出す割合どおりに出る（20万回）", async () => {
   const c = {}, tx = { get: async () => undefined, put: async () => {} }, a = { id: "x", gem: 1e9, cos: Object.keys(COS) };
-  for (let i = 0; i < 20000; i++) { a.ny27 && (a.ny27.p = 0); for (const g of (await draw(tx, a, { pay: "gem", n: 10 }, START, {}, { clamp() {} })).got) c[g[0]] = (c[g[0]] | 0) + 1; }
+  for (let i = 0; i < 20000; i++) { a.ny27 && (a.ny27.p = a.ny27.p2 = 0); for (const g of (await draw(tx, a, { pay: "gem", n: 10 }, START, {}, { clamp() {} })).got) c[g[0]] = (c[g[0]] | 0) + 1; }
   for (const [k, p] of ODDS) assert.ok(Math.abs(c[k] / 2000 - p) < .4, k + " " + c[k] / 2000);
 });
 

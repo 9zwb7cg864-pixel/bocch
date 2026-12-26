@@ -335,7 +335,7 @@ const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = awai
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
 const DELA_KEEP = 30 * 86400;
 const delaRest = a => { const { sh, shs, outh, code, p, glog, log, req, adj, gem, gp, gy, bpu, bpc, gear, cos, chars, cht, gtk, ctk10, cgp, spent, titles, srGot, xg, ...r } = a || {}; return r; };   // 控え dela: の rest（12/22）   // 消したアカウントの持ち物の控え（dela:）を残す日数（12/22）
-const SRV_VER = "12/25-ny1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/26-ny2";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -1467,7 +1467,7 @@ async function bugList(st) { const a = [...(await slowList(st, { prefix: "bug:",
 // ---- 記録：アカウントごとに「いつ・何が増減したか」と保存のたびの中身、控えの世代を残す（申告に頼らず確かめるため）----
 // lg:<id> = { day, days:[日ごとの控えの日付], pw:上書き前の控えの通し番号, e:[{ t, a:受け口, ... }] }（直近 LG_MAX 件）
 // hd:<id>:<日付> = その日の最初の保存の直前の中身（LG_DAYS 日分）／ pw:<id>:<0〜4> = 別の端末・持ち主の操作で置きかわる直前の中身（5世代）
-const LG_MAX = 400, LG_DAYS = 7, LG_PW = 5;
+const LG_MAX = 400, LG_DAYS = 3, LG_PW = 2;   // 12/25 置き場の上限のため 7日・5世代 → 3日・2世代（ひろとさんの「はい」）
 const LG_ACT = new Set(["lunchOpen", "credit", "vote2", "rfn", "me", "mclaim", "gauth", "aauth", "glink", "take", "save", "buy", "daily", "mission", "rank", "tvc", "gacha", "cosga", "nyga", "xclaim", "xshare", "bpc", "srack", "link", "iap", "adel", "olv", "ogear", "oadj", "obk", "odfl", "ogd", "oban"]);
 const lgProf = p => { try { const x = JSON.parse((p || {})["ss-prof"] || "null"); return x && typeof x === "object" ? x : null; } catch (e) { return null; } };
 const lgOwn = f => { const o = []; if (!f) return o; const ad = (k, x) => { if (x && x.own && typeof x.own === "object") for (const i of Object.keys(x.own)) o.push(k + ":" + i); }; ad("rk", f.rk); ad("ch", f.ch); if (f.gr && typeof f.gr === "object") for (const k of Object.keys(f.gr)) if (k !== "st") ad(k, f.gr[k]); return o; };
@@ -1789,6 +1789,52 @@ const HV_ACTS = new Set(["rhget", "rhput"]), HV_MAX = 2, HV_BYTES = 6000000, HV 
 const GATE_MAX = 1e9, GATE_Q = 3000, GATE = { run: 0, q: [] }, GATE_FREE = new Set(["v2res", "orl", "osz", "sus", "rate", "rate2", "dqff", "rff"]);   // 結果の送り（rate など）は相手の結果を最大4秒待つので、列で順番を取らない（待つ間に席をふさがない）
 export const gateForTest = () => GATE;
 export const hvForTest = () => HV;
+// ---- 自動の片づけ（12/25 ひろとさん「消して自動掃除も入れる」）----
+// 置き場が入れ物1つの上限（10GiB）に届いて止まったため、古い控え・記録を、ふだんの処理の合間に少しずつ消す。
+// 消す物：セーブの控え hd:（日付が3日より前）・pw:（中の t が3日より前）、試合の記録 rd:/rf:/rm:/dqx: と大会の記録 tnLog:（時刻が30日より前）。
+// 口座（a:）・今のセーブ・レート・ランキング・バトル履歴（rh:）は消さない。端末の結果の送り直しは最大10分なので、30日前の試合の記録は二重数えに使われない。
+// 1歩＝1種類を最大 PR_N 件読むだけ。前の歩みが終わってから PR_GAP ms あける。処理中の問い合わせが PR_BUSY 件以上の時や、
+// 1歩が PR_SLOW ms をこえた時は、しばらく休む。止める：持ち主の oprune {off:1}（入れ物が作り直されると、置き場の prn:off を見て止まったまま）
+const PR_GAP = 1000, PR_BUSY = 24, PR_SLOW = 250, PR_REST = 30000, PR_DAY = 86400;
+const PR_KINDS = [
+  { p: "hd:", n: 20, old: (k, v, now) => k.slice(k.lastIndexOf(":") + 1) < jstDay(now - 3 * PR_DAY) },
+  { p: "pw:", n: 20, old: (k, v, now) => prT(v, "t") > 0 && prT(v, "t") < now - 3 * PR_DAY },
+  { p: "rd:", n: 100, old: (k, v, now) => prT(v, "t") > 0 && prT(v, "t") < now - 30 * PR_DAY },
+  { p: "rf:", n: 100, old: (k, v, now) => { const t = prT(v, "e") || prT(v, "t"); return t > 0 && t < now - 30 * PR_DAY; } },
+  { p: "rm:", n: 100, old: (k, v, now) => prT(v, "t") > 0 && prT(v, "t") < now - 30 * PR_DAY },
+  { p: "dqx:", n: 100, old: (k, v, now) => prT(v, "t") > 0 && prT(v, "t") < now - 30 * PR_DAY },
+  { p: "tnLog:", n: 100, old: (k, v, now) => prT(v, "t") > 0 && prT(v, "t") < now - 30 * PR_DAY },
+];
+export const __PR = () => PR;   // 試験用
+const prT = (v, f) => v && typeof v === "object" ? (+v[f] || 0) : 0;
+const PR = { busy: 0, next: 0, ki: 0, cur: "", off: null, steps: 0, seen: 0, del: 0, bytes: 0, rounds: 0, rest: 0, ms: 0, maxMs: 0, err: "", errN: 0 };
+function prKick(st, now, running) {
+  const t = Date.now();
+  if (PR.busy || PR.off === 1 || t < PR.next) return;
+  if (running >= PR_BUSY) { PR.rest++; PR.next = t + 5000; return; }
+  PR.busy = 1;
+  prStep(st, now).catch(e => { PR.err = String(e && e.message || e).slice(0, 80); PR.errN++; PR.next = Date.now() + PR_REST; })
+    .finally(() => { PR.busy = 0; });
+}
+async function prStep(st, now) {
+  const t1 = Date.now();
+  if (PR.off === null) { PR.off = (await st.get("prn:off")) ? 1 : 0; if (PR.off) return; }
+  const K = PR_KINDS[PR.ki % PR_KINDS.length], start = PR.cur && PR.cur.startsWith(K.p) ? PR.cur : "";
+  const m = await st.list({ prefix: K.p, ...(start && { start }), limit: K.n + (start ? 1 : 0) }), gone = [];
+  let last = "", got = 0;
+  for (const [k, v] of m) {
+    if (k === start) continue;
+    last = k; got++;
+    if (!K.old(k, v, now)) continue;
+    gone.push(k); try { PR.bytes += k.length + JSON.stringify(v ?? null).length; } catch (e) {}
+  }
+  if (gone.length) await st.delete(gone);
+  PR.seen += got; PR.del += gone.length; PR.steps++;
+  if (got < K.n || !last) { PR.cur = ""; PR.ki = (PR.ki + 1) % PR_KINDS.length; if (!PR.ki) PR.rounds++; }   // この種類は最後まで見た→次の種類へ
+  else PR.cur = last;
+  const dt = Date.now() - t1; PR.ms += dt; if (dt > PR.maxMs) PR.maxMs = dt;
+  PR.next = Date.now() + (dt > PR_SLOW ? PR_REST : PR_GAP);
+}
 export async function ssAcct(obj, req, h, action, now) {
   const M = monOf(obj), t0 = Date.now(), me = ++M.RUNN; let ok = 0, err = "";
   try {   // 止まりの合計（GT.S）：時計がまだ止まりを数えていなくても（止まりの後、時計より先に問い合わせが動いた時）ここで数える
@@ -1825,7 +1871,8 @@ export async function ssAcct(obj, req, h, action, now) {
       let x = M.ACTS.get(k); if (!x) { if (M.ACTS.size > 300) M.ACTS.clear(); x = [0, 0, 0, 0, 0]; M.ACTS.set(k, x); }
       x[0]++; x[1] += dt; if (dt > x[2]) x[2] = dt; if (dt >= 3000) x[3]++; if (!ok) x[4]++;
       if (dt >= 3000 || !ok) { M.SLOW.push({ t: Math.floor(t0 / 1000), a: k, ms: dt, e: err || undefined }); if (M.SLOW.length > 600) M.SLOW.splice(0, M.SLOW.length - 600); }
-      M.RUN.delete(me); M.LASTF = k; M.LFT = Date.now(); if (hv) HV.n = Math.max(0, HV.n - 1); HV.bytes = Math.max(0, HV.bytes - big); if (gated) { const nx = GATE.q.shift(); if (nx) nx(); else GATE.run = Math.max(0, GATE.run - 1); }
+      M.RUN.delete(me); M.LASTF = k; M.LFT = Date.now();
+      try { prKick(obj.ctx.storage, now, M.RUN.size); } catch (e) {} if (hv) HV.n = Math.max(0, HV.n - 1); HV.bytes = Math.max(0, HV.bytes - big); if (gated) { const nx = GATE.q.shift(); if (nx) nx(); else GATE.run = Math.max(0, GATE.run - 1); }
     } catch (e) {}
   }
 }
@@ -2581,6 +2628,22 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     let start = typeof b.start === "string" ? b.start.slice(0, 200) : "", next = "", n = 0;
     // 12/25 17:51：rh:（バトル履歴、1件最大125万字）を500件ずつ値ごと読むのを数秒おきに繰り返して、入れ物がメモリの上限で落ち続けた。
     // 履歴は数えない・1回に読むのは25件ずつ・読んだ量が合わせて4MBをこえたら止める
+    // sql:1 ＝値を読まずに、置き場の表から頭ごとの件数と量を SQL で数える（使えない時は err を返す）。履歴（rh:）もこれなら測れる
+    // ほかの通信を長く止めないよう、1回 1000 件ずつ・合計 300ms まで。続きは next を start に（Codex・コーディネーターの指摘、12/25）
+    if (b.sql && pfx) {
+      try {
+        const hi = pfx.slice(0, -1) + String.fromCharCode(pfx.charCodeAt(pfx.length - 1) + 1);
+        let from = start && start > pfx ? start : pfx, cnt = 0, by2 = 0, mx = 0, last = "", done = 0;
+        while (Date.now() - t1 < 300) {
+          const rows = [...st.sql.exec("SELECT key, LENGTH(value) AS l FROM _cf_KV WHERE key > ? AND key < ? ORDER BY key LIMIT 1000", from, hi)];
+          for (const r of rows) { cnt++; by2 += +r.l || 0; if (+r.l > mx) mx = +r.l; last = r.key; }
+          if (rows.length < 1000) { done = 1; break; }
+          from = last;
+        }
+        let size = null; try { size = st.sql.databaseSize; } catch (e) {}
+        return J({ size, sql: 1, pfx, n: cnt, b: by2, max: mx, next: done ? "" : last, ms: Date.now() - t1 });
+      } catch (e) { return J({ sql: 0, err: String(e && e.message || e).slice(0, 120) }); }
+    }
     if (pfx.startsWith("rh:")) return J({ err: "big" }, 400);
     let seen = 0;
     while (Date.now() - t1 < 2500 && seen < 4000000) {
@@ -2605,14 +2668,21 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     let size = null; try { size = st.sql ? st.sql.databaseSize : null; } catch (e) {}
     return J({ size, n, by, next, ms: Date.now() - t1 });
   }
+  if (action === "oprune") {   // 持ち主：自動の片づけの様子を見る。off:1 で止める、on:1 で動かす（置き場の prn:off に覚える）
+    const denied = await ownerError(b.code); if (denied) return denied;
+    if (b.off) { await st.put("prn:off", { t: now }); PR.off = 1; }
+    else if (b.on) { await st.delete("prn:off"); PR.off = 0; PR.next = 0; }
+    return J({ ...PR, kind: PR_KINDS[PR.ki % PR_KINDS.length].p });
+  }
   if (action === "osweep") {   // 持ち主：容量の上限（12/25）で、古い控え・記録だけを消す。dry:1 は数えるだけ。1回 2秒まで、続きは next を start に
     // hd:（1日1つのセーブの控え）は day より前の日付だけ。tnLog: は中の t が before より前だけ。口座（a:）・今の控え（pw:）・ランキングは消さない
     // 試合の記録（rd:/rf:/rm:/dqx:）は、同じ試合を二重に数えないための唯一の記録なので消さない（Codex の指摘、12/25）
     const denied = await ownerError(b.code); if (denied) return denied;
-    const KIND = { hd: "hd:", tnLog: "tnLog:" }, pfx = KIND[String(b.kind || "")];
+    // pw:（保存の控え5世代）は、中の t が before（3日より前まで）より前の物だけ（12/25 夜、容量がまた満杯に近づいたため）
+    const KIND = { hd: "hd:", tnLog: "tnLog:", pw: "pw:" }, pfx = KIND[String(b.kind || "")];
     if (!pfx) return J({ err: "kind" }, 400);
     const day = String(b.day || "").replace(/[^0-9-]/g, "").slice(0, 10), before = +b.before || 0, dry = !!b.dry;
-    if (pfx === "hd:" ? !/^\d{4}-\d{2}-\d{2}$/.test(day) || day > jstDay(now - 3 * 86400) : !(before > 0 && before <= now - 7 * 86400)) return J({ err: "range" }, 400);   // 最近の分（hd は3日、ほかは7日）は消さない
+    if (pfx === "hd:" ? !/^\d{4}-\d{2}-\d{2}$/.test(day) || day > jstDay(now - 3 * 86400) : !(before > 0 && before <= now - (pfx === "pw:" ? 3 : 7) * 86400)) return J({ err: "range" }, 400);   // 最近の分（hd は3日、ほかは7日）は消さない
     const t1 = Date.now(); let start = typeof b.start === "string" && b.start.startsWith(pfx) ? b.start.slice(0, 200) : "", next = "", seen = 0, del = 0, bytes = 0;
     while (Date.now() - t1 < 2000) {
       const m = await st.list({ prefix: pfx, ...(start && { start }), limit: 300 }), gone = [];
