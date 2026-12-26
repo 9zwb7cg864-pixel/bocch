@@ -67,7 +67,20 @@ test("大吉は持っているキャラの晴れ着を先に出す。大大吉�
 test("画面に出す割合どおりに出る（20万回）", async () => {
   const c = {}, tx = { get: async () => undefined, put: async () => {} }, a = { id: "x", gem: 1e9, cos: Object.keys(COS) };
   for (let i = 0; i < 20000; i++) { a.ny27 && (a.ny27.p = a.ny27.p2 = 0); for (const g of (await draw(tx, a, { pay: "gem", n: 10 }, START, {}, { clamp() {} })).got) c[g[0]] = (c[g[0]] | 0) + 1; }
-  for (const [k, p] of ODDS) assert.ok(Math.abs(c[k] / 2000 - p) < .4, k + " " + c[k] / 2000);
+  const w = {}; for (const [k, p] of ODDS) w[k] = (w[k] || 0) + p; assert.equal(Object.values(w).reduce((x, y) => x + y), 100);
+  for (const k in w) assert.ok(Math.abs(c[k] / 2000 - w[k]) < .4, k + " " + c[k] / 2000);
+});
+
+test("中吉はレア・吉の半分はノーマルの衣装。仲間のキャラの、まだ持っていないものだけ。なくなったらコイン", async () => {
+  const pool = { cosR: [["sausage_r", "sausage"], ["sausage_r2", "sausage"], ["frank_r", "frank"]], cosN: [["sausage_n", "sausage"], ["wiener_n", "wiener"]] };
+  const pull = async (a, r, b = {}) => (await draw({ get: async () => undefined, put: async () => {} }, a, { pay: "gem", n: 1, ...b }, START, {}, { clamp() {}, pool, rnd: () => r })).got[0];
+  const a = { id: "x", gem: 1e4, cos: [], chars: [] };
+  assert.deepEqual([(await pull(a, .05))[2], (await pull(a, .05))[2], await pull(a, .05)], ["sausage_r", "sausage_r2", ["chu", "coin", 300]]);
+  assert.deepEqual([await pull(a, .15), await pull(a, .15), await pull(a, .25)], [["kichi", "cos", "sausage_n"], ["kichi", "coin", 100], ["kichi", "gtk", 1]]);
+  a.chars = ["frank", "wiener"]; assert.deepEqual([await pull(a, .05), await pull(a, .15, { own: ["wiener_n"] })], [["chu", "cos", "frank_r"], ["kichi", "coin", 100]]); assert.ok(!a.cos.includes("wiener_n"));
+  const f = await fixture(), u = await f.user(); await u.update({ gem: 40000, chars: ["chorizo"] }); const got = []; for (let i = 0; i < 40; i++) got.push(...(await u.pull("gem", { n: 10 })).got);
+  const cs = got.filter(g => ["chu", "kichi"].includes(g[0]) && g[1] === "cos").map(g => g[2]); assert.ok(cs.length > 30); assert.equal(new Set(cs).size, cs.length);
+  for (const k of cs) { assert.ok(["sausage", "chorizo"].includes(SS_COS[k][0])); assert.notEqual(SS_COS[k][1], "SR"); } const m = await u.api("me"); assert.ok(cs.every(k => m.cos.includes(k)));
 });
 
 test("試合で小判がたまる。同じ試合は1回、1日40枚まで、次の日に戻る。停止中・期間外は数えない", async () => {
