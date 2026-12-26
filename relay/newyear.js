@@ -4,8 +4,8 @@ import * as Xmas from "./xmas.js";
 export const START = Date.parse("2027-01-01T00:00:00+09:00") / 1000;
 export const DAYS = 14, END = START + DAYS * 86400;
 // 大大吉（ソーセージ）と大吉（ほかのキャラ）で出る晴れ着：衣装の名前 → キャラ。ふつうの衣装ガチャ（SS_COS）には入れない
-export const COS = { sausage_haregi: "sausage", chorizo_haregi: "chorizo", frank_haregi: "frank", wiener_haregi: "wiener" };
-export const BIG = "sausage_haregi";   // 大大吉の晴れ着
+export const COS = { sausage_montsuki: "sausage", chorizo_shishimai: "chorizo", frank_daikoku: "frank", wiener_hitsuji: "wiener" };
+export const BIG = "sausage_montsuki";   // 大大吉の晴れ着
 export const COST = 40, TOP = 70, TOP2 = 120;   // 1回のジェム／大吉が出ないまま70回目は大吉／大大吉が出ないまま120回目は大大吉（大吉が出ても数え直さない）
 // 運勢：[名前, 出る割合（%）, 種類, 個数]。割合は画面にそのまま出す
 export const ODDS = [["dd", 0.5, "cos", 1], ["dai", 1.5, "cos", 1], ["chu", 8, "gem", 20], ["kichi", 20, "gtk", 1], ["sho", 30, "coin", 200], ["sue", 40, "coin", 100]];

@@ -60,7 +60,7 @@ test("70回目までに大吉、120回目に大大吉。数え方は別々。晴
 test("大吉は持っているキャラの晴れ着を先に出す。大大吉はソーセージだけで、持っていたらジェム", async () => {
   const tx = { get: async () => undefined, put: async () => {} }, o = r => ({ clamp() {}, rnd: () => r });
   for (const r of [.006, .019]) { const a = { id: "x", gem: 1e4, cos: [], chars: ["wiener"] }, g = []; for (let i = 0; i < 4; i++) g.push((await draw(tx, a, { pay: "gem", n: 1 }, START, {}, o(r))).got[0]);
-    assert.equal(g[0][2], "wiener_haregi"); assert.equal(new Set(g.slice(0, 3).map(x => x[2])).size, 3); assert.ok(!a.cos.includes(BIG)); assert.deepEqual(g[3], ["dai", "gem", 120]); }
+    assert.equal(g[0][2], "wiener_hitsuji"); assert.equal(new Set(g.slice(0, 3).map(x => x[2])).size, 3); assert.ok(!a.cos.includes(BIG)); assert.deepEqual(g[3], ["dai", "gem", 120]); }
   const a = { id: "y", gem: 1e4, cos: [] }; for (const w of [["dd", "cos", BIG], ["dd", "gem", 120]]) assert.deepEqual((await draw(tx, a, { pay: "gem", n: 1 }, START, {}, o(.004))).got[0], w);
 });
 
