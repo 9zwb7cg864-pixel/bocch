@@ -339,7 +339,7 @@ const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = awai
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
 const DELA_KEEP = 30 * 86400;
 const delaRest = a => { const { sh, shs, outh, code, p, glog, log, req, adj, gem, gp, gy, bpu, bpc, gear, cos, chars, cht, gtk, gtk10, ctk10, cgp, spent, titles, srGot, xg, ...r } = a || {}; return r; };   // 控え dela: の rest（12/22）   // 消したアカウントの持ち物の控え（dela:）を残す日数（12/22）
-const SRV_VER = "12/27-rpread5";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/27-bn1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -1075,7 +1075,7 @@ async function apSub(cred) {
 const pgOf = (r, id) => r && r.l === id && (r.d | 0) > 0 && r.loss === 0 && !r.p && !r.g ? 1 : 0;   // loss が無い記録（12/20-ref までの本番で決まった試合）は保護ではない
 function lqAdd(o, m, now) { if (!o || !m) return; const q = (Array.isArray(o.lq) ? o.lq : []).filter(x => x && x.m && now - x.t < 30 * 86400 && x.m !== m); q.push({ m, t: now }); o.lq = q.slice(-20); }
 // 停止（BAN）：データを書きかえた人に「もう一度やったら停止」と伝えた上で、またやった時に持ち主が oban で付ける（12/16 ひろとさん）。ゲームは今のところ何も出さない（保存などがエラーになるだけ）
-const BAN_NO = new Set(["lunchStart", "lunchPlay", "lunchEnd", "lunchOpen", "save", "rstart", "rate", "rff", "daily", "mission", "rank", "tvc", "mclaim", "bpc", "srack", "gacha", "cosga", "nyga", "nybuy", "xclaim", "xshare", "ivset", "ivclaim"]);
+const BAN_NO = new Set(["lunchStart", "lunchPlay", "lunchEnd", "lunchOpen", "link", "save", "rstart", "rate", "rff", "daily", "mission", "rank", "tvc", "mclaim", "bpc", "srack", "gacha", "cosga", "nyga", "nybuy", "xclaim", "xshare", "ivset", "ivclaim"]);
 // 利用権 (pass) と請求の有無 (passSubs) は別。利用期限を過ぎても未払いの再試行や更新通知の遅れがある。
 const ended = p => p.st === "canceled" || p.st === "incomplete_expired";
 const mayBill = p => !ended(p) && !(p.cancel === true && ["active", "trialing"].includes(p.st));
@@ -1938,6 +1938,7 @@ async function ssAcct0(obj, req, h, action, now, pre = null) {   // pre：ssAcct
     else v.prot = protectionLeft(a, protectFrom, t);
     v.st = stCan(a) && (app || (SS_LINKS.st480 && !NO_SELL.includes(cc))) ? 1 : 0;   // 初心者パックを見せてよいか
     if (app && !b?.xmUi) Xmas.notice(v);
+    if (a.ban) v.ban = { t: a.ban.t | 0, m: a.ban.msg || "" };   // 停止のお知らせ（規約の第7条）。why は運営の控えなので本人には出さない。出すのは msg だけ（12/27）
     return v;
   };
   const st = obj.ctx.storage, env = obj.env;
@@ -2373,9 +2374,9 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   }
   if (action === "ofind" || action === "ocode" || action === "oadj" || action === "olv" || action === "odfl" || action === "ogd" || action === "oban" || action === "ogear" || action === "obk" || action === "olg" || action === "obps" || action === "opaid" || action === "odqfix" || action === "rpl" || action === "rpimg" || action === "rpst" || action === "svyl") {   // 持ち主：アカウントを名前で探す／そのアカウントの引き継ぎコードを作る（本人確認はDMで持ち主がする）
     const denied = await ownerError(b.code); if (denied) return denied;
-    if (action === "oban") {   // 持ち主：アカウントを停止する { id, on: 1, why } ／ 解く { id, on: 0 }。停止の時はランキングからも外す
+    if (action === "oban") {   // 持ち主：アカウントを停止する { id, on: 1, why（運営の控え）, msg（本人に見せる理由。無ければ決まった文） } ／ 解く { id, on: 0 }。停止の時はランキングからも外す
       const t = await st.get("a:" + String(b.id || "")); if (!t) return J({ err: "none" }, 404);
-      if (b.on) { t.ban = { t: now, why: String(b.why || "").slice(0, 60) }; { const lb = await lbGet(st, "lb:" + seaN(now)); if (lb[t.id]) { delete lb[t.id]; lbDirty(st); await lbFlush(st); } }   /* 停止は次の試合で直らないので、すぐ書く */ { const lk = "lbd:" + seaN(now), lb = await st.get(lk); if (lb && lb[t.id]) { delete lb[t.id]; await st.put(lk, lb); } } }
+      if (b.on) { t.ban = { t: now, why: String(b.why || "").slice(0, 60), msg: String(b.msg || "").replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, 120) }; { const lb = await lbGet(st, "lb:" + seaN(now)); if (lb[t.id]) { delete lb[t.id]; lbDirty(st); await lbFlush(st); } }   /* 停止は次の試合で直らないので、すぐ書く */ { const lk = "lbd:" + seaN(now), lb = await st.get(lk); if (lb && lb[t.id]) { delete lb[t.id]; await st.put(lk, lb); } } }
       else delete t.ban;
       t.adj = [...(t.adj || []), { t: now, ban: b.on ? 1 : 0, why: String(b.why || "").slice(0, 60) }].slice(-30); await st.put("a:" + t.id, t);
       return J({ ok: 1, id: t.id, nm: t.nm || "", ban: t.ban || null });
