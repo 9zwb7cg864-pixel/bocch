@@ -340,7 +340,7 @@ const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = awai
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
 const DELA_KEEP = 30 * 86400;
 const delaRest = a => { const { sh, shs, outh, code, p, glog, log, req, adj, gem, gp, gy, bpu, bpc, gear, cos, chars, cht, gtk, gtk10, ctk10, cgp, spent, titles, srGot, xg, ...r } = a || {}; return r; };   // 控え dela: の rest（12/22）   // 消したアカウントの持ち物の控え（dela:）を残す日数（12/22）
-const SRV_VER = "12/28-tm1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/28-tm2";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -716,6 +716,9 @@ function mcFix(a, pOut, lP, bP, now) {
     }
     const got = new Set(had); for (const m of r.list) if (m && m.c && mcId(m.id)) got.add(m.id);
     for (const m of r.list) if (m && typeof m === "object" && mcId(m.id) && got.has(m.id) && !m.c) { m.c = 1; chg = true; }   // 覚えている印を付け直す
+    // 12/26：進みも減らさない。一覧は端末ごとにまるごと採るので、別の端末で進めた（受け取った）後に、古い端末が今週の一覧を作り直して保存すると、
+    // 進みが 0 に戻り「済なのに 0/5」や、受け取る前の進みが消える形になっていた（たかな漬けさん）。同じ日（週）のサーバーの一覧の進みが大きければ、そちらを残す
+    if (s && s[dk] === k && Array.isArray(s.list)) for (const m of r.list) { if (!m || typeof m !== "object" || !mcId(m.id)) continue; const x = s.list.find(y => y && y.id === m.id), sp = x ? Math.max(0, Math.min(1e6, +x.p || 0)) : 0; if (sp > (+m.p || 0)) { m.p = sp; chg = true; } }
     a[recK] = mcPut(a[recK], k, got, keep);
   }
   if (B && L && (dupC || dupX || dupP || dupN)) {   // 二度目の受け取りの分を除いて、足し合わせ（prof3）をやり直す。同じ保存でコインを使っていても、使った分はそのまま引く（純増までで止めない）
@@ -1544,6 +1547,9 @@ async function hkCheck(st, b, now) {
   if (!c) {
     try { const k = "cx:" + code, x = (await st.get(k)) || { n: 0 }; await st.put(k, { n: Math.min(999, (x.n | 0) + 1), t: now }); } catch (e) {}   // 様子を見るための数だけ残す（止めるのには使わない。持ち主の道具 oct の x:1 で見る）
     await new Promise(r => setTimeout(r, 600));
+    // 12/27：1回使って消したコード（cu:）なら「もう使った」と返す。前は「見つかりません・打ち間違い」と出て、覚えていたコードで戻していた人が理由を知らずに戻せなくなっていた
+    let used = null; try { for (const q of [code, hkNorm(b.pw).slice(0, 64)]) { if (!hkShape(q)) continue; const u = await st.get("cu:" + q); if (u && now - (u.t | 0) < 30 * 86400) { used = u; break; } } } catch (e) {}
+    if (used) return { res: [{ err: "wrong", why: "used", ut: used.t | 0 }, 401] };
     return { res: [{ err: "wrong", why: hkShape(code) ? "nocode" : "shape", len: code.length }, 401] };
   }
   const tries = (await st.get("ct:" + code)) || { n: 0, t: now };
@@ -1797,7 +1803,7 @@ export const gateForTest = () => GATE;
 export const hvForTest = () => HV;
 // ---- 自動の片づけ（12/25 ひろとさん「消して自動掃除も入れる」）----
 // 置き場が入れ物1つの上限（10GiB）に届いて止まったため、古い控え・記録を、ふだんの処理の合間に少しずつ消す。
-// 消す物：セーブの控え hd:（日付が3日より前）・pw:（中の t が3日より前）、試合の記録 rd:/rf:/rm:/dqx: と大会の記録 tnLog:（時刻が30日より前）。
+// 消す物：セーブの控え hd:（日付が3日より前）・pw:（中の t が3日より前）、試合の記録 rd:/rf:/rm:/dqx: と大会の記録 tnLog:・使った引き継ぎコードの印 cu:（時刻が30日より前）。
 // 口座（a:）・今のセーブ・レート・ランキング・バトル履歴（rh:）は消さない。端末の結果の送り直しは最大10分なので、30日前の試合の記録は二重数えに使われない。
 // 1歩＝1種類を最大 PR_N 件読むだけ。前の歩みが終わってから PR_GAP ms あける。処理中の問い合わせが PR_BUSY 件以上の時や、
 // 1歩が PR_SLOW ms をこえた時は、しばらく休む。止める：持ち主の oprune {off:1}（入れ物が作り直されると、置き場の prn:off を見て止まったまま）
@@ -1810,6 +1816,7 @@ const PR_KINDS = [
   { p: "rm:", n: 100, old: (k, v, now) => prT(v, "t") > 0 && prT(v, "t") < now - 30 * PR_DAY },
   { p: "dqx:", n: 100, old: (k, v, now) => prT(v, "t") > 0 && prT(v, "t") < now - 30 * PR_DAY },
   { p: "tnLog:", n: 100, old: (k, v, now) => prT(v, "t") > 0 && prT(v, "t") < now - 30 * PR_DAY },
+  { p: "cu:", n: 100, old: (k, v, now) => prT(v, "t") > 0 && prT(v, "t") < now - 30 * PR_DAY },   // 使った引き継ぎコードの印（12/27、30日で役目を終える）
 ];
 export const __PR = () => PR;   // 試験用
 const prT = (v, f) => v && typeof v === "object" ? (+v[f] || 0) : 0;
@@ -2917,7 +2924,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     if (!c || c.id !== k.c.id || c.ph !== k.c.ph) return J({ err: "wrong" }, 401);
     const a = await st.get("a:" + c.id); if (!a) return J({ err: "gone" }, 404);
     a.shs = [...(a.shs || []), hash].slice(-120); if (a.code === code) delete a.code; await st.put("a:" + a.id, a);
-    await st.delete("ct:" + code); await st.delete("c:" + code);   // 12/22：引き継ぎのコードは1回使ったら無効（前は合言葉を知っていれば何度でも、ほかの人の端末にも入れられた）。次に移す時は「コードを出す」で新しいコードになる
+    await st.delete("ct:" + code); await st.delete("c:" + code); await st.put("cu:" + code, { id: a.id, t: now });   // cu:＝使ったコードの印（30日だけ「もう使った」と答えるため。中身は持ち主の道具でだけ見る）   // 12/22：引き継ぎのコードは1回使ったら無効（前は合言葉を知っていれば何度でも、ほかの人の端末にも入れられた）。次に移す時は「コードを出す」で新しいコードになる
     return J({ id: a.id, sec, ...view(a, now, CC) });
   }
   if (action === "subwait") {   // 半額カードの照合待ちでも契約は開始済み。付与は従来どおり settle だけ。
@@ -4323,7 +4330,9 @@ await dropReq(a.clq, t.id);
     a.mDay = day; a.gem = (a.gem | 0) + 2; return put();
   }
   if (action === "rank") {
-    const lv = Math.min(200, Math.max(0, b.lv | 0));
+    // 端末が言うレベルは、サーバーに保存されたレベル（増えすぎ止めを通った数）までにする（12/27）
+    const sl = (lgProf(a.p) || {}).lv;
+    const lv = Math.min(200, Math.max(0, b.lv | 0), Math.max(0, Number.isFinite(+sl) ? Math.floor(+sl) : 0));
     if (!a.rank) { a.rank = lv; return put(); }          // 初めては今のランクを覚えるだけ（さかのぼって配らない）
     if (lv <= a.rank) return J(view(a, now, CC));
     const n = Math.min(lv - a.rank, 3); a.gem = (a.gem | 0) + 10 * n; a.rank = lv; return put();
@@ -4774,6 +4783,9 @@ await dropReq(a.clq, t.id);
     if (row === "p" && a.bpu !== sn) return J({ err: "locked" }, 403);
     if (!a.bpc || a.bpc.s !== sn) a.bpc = { s: sn, f: [], p: [] };
     if (a.bpc[row].includes(t)) return J({ ...view(a, now, CC), err: "have" }, 409);
+    { // 段は、サーバーに保存されたパスのポイントで届いている所まで（保存が少し遅れて届く分として1段の余裕）（12/27）
+      const pb = (lgProf(a.p) || {}).bp, pp = pb && typeof pb === "object" && pb.s === sn && Number.isFinite(+pb.p) ? Math.max(0, +pb.p) : 0;
+      if (t > Math.floor(pp / 150) + 1) return J({ ...view(a, now, CC), err: "tier" }, 409); }
     a.bpc[row].push(t); a.gem = (a.gem | 0) + g; if (tk) a.cht = (a.cht | 0) + 1; if (gt) a.gtk = (a.gtk | 0) + 1;
     if (row === "p" && t === 50 && COS_BP[sn]) { a.cos = a.cos || []; for (const k of COS_BP[sn]) if (!a.cos.includes(k)) a.cos.push(k); }   // 限定の衣装
     let gg = null, gc = 0;
