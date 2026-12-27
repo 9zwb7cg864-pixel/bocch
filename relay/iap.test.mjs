@@ -69,7 +69,7 @@ for (const source of ["log", "bpPaid"]) {
   for (const action of ["me", "iapchk", "bpc"]) {
     test(source + " から今季のパスを復元する " + action, async () => {
       const f = await fixture();
-      await f.update({ age: "u16", mon: { "2026-12": 4500 }, bpc: { s: 1, p: [8], f: [10] } });
+      await f.update({ age: "u16", mon: { "2026-12": 4500 }, bpc: { s: 1, p: [8], f: [10] }, p: { "ss-prof": JSON.stringify({ bp: { s: 1, p: 1500 } }) } });
       if (source === "log") await f.update({ log: [{ t: now - 40, pack, iap: "one" }] });
       else await f.st.put("bpPaid:" + f.id + ":1", "iap:one");
       const result = await f.api(action, { pack, row: "p", t: 3 }, action === "iapchk" ? 409 : 200);

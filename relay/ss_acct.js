@@ -339,7 +339,7 @@ const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = awai
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
 const DELA_KEEP = 30 * 86400;
 const delaRest = a => { const { sh, shs, outh, code, p, glog, log, req, adj, gem, gp, gy, bpu, bpc, gear, cos, chars, cht, gtk, gtk10, ctk10, cgp, spent, titles, srGot, xg, ...r } = a || {}; return r; };   // 控え dela: の rest（12/22）   // 消したアカウントの持ち物の控え（dela:）を残す日数（12/22）
-const SRV_VER = "12/27-mp2";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/27-cg2";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -4317,7 +4317,9 @@ await dropReq(a.clq, t.id);
     a.mDay = day; a.gem = (a.gem | 0) + 2; return put();
   }
   if (action === "rank") {
-    const lv = Math.min(200, Math.max(0, b.lv | 0));
+    // 端末が言うレベルは、サーバーに保存されたレベル（増えすぎ止めを通った数）までにする（12/27）
+    const sl = (lgProf(a.p) || {}).lv;
+    const lv = Math.min(200, Math.max(0, b.lv | 0), Math.max(0, Number.isFinite(+sl) ? Math.floor(+sl) : 0));
     if (!a.rank) { a.rank = lv; return put(); }          // 初めては今のランクを覚えるだけ（さかのぼって配らない）
     if (lv <= a.rank) return J(view(a, now, CC));
     const n = Math.min(lv - a.rank, 3); a.gem = (a.gem | 0) + 10 * n; a.rank = lv; return put();
@@ -4768,6 +4770,9 @@ await dropReq(a.clq, t.id);
     if (row === "p" && a.bpu !== sn) return J({ err: "locked" }, 403);
     if (!a.bpc || a.bpc.s !== sn) a.bpc = { s: sn, f: [], p: [] };
     if (a.bpc[row].includes(t)) return J({ ...view(a, now, CC), err: "have" }, 409);
+    { // 段は、サーバーに保存されたパスのポイントで届いている所まで（保存が少し遅れて届く分として1段の余裕）（12/27）
+      const pb = (lgProf(a.p) || {}).bp, pp = pb && typeof pb === "object" && pb.s === sn && Number.isFinite(+pb.p) ? Math.max(0, +pb.p) : 0;
+      if (t > Math.floor(pp / 150) + 1) return J({ ...view(a, now, CC), err: "tier" }, 409); }
     a.bpc[row].push(t); a.gem = (a.gem | 0) + g; if (tk) a.cht = (a.cht | 0) + 1; if (gt) a.gtk = (a.gtk | 0) + 1;
     if (row === "p" && t === 50 && COS_BP[sn]) { a.cos = a.cos || []; for (const k of COS_BP[sn]) if (!a.cos.includes(k)) a.cos.push(k); }   // 限定の衣装
     let gg = null, gc = 0;
