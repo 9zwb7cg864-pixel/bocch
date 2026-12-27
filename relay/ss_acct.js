@@ -4,6 +4,7 @@ import * as Week from "./weekrank.js";
 import { matchPattern, won } from "./referee.js";
 import {business, ingest} from "./business.js";
 import * as Titles from "./titles.js";
+import { rkSave } from "./rackets.js";
 import { titleIndex, grantTitle } from "./titles.js";
 import * as Xmas from "./xmas.js";
 import * as NewYear from "./newyear.js";
@@ -339,7 +340,7 @@ const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = awai
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
 const DELA_KEEP = 30 * 86400;
 const delaRest = a => { const { sh, shs, outh, code, p, glog, log, req, adj, gem, gp, gy, bpu, bpc, gear, cos, chars, cht, gtk, gtk10, ctk10, cgp, spent, titles, srGot, xg, ...r } = a || {}; return r; };   // 控え dela: の rest（12/22）   // 消したアカウントの持ち物の控え（dela:）を残す日数（12/22）
-const SRV_VER = "12/27-cg3";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/28-rk1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -661,7 +662,9 @@ function gdCheck(S, N, gd, now, t0, paid) {   // S＝サーバーの今のプロ
 }
 async function gdApply(st, a, pOut, now) {   // pOut（保存する予定の中身 {キー: 文字列}）の ss-prof を確かめ、減らしたら書きかえる。a.gd を進める。減らした所を返す
   let N = null; try { N = JSON.parse(pOut["ss-prof"] || "null"); } catch (e) { N = null; } if (!N || typeof N !== "object" || Array.isArray(N)) return null;
-  const r = gdCheck(Xmas.initialCoins(a) ? null : lgProf(a.p), N, a.gd, now, a.pt || a.t || now, a.bpu === seaN(now)); a.gd = r.gd; if (!r.w) return null;
+  const r = gdCheck(Xmas.initialCoins(a) ? null : lgProf(a.p), N, a.gd, now, a.pt || a.t || now, a.bpu === seaN(now)); a.gd = r.gd;
+  try { rkSave(a, lgProf(a.p), r.N); } catch (e) {}   // 称号で数えるラケットを、コインの減りと照らして認める（12/28、rackets.js）
+  if (!r.w) return null;
   pOut["ss-prof"] = JSON.stringify(r.N); a.gdl = { t: now, w: r.w };
   try { const fk = "mgs:" + jstDay(now), f = (await st.get(fk)) || {}; f.cap = (f.cap | 0) + 1; await st.put(fk, f); } catch (e) {}
   try { const G = (await st.get("gdlog")) || []; G.push(Object.assign({ t: now, id: a.id, nm: a.nm || "", w: r.w }, a.warnT ? { warn: 1 } : {})); await st.put("gdlog", G.slice(-200)); } catch (e) {}
@@ -3460,7 +3463,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
         // 残すため、最新の口座にプロフィール保存で更新する項目だけを反映する。
         const current = await tx.get(accountKey);
         if (!signedIn(current, hh)) return J({ err: "auth" }, 401);
-        for (const key of ["p", "pt", "pd", "fidx", "gd", "gdl", "mcl", "wcl"]) {
+        for (const key of ["p", "pt", "pd", "fidx", "gd", "gdl", "mcl", "wcl", "rkv", "rkc", "rkf"]) {   // rkv・rkc・rkf：称号で数えるラケットの控え（12/28）
           if (key in a) current[key] = a[key];
         }
         await tx.put(accountKey, current);
