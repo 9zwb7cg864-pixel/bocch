@@ -339,7 +339,7 @@ const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = awai
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
 const DELA_KEEP = 30 * 86400;
 const delaRest = a => { const { sh, shs, outh, code, p, glog, log, req, adj, gem, gp, gy, bpu, bpc, gear, cos, chars, cht, gtk, gtk10, ctk10, cgp, spent, titles, srGot, xg, ...r } = a || {}; return r; };   // 控え dela: の rest（12/22）   // 消したアカウントの持ち物の控え（dela:）を残す日数（12/22）
-const SRV_VER = "12/27-cg3";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/27-ob1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -2791,6 +2791,14 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     }
     return J({ n, hist, kind, c: hit.length, hit, next: more ? start : "", now });
   }
+  if (action === "omst") {   // 持ち主：動きの数字を見る（見るだけ）。{id} はその人について相手の画面が測った記録。{top:n} はランキング上位 n 人の平均（比べるため）
+    const denied = await ownerError(b.code); if (denied) return denied;
+    const avg = L => { const r = {}, c = {}; for (const e of L) for (const [k, v] of Object.entries((e && e.o) || {})) { r[k] = (r[k] || 0) + v; c[k] = (c[k] || 0) + 1; } for (const k in r) r[k] = Math.round(r[k] / c[k] * 1000) / 1000; return r; };
+    if (b.top) { const n = Math.max(1, Math.min(50, b.top | 0)), lb = await lbGet(st, "lb:" + seaN(now)), ids = Object.entries(lb).sort((p, q) => q[1][0] - p[1][0]).slice(0, n);
+      const out = []; for (const [id, v] of ids) { const L = (await st.get("ob:" + id)) || []; out.push({ id, rt: v[0], nm: v[1] || "", k: L.length, o: avg(L) }); } return J({ top: out }); }
+    const id = String(b.id || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 20); if (id.length < 6) return J({ err: "bad" }, 400);
+    const L = (await st.get("ob:" + id)) || []; return J({ id, k: L.length, avg: avg(L), list: L });
+  }
   if (action === "omt") {   // 持ち主：1つのアカウントの試合の跡を探す（見るだけ・何も変えない）。「勝ったのにレートが上がらない」の問い合わせで、相手・結果・動いたレートを記録から確かめる
     const denied = await ownerError(b.code); if (denied) return denied;
     const id = String(b.id || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 20); if (id.length < 6) return J({ err: "bad" }, 400);
@@ -4319,6 +4327,17 @@ await dropReq(a.clq, t.id);
   if (action === "mission") {
     if (a.mDay === day) return J({ err: "done" }, 409);
     a.mDay = day; a.gem = (a.gem | 0) + 2; return put();
+  }
+  if (action === "mst") {   // 12/27：1対1のオンラインの試合で、相手の画面が測った動きの数字（自動操作かを数字で見るため。処分には使わない）。ob:相手の番号 に最新40件
+    const op = String(b.op || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 20);
+    if (op.length < 6 || op === a.id) return J({ err: "bad" }, 400);
+    const key = "ob:" + op, L0 = await st.get(key), L = Array.isArray(L0) ? L0 : [];
+    if (L.some(x => x && x.by === a.id && now - x.t < 30)) return J({ ok: 0 });   // 同じ人からの続けての送り直し
+    const sm = o => { const r = {}; if (!o || typeof o !== "object") return r; let k = 0;
+      for (const [n, v] of Object.entries(o)) { if (k >= 40) break; if (!/^[a-z0-9]{1,6}$/.test(n)) continue; const x = +v; if (!Number.isFinite(x)) continue; r[n] = Math.round(Math.max(-1e6, Math.min(1e6, x)) * 1000) / 1000; k++; } return r; };
+    L.push({ t: now, by: a.id, m: String(b.m || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 24), o: sm(b.o), s: sm(b.s), x: sm(b.x) });
+    while (L.length > 40) L.shift();
+    await st.put(key, L); return J({ ok: 1 });
   }
   if (action === "rank") {
     // 端末が言うレベルは、サーバーに保存されたレベル（増えすぎ止めを通った数）までにする（12/27）
