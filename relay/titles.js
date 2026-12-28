@@ -1,3 +1,4 @@
+import { rkCount } from "./rackets.js";
 // キーは表示順や言語から独立。種類は画面の GP と共通、数は達成に必要な値。
 export const catalog = {};
 function group(g, entries) {
@@ -277,7 +278,7 @@ async function checkFriends(tx,a,p) {
 function collect(a, costumes) {
   const p = init(a);
   best(p,"characters",1 + characters.slice(1).filter(k => a.chars?.includes(k)).length);
-  best(p,"rackets",new Set((a.gear?.rk || []).map(String).filter(k => /^([1-9]\d?|100)$/.test(k))).size);
+  best(p,"rackets",rkCount(a));   // サーバーで買った分＋保存で認めた分（rackets.js）
   best(p,"outfits",new Set(costumes).size);
   best(p,"flakes",a.xm26?.flakes);
   war(a);
@@ -291,7 +292,7 @@ export async function manage(st, id, authenticate, action, b, ctx) {
   return st.transaction(async tx => {
     const a = await tx.get("a:"+id);
     if (!authenticate(a) || a.ban) return { err:"auth" };
-    const old = JSON.stringify([a.tt,a.title,a.titleNew,a.titleShow,a.weekRank]);
+    const old = JSON.stringify([a.tt,a.title,a.titleNew,a.titleShow,a.weekRank,a.rkv]);
     const p = init(a);
     if (p.day !== today) {
       p.consecutive = p.day === today-1 ? p.consecutive+1 : 1;
@@ -329,7 +330,7 @@ export async function manage(st, id, authenticate, action, b, ctx) {
       if (action === "tseen") a.titleNew = (a.titleNew || []).filter(k => !keys.includes(k));
       else a.titleShow = keys;
     }
-    if (old !== JSON.stringify([a.tt,a.title,a.titleNew,a.titleShow,a.weekRank])) await tx.put("a:"+id,a);
+    if (old !== JSON.stringify([a.tt,a.title,a.titleNew,a.titleShow,a.weekRank,a.rkv])) await tx.put("a:"+id,a);
     const view = { titles:a.titles || [], title:a.title || "", titleKey:a.titleKey || "", show:a.titleShow || [], fresh:a.titleNew || [] };
     if (action === "ttl") {
       view.list = entries.map(([key,{g,metric,target}]) => ({
