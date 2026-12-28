@@ -68,8 +68,13 @@ test("置き場の大きさ：v2res に割合を出し、いっぱい近くで�
   assert.equal(st.M.get("a:" + o.id).p["ss-lang"], "en");   // 保存そのものは通る
   assert.equal([...st.M.keys()].filter(k => /^(hd|pw|pv|lg):/.test(k)).length, before);   // 控え・記録は増えない
   assert.ok(dbStateForTest(st).skip > 0);
+  // いっぱい近くでも、消したアカウントの記録と控えは片づける（Codex の指摘）
+  st.M.set("lg:" + o.id, { e: [] }); st.M.set("hd:" + o.id + ":2026-12-27", { t: 1 }); st.M.set("pw:" + o.id + ":0", { t: 1 }); st.M.set("dl:" + o.id + ":devA", { t: 1 });
+  assert.equal((await post("adel", { id: o.id, sec: o.sec })).j.ok, 1);
+  assert.equal([...st.M.keys()].filter(k => k.includes(o.id) && /^(lg|hd|pw|dl):/.test(k)).length, 0);
   // 下がれば元に戻る
   st.sql.databaseSize = Math.floor(DB_CAP * 0.6); dbStateForTest(st).t = 0;
   v = await post("v2res", {}); assert.equal(v.j.dbs, 0);
-  assert.equal((await post("bk", { id: o.id, sec: o.sec, p: { "ss-lang": "ja" } })).j.ok, 1);
+  const o2 = (await post("new", {})).j;
+  assert.equal((await post("bk", { id: o2.id, sec: o2.sec, p: { "ss-lang": "ja" } })).j.ok, 1);
 });
