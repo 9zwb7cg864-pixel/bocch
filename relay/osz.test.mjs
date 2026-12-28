@@ -73,3 +73,22 @@ test("osz sql:1 は値を読まずに SQL で数える・osweep pw は3日より
   const d = await post("osweep", { code, kind: "pw", before: now - 3 * 86400 });
   assert.equal(d.j.del, 5); assert.equal([...M.keys()].filter(k => k.startsWith("pw:")).length, 5);
 });
+test("osweep rh は rht: の時刻だけを見て、3日より前の預けた履歴を rh: と rht: の両方消す（12/28）", async () => {
+  const M = new Map(), c = v => v === undefined ? undefined : structuredClone(v);
+  let reads = 0;
+  const list = async (o = {}) => { const ks = [...M.keys()].sort().filter(k => (!o.prefix || k.startsWith(o.prefix)) && (!o.start || k >= o.start) && (!o.end || k < o.end)).slice(0, o.limit || 1e9); for (const k of ks) if (k.startsWith("rh:")) reads++; return new Map(ks.map(k => [k, c(M.get(k))])); };
+  const st = { get: async k => { if (k.startsWith("rh:")) reads++; return c(M.get(k)); }, put: async (k, v) => M.set(k, c(v)), delete: async k => { for (const x of [].concat(k)) M.delete(x); }, list, transaction: async f => f(st) };
+  const code = "testcode", obj = { ctx: { storage: st }, env: { OWNER_HASH: await digest("ss-owner:" + code) } }, now = Date.UTC(2026, 11, 28, 14) / 1000;
+  const post = async (a, b) => { const r = await ssAcct(obj, new Request("https://x/ss-v1-acct/" + a, { method: "POST", body: JSON.stringify(b) }), {}, a, now); return { s: r.status, j: await r.json() }; };
+  for (let i = 0; i < 700; i++) { const id = "u" + String(i).padStart(4, "0"), t = now - (i % 2 ? 10 : 1) * 86400; M.set("rht:" + id, t); M.set("rh:" + id, { t, d: "QUJD", n: 5 }); }
+  M.set("a:u0001", { id: "u0001" });
+  assert.equal((await post("osweep", { code, kind: "rh", before: now - 86400 })).s, 400);   // 3日以内は消さない
+  const d = await post("osweep", { code, kind: "rh", before: now - 3 * 86400, dry: 1 });
+  assert.equal(d.j.del, 700); assert.equal([...M.keys()].filter(k => k.startsWith("rh:")).length, 700);   // dry：数えるだけ（rh: と rht: で2つずつ）
+  let start = "", n = 0;
+  do { const r = await post("osweep", { code, kind: "rh", before: now - 3 * 86400, start }); assert.equal(r.s, 200); start = r.j.next; n++; } while (start && n < 20);
+  assert.equal([...M.keys()].filter(k => k.startsWith("rh:")).length, 350);
+  assert.equal([...M.keys()].filter(k => k.startsWith("rht:")).length, 350);
+  for (const k of M.keys()) if (k.startsWith("rht:")) assert.ok(M.get(k) > now - 3 * 86400);
+  assert.ok(M.has("a:u0001")); assert.equal(reads, 0);   // 大きい履歴は読まない
+});
