@@ -1,4 +1,5 @@
 import { reportReadKey, recentReports, monitorKey } from "./report_read.mjs";
+import * as Bn from "./banners.js";
 import { tournament, tournamentAlarm } from "./tournament.js";
 import * as Week from "./weekrank.js";
 import { matchPattern, won } from "./referee.js";
@@ -975,14 +976,15 @@ function season(a, now) {
 const OMAIL_TI = "データが前の状態に戻る不具合について";
 const OMAIL_BO = "いつもSausage Smashで遊んでいただき、ありがとうございます。\n\n複数の端末（スマホとパソコンなど）で同じアカウントを使っているとき、古い端末のデータで新しいデータが上書きされ、コインや装備が前の状態に戻ってしまう不具合がありました。ご迷惑をおかけして申し訳ありません。\n\n【直したこと】\n・古い端末のデータで上書きされないように修正しました\n・「Googleでログイン」を追加しました。「引き継ぎ・連携」から押すだけで、どの端末でも同じデータで遊べます\n\nデータが戻ってしまった方は、公式DiscordかInstagramのDMで、フレンド番号を教えてください。元のデータに戻します。";
 // 調整の投票（5つまとめて賛成・反対）。締め切り：2026-12-31 23:59（日本時間）
-// ---- サーバーから出す帯（お知らせ・リンク・投票）。ゲームやアプリを更新しなくても、ここを書き換えるだけでホームの帯が変わる（2026-12-15〜）----
+// ---- サーバーから出す帯（お知らせ・リンク・投票）。ゲームやアプリを更新しなくても、ホームの帯が変わる（2026-12-15〜）----
+// 12/27〜：ふだんの足し引きは banners.js（保存するデータ。サーバーの入れ替えなし・持ち主の合言葉で bnset / bndel / bnlist）。ここ（BNS・BNT）は最初からある分だけ
 // 1件の形：{ id, t0, t1（秒。この間だけ出る）, c:[上の色,下の色], t:帯の大きい文字, s:帯の小さい文字, h:窓の見出し, b:[窓の本文の行…],
 //           u:リンク先, ul:リンクのボタンの文字, p:{ max:1人が選べる数, show:途中の票数を見せるなら1, o:[[鍵,名前,説明], …] }（p があれば投票） }
 // 投票の票は bnc:<id> に鍵ごとの数、アカウントの a.bn[<id>] に自分が選んだ鍵。締め切りまで変えられる。id は英数字で、使い回さない。
 export const BNS = [
-  { id: "up1224", t0: Date.UTC(2026, 11, 24, 0, 0) / 1000, t1: Date.UTC(2026, 11, 31, 14, 59) / 1000, c: ["#3ddc84", "#1f9e8f"],   // 〜12/31 23:59（日本時間）：1.0.8 のお知らせ
-    t: "大会ができました！", s: "1.0.8の新しいこと", h: "1.0.8 アップデートのお知らせ",
-    b: ["大会ができました。レベル5から自分で開けます。参加は無料です（賞品はありません）。", "ランキングの画面を新しくしました。称号を集めて、プロフィールに付けられます。", "ビルドを保存して、切り替えられるようにしました。", "サーブが、狙った所に同じように落ちるようになりました（狙いすぎるとアウトになります）。", "奥からのスマッシュがアウトになりやすい件と、真横のはじきで左右が逆になる件を直しました。", "アプリの方は、App Storeで1.0.8に更新してください。"] },
+  { id: "ny1227", t0: Date.UTC(2026, 11, 27, 0, 0) / 1000, t1: Date.UTC(2027, 0, 14, 15, 0) / 1000, c: ["#e0453a", "#a3182b"],   // 〜1/14 23:59（日本時間。おみくじと同じ終わり）：お正月おみくじと 1.0.9 のお知らせ
+    t: "お正月おみくじ開催中！", s: "1.0.9の新しいこと", h: "1.0.9 アップデートのお知らせ",
+    b: ["お正月おみくじが始まりました（1月14日まで）。1日1回、無料で引けます。", "大吉と大大吉では、お正月だけの衣装が出ます（全部で4着）。", "ランダム対戦で小判がもらえます。屋台で、おみくじの札や限定ラケット「初日の出」と交換できます。", "友だち招待ができました。はじめて遊ぶ友だちが招待コードを入れて、ランダム対戦を5試合遊ぶと、2人ともギアガチャ10連券がもらえます。", "ほぼ真横にはじくと、指と反対の向きに飛ぶ不具合を直しました。", "アプリの方は、App Storeで1.0.9に更新してください。"] },
   { id: "nc1223", t0: Date.UTC(2026, 11, 22, 15, 0) / 1000, t1: Date.UTC(2026, 11, 30, 14, 59) / 1000, c: ["#ff8a3d", "#d9352b"],   // 〜12/30 23:59（日本時間）：新キャラ投票の結果
     t: "新キャラが決定！", s: "投票の結果を発表", h: "新キャラは「ホットドッグ」に決定！",
     b: ["決勝投票の結果（217人が投票）", "1位　ホットドッグ　93票", "2位　ウインニャー　71票", "3位　たこさんウィンナー　53票", "投票してくださったみなさん、ありがとうございました。ホットドッグは、これから制作します。登場をお楽しみに！"] },
@@ -998,13 +1000,13 @@ export const BNS = [
 // 帯の訳：id → 言語 → [帯の大きい文字, 小さい文字, 窓の見出し, 本文の行, リンクのボタン]。帯を足す・変える時は、ここも6言語そろえる（12/24）。
 // 言語は端末から届く Accept-Language で決める（ゲームと同じ分け方。更新していないアプリにも効く）。訳が無ければ日本語のまま
 export const BNT = {
-  up1224: {
-    "en": ["Tournaments are here!", "What's new in 1.0.8", "Update 1.0.8", ["Tournaments are here. Open your own from level 5. Entry is free (there are no prizes).", "The ranking screen has been redesigned. Collect titles and show one on your profile.", "You can now save your builds and switch between them.", "Serves now land where you aim every time (aim too far and it goes out).", "Fixed back-court smashes often going long, and left and right flipping on sideways flicks.", "On the app, please update to 1.0.8 on the App Store."]],
-    "id": ["Turnamen telah hadir!", "Yang baru di 1.0.8", "Pembaruan 1.0.8", ["Turnamen telah hadir. Buka turnamenmu sendiri mulai level 5. Gratis ikut (tanpa hadiah).", "Layar peringkat diperbarui. Kumpulkan gelar dan pasang di profilmu.", "Kini kamu bisa menyimpan build dan menggantinya.", "Servis kini selalu jatuh di tempat yang kamu bidik (terlalu jauh akan keluar).", "Memperbaiki smes dari belakang yang sering keluar, dan arah kiri-kanan yang terbalik saat flick menyamping.", "Pengguna aplikasi, perbarui ke 1.0.8 di App Store."]],
-    "ko": ["대회가 생겼어요!", "1.0.8의 새로운 점", "1.0.8 업데이트 안내", ["대회가 생겼어요. 레벨 5부터 직접 열 수 있습니다. 참가는 무료입니다(상품은 없습니다).", "랭킹 화면을 새로 바꿨습니다. 칭호를 모아 프로필에 달 수 있습니다.", "빌드를 저장하고 바꿔 쓸 수 있습니다.", "서브가 노린 곳에 항상 똑같이 떨어집니다(너무 멀리 노리면 아웃).", "뒤에서 친 스매시가 자주 아웃되던 문제와, 옆으로 튕길 때 좌우가 바뀌던 문제를 고쳤습니다.", "앱을 쓰시는 분은 App Store에서 1.0.8로 업데이트해 주세요."]],
-    "th": ["มีทัวร์นาเมนต์แล้ว!", "มีอะไรใหม่ใน 1.0.8", "อัปเดต 1.0.8", ["มีทัวร์นาเมนต์แล้ว เปิดเองได้ตั้งแต่เลเวล 5 เข้าร่วมฟรี (ไม่มีของรางวัล)", "ปรับหน้าจออันดับใหม่ สะสมฉายาแล้วติดที่โปรไฟล์ได้", "บันทึกบิลด์และสลับใช้ได้แล้ว", "ลูกเสิร์ฟตกตรงจุดที่เล็งเหมือนกันทุกครั้ง (เล็งไกลไปจะออก)", "แก้ปัญหาตบจากแดนหลังแล้วออกบ่อย และซ้ายขวาสลับกันเมื่อปัดไปด้านข้าง", "ผู้ใช้แอป โปรดอัปเดตเป็น 1.0.8 ใน App Store"]],
-    "vi": ["Đã có giải đấu!", "Có gì mới ở 1.0.8", "Cập nhật 1.0.8", ["Đã có giải đấu. Từ cấp 5 bạn có thể tự mở giải. Tham gia miễn phí (không có giải thưởng).", "Màn hình xếp hạng được làm mới. Sưu tập danh hiệu và gắn lên hồ sơ.", "Giờ bạn có thể lưu build và chuyển đổi.", "Giao cầu luôn rơi đúng chỗ bạn nhắm (nhắm quá xa sẽ ra ngoài).", "Đã sửa lỗi đập cầu từ cuối sân hay ra ngoài, và lỗi đảo trái phải khi vuốt ngang.", "Nếu dùng ứng dụng, hãy cập nhật lên 1.0.8 trên App Store."]],
-    "zh-TW": ["比賽功能登場！", "1.0.8 的新內容", "1.0.8 更新通知", ["比賽功能登場。等級5起可以自己開辦比賽，免費參加（沒有獎品）。", "排行榜畫面全新改版。可收集稱號並顯示在個人檔案上。", "可以儲存配裝並隨時切換。", "發球會穩定落在瞄準的位置（瞄得太遠會出界）。", "修正後場殺球容易出界，以及往正側面滑動時左右相反的問題。", "使用App的玩家，請在App Store更新到1.0.8。"]] },
+  ny1227: {
+    "en": ["New Year Fortune is on!", "What's new in 1.0.9", "Update 1.0.9", ["New Year Fortune is here (until January 14). One free draw a day.", "Great Luck and Supreme Luck give New Year outfits (4 in total).", "Earn koban in random matches and trade them at the stall for Tickets (1 draw) or the limited racket \"First Sunrise\".", "Friend invites are here. When a new player enters your invite code and plays 5 random matches, you both get a Gear Gacha 10× ticket.", "Fixed almost sideways flicks sending the shot the opposite way from your finger.", "On the app, please update to 1.0.9 on the App Store."]],
+    "id": ["Ramalan Tahun Baru dimulai!", "Yang baru di 1.0.9", "Pembaruan 1.0.9", ["Ramalan Tahun Baru telah hadir (sampai 14 Januari). Gratis satu kali setiap hari.", "Mujur Besar dan Mujur Agung memberi kostum khusus Tahun Baru (total 4).", "Dapatkan koban di laga acak, lalu tukar di kedai dengan tiket (1 tarikan) atau raket terbatas \"Mentari Pertama\".", "Undang teman sudah hadir. Jika pemain baru memasukkan kode undanganmu dan bermain 5 laga acak, kalian berdua dapat tiket Gacha Gear 10×.", "Memperbaiki flick hampir menyamping yang membuat bola pergi berlawanan arah dengan jari.", "Pengguna aplikasi, perbarui ke 1.0.9 di App Store."]],
+    "ko": ["새해 운세 뽑기 진행 중!", "1.0.9의 새로운 점", "1.0.9 업데이트 안내", ["새해 운세 뽑기가 시작됐습니다(1월 14일까지). 하루에 한 번 무료로 뽑을 수 있습니다.", "대길과 대대길에서는 새해 한정 의상이 나옵니다(총 4벌).", "랜덤 대전에서 금화를 받을 수 있습니다. 노점에서 부적(1회 뽑기)이나 한정 라켓 「새해 첫 해돋이」와 교환할 수 있습니다.", "친구 초대가 생겼습니다. 처음 하는 친구가 초대 코드를 넣고 랜덤 대전을 5경기 하면, 두 사람 모두 기어 가챠 10연속 티켓을 받습니다.", "거의 옆으로 튕기면 손가락과 반대 방향으로 날아가던 문제를 고쳤습니다.", "앱을 쓰시는 분은 App Store에서 1.0.9로 업데이트해 주세요."]],
+    "th": ["เซียมซีปีใหม่มาแล้ว!", "มีอะไรใหม่ใน 1.0.9", "อัปเดต 1.0.9", ["เซียมซีปีใหม่เริ่มแล้ว (ถึง 14 มกราคม) จับฟรีวันละ 1 ครั้ง", "มหาโชคและมหาโชคสูงสุดจะได้ชุดพิเศษปีใหม่ (ทั้งหมด 4 ชุด)", "รับโคบังจากแมตช์สุ่ม แล้วนำไปแลกตั๋ว (สุ่ม 1 ครั้ง) หรือไม้แบดลิมิเต็ด \"ตะวันแรกแห่งปี\" ที่ร้านแผงได้", "ชวนเพื่อนได้แล้ว เมื่อเพื่อนที่เพิ่งเริ่มเล่นใส่โค้ดเชิญและเล่นแมตช์สุ่ม 5 แมตช์ ทั้งสองคนจะได้ตั๋วกาชาเกียร์ 10 ครั้ง", "แก้ปัญหาปัดเกือบเป็นแนวนอนแล้วลูกไปทิศตรงข้ามกับนิ้ว", "ผู้ใช้แอป โปรดอัปเดตเป็น 1.0.9 ใน App Store"]],
+    "vi": ["Quẻ bói Năm mới!", "Có gì mới ở 1.0.9", "Cập nhật 1.0.9", ["Quẻ bói Năm mới đã bắt đầu (đến ngày 14/1). Mỗi ngày rút miễn phí 1 lần.", "Đại Cát và Đại Đại Cát cho trang phục riêng của năm mới (tổng cộng 4 bộ).", "Nhận koban trong trận ngẫu nhiên, rồi đổi lấy thẻ (1 lượt rút) hoặc vợt giới hạn \"Bình minh đầu năm\" tại gian hàng.", "Đã có mời bạn bè. Khi người chơi mới nhập mã mời của bạn và chơi 5 trận ngẫu nhiên, cả hai đều nhận vé Gacha Trang bị 10 lần.", "Đã sửa lỗi vuốt gần như ngang khiến cầu bay ngược hướng ngón tay.", "Nếu dùng ứng dụng, hãy cập nhật lên 1.0.9 trên App Store."]],
+    "zh-TW": ["新年神籤活動中！", "1.0.9 的新內容", "1.0.9 更新通知", ["新年神籤開始了（到1月14日）。每天可以免費抽1次。", "抽到大吉和大大吉會獲得新年限定服裝（共4套）。", "隨機對戰可以獲得小判，在攤位兌換籤牌（抽1次）或限定球拍「元旦日出」。", "新增邀請好友。第一次玩的好友輸入邀請碼並完成5場隨機對戰後，兩人都能獲得裝備轉蛋10連抽券。", "修正了幾乎水平滑動時，球會飛往手指反方向的問題。", "使用App的玩家，請在App Store更新到1.0.9。"]] },
   nc1223: {
     "en": ["New character decided!", "Vote results", "The new character is Hot Dog!", ["Final vote results (217 votes)", "1st: Hot Dog - 93 votes", "2nd: Winnyaa (cat wiener) - 71 votes", "3rd: Octopus Wiener - 53 votes", "Thank you to everyone who voted. We will now start making Hot Dog. Look forward to it!"]],
     "id": ["Karakter baru terpilih!", "Hasil voting", "Karakter barunya adalah Hot Dog!", ["Hasil voting final (217 suara)", "1. Hot Dog - 93 suara", "2. Winnyaa (sosis kucing) - 71 suara", "3. Sosis Gurita - 53 suara", "Terima kasih untuk semua yang memilih. Hot Dog akan segera dibuat. Nantikan ya!"]],
@@ -1028,9 +1030,9 @@ export const BNT = {
     "zh-TW": ["官方Instagram", "追蹤我們", "Sausage Smash 官方Instagram", ["發布新角色與活動消息，並介紹頂尖玩家。", "排行榜前10名的玩家，寄來比賽影片就有機會被介紹！"], "開啟Instagram"] }
 };
 export const bnLang = al => { const n = String(al || "ja").trim().toLowerCase(); return !n || n.startsWith("ja") || n.startsWith("*") ? "ja" : n.startsWith("id") || n.startsWith("in") ? "id" : n.startsWith("zh") ? "zh-TW" : n.startsWith("ko") ? "ko" : n.startsWith("th") ? "th" : n.startsWith("vi") ? "vi" : "en"; };
-export const bnTr = (L, lang) => lang === "ja" ? L : L.map(x => { const v = BNT[x.id] && BNT[x.id][lang]; return v ? { ...x, t: v[0], s: v[1], h: v[2], b: v[3], ul: x.ul ? v[4] || x.ul : x.ul } : x; });
+export const bnTr = (L, lang) => lang === "ja" ? L : L.map(x => { const v = Bn.trOf(x.id, lang) || (BNT[x.id] && BNT[x.id][lang]); return v ? { ...x, t: v[0], s: v[1], h: v[2], b: v[3], ul: x.ul ? v[4] || x.ul : x.ul } : x; });
 const CL_FIX_MSG = "クラン名が利用の決まりに合わなかったため、運営が仮の名前に変えました。リーダーの方は、設定から新しい名前を付けてください。";
-const bnAct = now => BNS.filter(x => x && x.id && now >= (x.t0 | 0) && now < (x.t1 | 0));
+const bnAct = now => Bn.merge(BNS).filter(x => x && x.id && now >= (x.t0 | 0) && now < (x.t1 | 0));
 const bnView = (a, now) => bnAct(now).map(x => ({ id: x.id, e: x.t1 | 0, c: x.c || null, t: x.t || "", s: x.s || "", h: x.h || x.t || "", b: x.b || [], u: x.u || "", ul: x.ul || "",
   p: x.p ? { max: x.p.max | 0 || 1, show: x.p.show ? 1 : 0, o: x.p.o || [] } : null, my: x.p ? ((a.bn && a.bn[x.id]) || []) : null }));
 const VT_START = Date.UTC(2026, 11, 11, 8, 40) / 1000, VT_END = Date.UTC(2026, 11, 12, 14, 30) / 1000;   // 2026-12-12 賛成が9割をこえて結果がはっきりしたので、12月31日を待たずに締め切った
@@ -1081,7 +1083,7 @@ async function apSub(cred) {
 const pgOf = (r, id) => r && r.l === id && (r.d | 0) > 0 && r.loss === 0 && !r.p && !r.g ? 1 : 0;   // loss が無い記録（12/20-ref までの本番で決まった試合）は保護ではない
 function lqAdd(o, m, now) { if (!o || !m) return; const q = (Array.isArray(o.lq) ? o.lq : []).filter(x => x && x.m && now - x.t < 30 * 86400 && x.m !== m); q.push({ m, t: now }); o.lq = q.slice(-20); }
 // 停止（BAN）：データを書きかえた人に「もう一度やったら停止」と伝えた上で、またやった時に持ち主が oban で付ける（12/16 ひろとさん）。ゲームは今のところ何も出さない（保存などがエラーになるだけ）
-const BAN_NO = new Set(["lunchStart", "lunchPlay", "lunchEnd", "lunchOpen", "save", "rstart", "rate", "rff", "daily", "mission", "rank", "tvc", "mclaim", "bpc", "srack", "gacha", "cosga", "nyga", "nybuy", "xclaim", "xshare", "ivset", "ivclaim"]);
+const BAN_NO = new Set(["lunchStart", "lunchPlay", "lunchEnd", "lunchOpen", "link", "save", "rstart", "rate", "rff", "daily", "mission", "rank", "tvc", "mclaim", "bpc", "srack", "gacha", "cosga", "nyga", "nybuy", "xclaim", "xshare", "ivset", "ivclaim"]);
 // 利用権 (pass) と請求の有無 (passSubs) は別。利用期限を過ぎても未払いの再試行や更新通知の遅れがある。
 const ended = p => p.st === "canceled" || p.st === "incomplete_expired";
 const mayBill = p => !ended(p) && !(p.cancel === true && ["active", "trialing"].includes(p.st));
@@ -1948,9 +1950,11 @@ async function ssAcct0(obj, req, h, action, now, pre = null) {   // pre：ssAcct
     else v.prot = protectionLeft(a, protectFrom, t);
     v.st = stCan(a) && (app || (SS_LINKS.st480 && !NO_SELL.includes(cc))) ? 1 : 0;   // 初心者パックを見せてよいか
     if (app && !b?.xmUi) Xmas.notice(v);
+    if (a.ban) v.ban = { t: a.ban.t | 0, m: a.ban.msg || "" };   // 停止のお知らせ（規約の第7条）。why は運営の控えなので本人には出さない。出すのは msg だけ（12/27）
     return v;
   };
   const st = obj.ctx.storage, env = obj.env;
+  if (req.method !== "GET" && !action.startsWith("tn")) await Bn.load(st, now);   // 保存してある帯（60秒に1回だけ読む）。帯を返さない処理（大会・見張り）では読まない
   // オンラインの人・申請の受け取りの覚え：入れ物ごとに持つ（同じクラスの入れ物はメモリの置き場を共有することがあり、ss-v1-acct と ss-v1-fr で混ざらないように。12/18）
   // PRES：フレンドID → [最後の見張りの時刻, 状態]／FQH：申請が届いてまだ読んでいない人／FQC：この入れ物が起きてから一度読んだ人／PRS：写しを最後に送った時刻
   const { PRES, FQH, FQC, PRS } = obj.ssFr || (obj.ssFr = { PRES: new Map(), FQH: new Set(), FQC: new Set(), PRS: { t: 0 } });
@@ -2383,9 +2387,9 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   }
   if (action === "ofind" || action === "ocode" || action === "oadj" || action === "olv" || action === "odfl" || action === "ogd" || action === "oban" || action === "ogear" || action === "obk" || action === "olg" || action === "obps" || action === "opaid" || action === "odqfix" || action === "rpl" || action === "rpimg" || action === "rpst" || action === "svyl") {   // 持ち主：アカウントを名前で探す／そのアカウントの引き継ぎコードを作る（本人確認はDMで持ち主がする）
     const denied = await ownerError(b.code); if (denied) return denied;
-    if (action === "oban") {   // 持ち主：アカウントを停止する { id, on: 1, why } ／ 解く { id, on: 0 }。停止の時はランキングからも外す
+    if (action === "oban") {   // 持ち主：アカウントを停止する { id, on: 1, why（運営の控え）, msg（本人に見せる理由。無ければ決まった文） } ／ 解く { id, on: 0 }。停止の時はランキングからも外す
       const t = await st.get("a:" + String(b.id || "")); if (!t) return J({ err: "none" }, 404);
-      if (b.on) { t.ban = { t: now, why: String(b.why || "").slice(0, 60) }; { const lb = await lbGet(st, "lb:" + seaN(now)); if (lb[t.id]) { delete lb[t.id]; lbDirty(st); await lbFlush(st); } }   /* 停止は次の試合で直らないので、すぐ書く */ { const lk = "lbd:" + seaN(now), lb = await st.get(lk); if (lb && lb[t.id]) { delete lb[t.id]; await st.put(lk, lb); } } }
+      if (b.on) { t.ban = { t: now, why: String(b.why || "").slice(0, 60), msg: String(b.msg || "").replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, 120) }; { const lb = await lbGet(st, "lb:" + seaN(now)); if (lb[t.id]) { delete lb[t.id]; lbDirty(st); await lbFlush(st); } }   /* 停止は次の試合で直らないので、すぐ書く */ { const lk = "lbd:" + seaN(now), lb = await st.get(lk); if (lb && lb[t.id]) { delete lb[t.id]; await st.put(lk, lb); } } }
       else delete t.ban;
       t.adj = [...(t.adj || []), { t: now, ban: b.on ? 1 : 0, why: String(b.why || "").slice(0, 60) }].slice(-30); await st.put("a:" + t.id, t);
       return J({ ok: 1, id: t.id, nm: t.nm || "", ban: t.ban || null });
@@ -2820,6 +2824,11 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       more = m.size === 500 ? 1 : 0; if (!more) break;
     }
     return J({ n, c: hit.length, hit: hit.slice(0, 300), next: more ? start : "" });
+  }
+  if (action === "bnlist" || action === "bnset" || action === "bndel") {   // 持ち主：ホームの帯の一覧・足す（同じ id なら入れ替え）・下げる。サーバーの入れ替えなしですぐ変わる（12/27）
+    const denied = await ownerError(b.code); if (denied) return denied;
+    const r = action === "bnset" ? await Bn.set(st, b.bn, BNS, now) : action === "bndel" ? await Bn.del(st, b.id, BNS, now) : { ok: 1 };
+    return r.err ? J(r, 400) : J({ ...r, now, all: Bn.table(BNS, now) });
   }
   if (action === "msend" || action === "mlist" || action === "mdel" || action === "mtr") {
     const denied = await ownerError(b.code); if (denied) return denied;
