@@ -340,7 +340,7 @@ const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = awai
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
 const DELA_KEEP = 30 * 86400;
 const delaRest = a => { const { sh, shs, outh, code, p, glog, log, req, adj, gem, gp, gy, bpu, bpc, gear, cos, chars, cht, gtk, gtk10, ctk10, cgp, spent, titles, srGot, xg, ...r } = a || {}; return r; };   // 控え dela: の rest（12/22）   // 消したアカウントの持ち物の控え（dela:）を残す日数（12/22）
-const SRV_VER = "12/28-tm2";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/28-rh1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -2702,10 +2702,10 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     // 試合の記録（rd:/rf:/rm:/dqx:）は、同じ試合を二重に数えないための唯一の記録なので消さない（Codex の指摘、12/25）
     const denied = await ownerError(b.code); if (denied) return denied;
     // pw:（保存の控え5世代）は、中の t が before（3日より前まで）より前の物だけ（12/25 夜、容量がまた満杯に近づいたため）
-    const KIND = { hd: "hd:", tnLog: "tnLog:", pw: "pw:" }, pfx = KIND[String(b.kind || "")];
+    const KIND = { hd: "hd:", tnLog: "tnLog:", pw: "pw:", rh: "rht:" }, pfx = KIND[String(b.kind || "")];
     if (!pfx) return J({ err: "kind" }, 400);
     const day = String(b.day || "").replace(/[^0-9-]/g, "").slice(0, 10), before = +b.before || 0, dry = !!b.dry;
-    if (pfx === "hd:" ? !/^\d{4}-\d{2}-\d{2}$/.test(day) || day > jstDay(now - 3 * 86400) : !(before > 0 && before <= now - (pfx === "pw:" ? 3 : 7) * 86400)) return J({ err: "range" }, 400);   // 最近の分（hd は3日、ほかは7日）は消さない
+    if (pfx === "hd:" ? !/^\d{4}-\d{2}-\d{2}$/.test(day) || day > jstDay(now - 3 * 86400) : !(before > 0 && before <= now - (pfx === "pw:" || pfx === "rht:" ? 3 : 7) * 86400)) return J({ err: "range" }, 400);   // 最近の分（hd は3日、ほかは7日）は消さない
     const t1 = Date.now(); let start = typeof b.start === "string" && b.start.startsWith(pfx) ? b.start.slice(0, 200) : "", next = "", seen = 0, del = 0, bytes = 0;
     while (Date.now() - t1 < 2000) {
       const m = await st.list({ prefix: pfx, ...(start && { start }), limit: 300 }), gone = [];
@@ -2713,9 +2713,11 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       for (const [k, v] of m) {
         if (k === start) continue;
         last = k; seen++;
-        const old = pfx === "hd:" ? k.slice(k.lastIndexOf(":") + 1) < day : v && typeof v === "object" && (v.t | 0) > 0 && (v.t | 0) < before;
+        // rh（12/28 容量の上限）：預けたバトル履歴 rh:<id> は大きい（最大125万字）ので値を読まず、時刻だけの rht:<id> を見て、3日より前の物を rh: と rht: の両方消す
+        const old = pfx === "hd:" ? k.slice(k.lastIndexOf(":") + 1) < day : pfx === "rht:" ? (+v || 0) > 0 && (+v || 0) < before : v && typeof v === "object" && (v.t | 0) > 0 && (v.t | 0) < before;
         if (!old) continue;
-        gone.push(k); try { bytes += k.length + JSON.stringify(v ?? null).length; } catch (e) {}
+        gone.push(k); if (pfx === "rht:") gone.push("rh:" + k.slice(4));
+        try { bytes += k.length + JSON.stringify(v ?? null).length; } catch (e) {}
       }
       del += gone.length;
       if (!dry) for (let i = 0; i < gone.length; i += 128) await st.delete(gone.slice(i, i + 128));
