@@ -159,6 +159,12 @@ function partner(p, id) {
   best(p,"partner",row[1]);
 }
 
+// 連勝（ランク戦）の数。match() は負けた側の連勝を 0 にするので、呼び出し側は match() の前にこれで控えておき、
+// レートが減らなかった負け（ランク保護・リードしていた側の守り・どちらが切ったか分からない時の守り）と決まったら keepStreak() で戻す（2026-12-28）。
+// 前は守った負けでも連勝が 0 に戻り、「レートは減っていないのに連勝が途切れた」になっていた
+export function streak(a) { return a?.tt?.run; }
+export function keepStreak(a, run) { if (!a?.tt) return; if (run === undefined) delete a.tt.run; else a.tt.run = run; }
+
 // 呼び出し側で試合の決着と同じ取引に入れる。未確定の報告では呼ばない。
 export function match(accounts, W, L, now, { ranked = false, friend = false, reports = {}, gap, profile }) {
   const sides = [...W, ...L];

@@ -4172,6 +4172,7 @@ await dropReq(a.clq, t.id);
       const acc = {};
       for (const i of [...x.A, ...x.B]) { const o = i === a.id ? a : await st.get("a:" + i); if (o) { if (o !== a) season(o, now); acc[i] = o; } }
       const tr = T => T.reduce((t, i) => t + ((acc[i] && acc[i].drt) || RT0), 0) / T.length;
+      const run0 = titles && !x.test && !x.xmInvalid ? Object.fromEntries(L.map(i => [i, Titles.streak(acc[i])])) : null;   // 負けた側の連勝の控え（守った負けなら下で戻す）
       if (titles && !x.test && !x.xmInvalid) {
         if (Titles.match(acc,W,L,now,{ ranked:!x.cs, reports:!x.one && now-x.t >= 10 ? x.ts : undefined, gap:tr(L)-tr(W), profile:lgProf })) x.ttDone = now;
       }
@@ -4185,6 +4186,7 @@ await dropReq(a.clq, t.id);
         if (await leadGuard(st, day, rk, L, W, route)) { x.g = 1; x.p = L; }   // 点数でリードしていた側が負けにされた：負けた側のレートも負け数も動かさない
         for (const i of W) await doublesRating(st, x, acc[i], d, now, protectFrom);
         for (const i of L) { if (x.g) { x.d[i] = 0; continue; } await doublesRating(st, x, acc[i], -d, now, protectFrom); }
+        if (run0) for (const i of L) if (acc[i] && (x.g || (x.pg && x.pg[i]))) Titles.keepStreak(acc[i], run0[i]);   // レートが減らない負けは、連勝も途切れさせない（12/28）
         if (ranking) await Week.match(st, x, acc, W, L, !x.one, rankClock(now,x.test ? null : env));
         for (const o of Object.values(acc)) { lb[o.id] = [o.drt ?? RT0, o.nm || "", o.ch || "", o.drw | 0, o.drl | 0]; await st.put("a:" + o.id, o); }
         const ks = Object.keys(lb); if (ks.length > 1600) { ks.sort((p, q) => lb[q][0] - lb[p][0]).slice(1500).forEach(k => delete lb[k]); }
@@ -4619,6 +4621,7 @@ await dropReq(a.clq, t.id);
     const o = await st.get("a:" + oid);
     if (!o) return J({ err: "no op" }, 404);
     season(o, now);
+    const run0 = titles && !r.test ? { v: Titles.streak(lid === a.id ? a : o) } : null;   // 負けた側の連勝の控え（守った負けなら下で戻す）
     if (titles && !r.test) Titles.match({[a.id]:a,[oid]:o},[wid],[lid],now,{
       ranked:!r.cs, profile:lgProf, gap:wid === a.id ? o.rt-a.rt : a.rt-o.rt
     });
@@ -4644,6 +4647,7 @@ await dropReq(a.clq, t.id);
       const pn = L_.dcp && L_.dcp.d === day ? L_.dcp.n | 0 : 0;
       if (pn >= 2) { prot = 0; await ffc("protect_over"); } else { L_.dcp = { d: day, n: pn + 1 }; await ffc("protect"); }
     }
+    if (run0 && (prot || pgd)) Titles.keepStreak(L_, run0.v);   // レートが減らない負けは、連勝も途切れさせない（12/28）
     const d = Math.max(1, Math.round(RK * (1 - 1 / (1 + Math.pow(10, (rl - rw) / 400)))));
     W_.rt = rw + d; peak(W_); if (!prot) { L_.rt = pgd ? rl : Math.max(0, rl - d); L_.rl = (L_.rl | 0) + 1; if (!pgd && ((r.q && r.q[lid]) || (hb[lid] && hb[lid].q))) lqAdd(L_, m, now); } W_.rw = (W_.rw | 0) + 1;   // ランク保護で守った負けは、あとでランクも減らさない。   // lqAdd：負けた側が結果の画面を見ないまま閉じていた時に、あとでランクを引くための控え
     await cwWin(st, W_, now);
@@ -4741,7 +4745,9 @@ await dropReq(a.clq, t.id);
     const pk = "rw:" + day + ":" + (win ? a.id + ">" + op : op + ">" + a.id), pn = (await st.get(pk)) | 0;   // 同じ人が同じ相手に勝った回数（勝ったり負けたりの連戦は何回でも動く）
     let d = 0, loss = 0;
     const result = { t: now, cs, both: !!both, w: win ? a.id : op, l: win ? op : a.id, d: 0, loss: 0 };
+    let run0 = null;   // 負けた側の連勝の控え（守った負けなら下で戻す）
     if (titles && !start?.test && !r.test && r.reported && typeof b.win === "boolean") {
+      run0 = { v: Titles.streak(win ? o : a) };
       Titles.match({[a.id]:a,[op]:o},[result.w],[result.l],now,{
         ranked:!cs, profile:lgProf, gap:win ? o.rt-a.rt : a.rt-o.rt,
         reports:confirmed ? { [op]:r.ts, [a.id]:Titles.stats(b.ts) } : {}
@@ -4753,6 +4759,7 @@ await dropReq(a.clq, t.id);
       useProtection(W_, "s", started, protectFrom);
       if (await leadGuard(st, day, m, [L_.id], [W_.id], route, start)) result.g = 1;   // 点数でリードしていた側が負けにされた：負けた側は動かさない（ランク保護の枠も使わない）
       else { loss = useProtection(L_, "s", started, protectFrom) ? 0 : -d; L_.rt = Math.max(0, rl + loss); L_.rl = (L_.rl | 0) + 1; }
+      if (run0 && (result.g || loss === 0)) Titles.keepStreak(L_, run0.v);   // レートが減らない負けは、連勝も途切れさせない（12/28）
       W_.rt = rw + d; peak(W_); W_.rw = (W_.rw | 0) + 1;
       await cwWin(st, W_, now);
       if (ranking) await Week.match(st, result, [a, o], [W_.id], [L_.id], route === "rate" || route === "rate_single_lose", rankClock(now,start?.test || r.test ? null : env));
@@ -4914,6 +4921,7 @@ export async function refSettle(st, m, s, verdict, env, now = Math.floor(Date.no
     const tr = T => T.reduce((v, i) => v + (acc[i][rt] ?? RT0), 0) / T.length;
     const d = valid ? Math.max(1, Math.round(RK * (1 - 1 / (1 + 10 ** ((tr(host ? [L[0]] : L) - tr(W)) / 400))))) : 0;
     const ttScore = valid && titlesOn(env) && !room.test && !x.test && !unresolved;
+    const run0 = ttScore ? Object.fromEntries(L.map(id => [id, Titles.streak(acc[id])])) : null;   // 負けた側の連勝の控え（守った負けなら下で戻す）
     if (ttScore) {
       Titles.match(acc,W,host ? [L[0]] : L,now,{ ranked:!room.cs, profile:lgProf, gap:tr(L)-tr(W) });
       if (finish) for (const id of W) Titles.result(acc[id],s[win],s[1-win],false);
@@ -4926,6 +4934,7 @@ export async function refSettle(st, m, s, verdict, env, now = Math.floor(Date.no
         const n = a.dcp?.d === day ? a.dcp.n : 0;
         if (n < 2) { a.dcp = { d: day, n: n + 1 }; protect = true; }
       }
+      if (run0 && protect && !winner && a && Object.hasOwn(run0, id)) Titles.keepStreak(a, run0[id]);   // レートが減らない負けは、連勝も途切れさせない（12/28）
       if (!protect) {
         a[rt] = Math.max(0, before + (winner ? d : -d));
         const k = winner ? rw : rl;
