@@ -35,6 +35,7 @@ import { checkPass, digest } from "./security.js";
 // since は all / 90s / 15m / 3h / UNIX秒。
 import { DurableObject } from "cloudflare:workers";
 import * as Ref from "./referee.js";
+import { rhStoreFetch } from "./rhstore.js";
 import { refJoin, refSettle, ssAcct, ssTournamentAlarm, isAppRequest, SS_PLINK, SS_SEA_PL, SEA_CC, isoNote, MAIL_OWNH, ssTurn } from "./ss_acct.js";
 
 const KEEP_SEC = 12 * 3600;     // 保存期間
@@ -101,6 +102,7 @@ export default {
     if (topic === "ss-v1-acct" && parts[1] === "ping") return new Response('{"ok":1}', { headers: { ...cors(req), "Content-Type": "application/json", "Cache-Control": "no-store" } });
     // 中継（TURN）の一時パスも入れ物まで送らずにここで返す（12/25）。アカウントの入れ物が落ちていた間に起動したゲームは、パスを受け取れず中継なしのままだった
     if (topic === "ss-v1-acct" && parts[1] === "turn") return new Response(JSON.stringify(await ssTurn(env, Math.floor(Date.now() / 1000))), { headers: { ...cors(req), "Content-Type": "application/json", "Cache-Control": "no-store" } });
+    if (topic === "ss-v1-rh") return new Response(null, { status: 404 });   // バトル履歴の置き場（12/28）はアカウントの入れ物からだけ呼ぶ
     if (topic === "ss-v1-ref") {
       if (!Ref.matchPattern.test(parts[1])) return new Response(null, { status: 400 });
       return env.TOPIC.get(env.TOPIC.idFromName("ss-v1-ref:" + parts[1])).fetch(req);
@@ -301,6 +303,7 @@ export class Topic extends DurableObject {
     const h = cors(req);
     // 同じメモリの置き場で動く入れ物ごとの処理の数（ss-v1-acct の止まりの手がかり。中身は数だけ。12/18）
     if (topic === "ss-v1-ref") return Ref.upgrade(this.ctx, req, action);
+    if (topic === "ss-v1-rh") return rhStoreFetch(this.ctx.storage, req, action, now);
     isoNote(topic === "ss-v1-acct" && req.headers.get("X-Fr") === "1" ? "ss-v1-fr" : (/^[a-z]+-v1-[a-z]+/.exec(topic || "") || ["x:" + String(topic || "").slice(0, 6)])[0]);
 
     if (topic === "ss-v1-peer") {

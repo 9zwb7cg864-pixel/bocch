@@ -1,3 +1,4 @@
+import { rhStorePut, rhStoreGet, rhStoreDel, rhStoreSize } from "./rhstore.js";
 import { reportReadKey, recentReports, monitorKey } from "./report_read.mjs";
 import * as Bn from "./banners.js";
 import { tournament, tournamentAlarm } from "./tournament.js";
@@ -340,7 +341,7 @@ const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = awai
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
 const DELA_KEEP = 30 * 86400;
 const delaRest = a => { const { sh, shs, outh, code, p, glog, log, req, adj, gem, gp, gy, bpu, bpc, gear, cos, chars, cht, gtk, gtk10, ctk10, cgp, spent, titles, srGot, xg, ...r } = a || {}; return r; };   // 控え dela: の rest（12/22）   // 消したアカウントの持ち物の控え（dela:）を残す日数（12/22）
-const SRV_VER = "12/28-tm2";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/28-db1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -1507,6 +1508,7 @@ function lgDiff(action, b, B, A_) {   // B＝前、A_＝後。変わった所だ
   return any ? e : null;
 }
 async function lgNote(st, id, action, b, B, now) {
+  if (dbFull(st)) return;   // 置き場がいっぱい近い時は、記録と控えを書かない（12/28）
   const A_ = await st.get("a:" + id);
   if (!A_) { if (action === "adel") { await st.delete("lg:" + id); for (const pf of ["hd:" + id + ":", "pw:" + id + ":", "dl:" + id + ":"]) { const m = await st.list({ prefix: pf, limit: 50 }); for (const k of m.keys()) await st.delete(k); } } return; }   // 本人が消したアカウントは、記録と控えも消す
   const e = lgDiff(action, b, B, A_); if (!e) return;
@@ -1801,6 +1803,22 @@ const HV_ACTS = new Set(["rhget", "rhput"]), HV_MAX = 2, HV_BYTES = 6000000, HV 
 const GATE_MAX = 1e9, GATE_Q = 3000, GATE = { run: 0, q: [] }, GATE_FREE = new Set(["v2res", "orl", "osz", "sus", "rate", "rate2", "dqff", "rff"]);   // 結果の送り（rate など）は相手の結果を最大4秒待つので、列で順番を取らない（待つ間に席をふさがない）
 export const gateForTest = () => GATE;
 export const hvForTest = () => HV;
+// ---- 置き場の大きさの見張りと安全弁（12/28）----
+// 12/25・12/28 に、置き場が入れ物1つの上限（10GiB）に届いて書き込みが失敗し、入れ物が作り直され続けて全員が落ちた。
+// 30秒に1回だけ大きさを読み（sql.databaseSize。中身は読まない）、v2res の db に割合を出す（見回りが 0.85 をこえたら知らせる）。
+// DB_STOP をこえたら、なくても遊べる書き込み（セーブの控え hd:/pw:/pv:・読み込む前の控え bk:・保存の記録 lg:）を止めて、
+// アカウント・セーブ・試合の結果の書き込みのための空きを残す。片づけも速める。下がれば自動で元に戻る。
+export const DB_CAP = 10737418240, DB_WARN = 0.85, DB_STOP = 0.97, DB_EVERY = 30000;
+const DBW = new WeakMap();
+export const dbStateForTest = st => DBW.get(st);
+function dbTick(st) {
+  let w = DBW.get(st); if (!w) { w = { t: 0, size: null, f: 0, full: 0, skip: 0 }; DBW.set(st, w); }
+  const t = Date.now(); if (t - w.t < DB_EVERY) return w;
+  w.t = t;
+  try { const z = st.sql ? st.sql.databaseSize : null; if (typeof z === "number" && z >= 0) { w.size = z; w.f = z / DB_CAP; w.full = w.f >= DB_STOP ? 1 : 0; } } catch (e) {}
+  return w;
+}
+const dbFull = st => { const w = DBW.get(st); if (w && w.full) { w.skip++; return true; } return false; };
 // ---- 自動の片づけ（12/25 ひろとさん「消して自動掃除も入れる」）----
 // 置き場が入れ物1つの上限（10GiB）に届いて止まったため、古い控え・記録を、ふだんの処理の合間に少しずつ消す。
 // 消す物：セーブの控え hd:（日付が3日より前）・pw:（中の t が3日より前）、試合の記録 rd:/rf:/rm:/dqx: と大会の記録 tnLog:・使った引き継ぎコードの印 cu:（時刻が30日より前）。
@@ -1846,10 +1864,11 @@ async function prStep(st, now) {
   if (got < K.n || !last) { PR.cur = ""; PR.ki = (PR.ki + 1) % PR_KINDS.length; if (!PR.ki) PR.rounds++; }   // この種類は最後まで見た→次の種類へ
   else PR.cur = last;
   const dt = Date.now() - t1; PR.ms += dt; if (dt > PR.maxMs) PR.maxMs = dt;
-  PR.next = Date.now() + (dt > PR_SLOW ? PR_REST : PR_GAP);
+  PR.next = Date.now() + (dt > PR_SLOW ? PR_REST : (DBW.get(st) || {}).full ? 250 : PR_GAP);   // 置き場がいっぱい近い時は速める（12/28）
 }
 export async function ssAcct(obj, req, h, action, now) {
   const M = monOf(obj), t0 = Date.now(), me = ++M.RUNN; let ok = 0, err = "";
+  try { dbTick(obj.ctx.storage); } catch (e) {}
   try {   // 止まりの合計（GT.S）：時計がまだ止まりを数えていなくても（止まりの後、時計より先に問い合わせが動いた時）ここで数える
     gtTick(t0);
   } catch (e) {}
@@ -2906,7 +2925,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     let pr = null; try { pr = t.p && t.p["ss-prof"] ? JSON.parse(t.p["ss-prof"]) : null; } catch (e) {}
     return J({ id: t.id, nm: t.nm || (pr && pr.name) || "", lv: (pr && pr.lv) | 0, rt: t.rt || RT0, gem: t.gem | 0, pt: t.pt | 0 });   // 12/15：レートの付いていないアカウントは、me と同じ最初の値で返す（0 で返すと、移す先の新しい端末（1000）の方が進んでいると見て「向きが逆になっていませんか？」が出ていた）
   }
-  if (action === "v2res") { const c = (await st.get("v2c")) || { a: 0, b: 0 }; return J({ a: c.a, b: c.b, end: V2_END, done: now > V2_END ? 1 : 0, sv: SRV_VER }); }
+  if (action === "v2res") { const c = (await st.get("v2c")) || { a: 0, b: 0 }, w = DBW.get(st); return J({ a: c.a, b: c.b, end: V2_END, done: now > V2_END ? 1 : 0, sv: SRV_VER, ...(w && w.size != null && { db: Math.round(w.f * 1000) / 1000, dbw: w.f >= DB_WARN ? 1 : 0, dbs: w.full ? 1 : 0 }) }); }   // db：置き場の大きさの割合（12/28、見回りが見る）
   if (action === "vtres") { const c = (await st.get("vtc")) || { y: 0, n: 0 }; return J({ y: c.y, n: c.n, end: VT_END, done: now > VT_END ? 1 : 0 }); }
   if (action === "gx") { const cred = await gCode(b.code, b.ver); return cred ? J({ cred }) : J({ err: "gbad" }, 401); }   // アプリの Google ログイン：合図を証明に換えて返す（つなぐのは gauth）
   if (action === "glogin") {
@@ -3211,6 +3230,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       if (a.g) await tx.delete("g:" + a.g);   // Google とのひもづけも消す
       if (a.ap) await tx.delete("ap:" + a.ap);   // Apple とのひもづけも消す
       for (const k of ["bk:", "pv:", "svy:", "rh:", "rht:", "lunch:", "lunchPlay:", "a:"]) await tx.delete(k + a.id);
+      try { obj.ctx.waitUntil?.(rhStoreDel(obj.env, a.id).catch(() => {})); } catch (e) {}   // 新しい置き場のバトル履歴も消す（12/28）
       return J({ ok: 1 });
     });
   }
@@ -3507,7 +3527,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
         let mc = null; try { mc = mcFix(a, p3, p, base, now); } catch (e) { mc = null; }   // ミッションの受け取りをサーバーが覚える・二度目の受け取りの分を引く（12/20）
         Xmas.reconcileCoins(a, p3, p, base);
         let cut = null; try { cut = await gdApply(st, a, p3, now); } catch (e) { await gdFail(st, a, now); return J({ err: "bad" }, 400); }   // ありえない増え方を止める（12/16）。確かめの途中で止まった時は、確かめていない中身を保存しない（12/19。前はそのまま保存していた）
-        if (a.p && a.pd !== dv) await st.put("pv:" + a.id, { p: a.p, pt: a.pt, pd: a.pd || "", t: now });   // 別の端末の保存と合わせる時は、1つ前を残す（戻せるように）
+        if (a.p && a.pd !== dv && !dbFull(st)) await st.put("pv:" + a.id, { p: a.p, pt: a.pt, pd: a.pd || "", t: now });   // 別の端末の保存と合わせる時は、1つ前を残す（戻せるように）
         try { const pr = JSON.parse(p3["ss-prof"] || "{}"), fid = String(pr.fid || ""); if (/^\d{8}$/.test(fid) && a.fidx !== fid) { await fxPut(st, fid, a.id, now); a.fidx = fid; } } catch (e) {}
         a.p = p3; a.pt = now; a.pd = dv; const reply = await saveAccount(); if (reply) return reply;
         if (isNew) {   // top：この端末が送った中で、いちばん進んだ中身。ただしサーバーの中身（p3）に入りきっている物だけ（持ち主が減らした後の、増えたままの端末の中身は入れない）
@@ -3526,7 +3546,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     // 画面を閉じた瞬間の保存（古い版は bpt を送らない）が、別の端末の新しい保存を古いデータで上書きしていた：bpt なしで別の端末からの上書きは断る
     if (!bpt && a.pt && a.pd && a.pd !== dv && !b.force) return J({ err: "stale", pt: a.pt }, 409);
     // 別の端末のデータで上書きする時は、1つ前を残す（戻せるように）
-    if (a.p && a.pd !== dv) await st.put("pv:" + a.id, { p: a.p, pt: a.pt, pd: a.pd || "", t: now });
+    if (a.p && a.pd !== dv && !dbFull(st)) await st.put("pv:" + a.id, { p: a.p, pt: a.pt, pd: a.pd || "", t: now });
     try { const pr = JSON.parse(p["ss-prof"] || "{}"), fid = String(pr.fid || ""); if (/^\d{8}$/.test(fid) && a.fidx !== fid) { await fxPut(st, fid, a.id, now); a.fidx = fid; } } catch (e) {}   // フレンドIDからプロフィールを開けるように
     if (a.p?.["ss-prof"] && !p["ss-prof"]) p["ss-prof"] = a.p["ss-prof"];
     let mg = { p, older: 0 }; try { mg = ssMerge(a.p, p); if (JSON.stringify(mg.p).length > 32000) mg = { p, older: 0 }; } catch (e) { mg = { p, older: 0 }; }   // 根絶の第1段階：古い保存でも進みは減らさない
@@ -3590,6 +3610,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   }
   if (action === "bk") {   // ほかの端末のデータを読み込む前に、手元のデータを控えとして残す（あとで戻せるように）
     const p = saveFields(b.p); if (!p || !Object.keys(p).length || JSON.stringify(p).length > 32000) return J({ err: "bad" }, 400);
+    if (dbFull(st)) return J({ err: "busy" }, 503);   // 置き場がいっぱい近い（12/28）
     await st.put("bk:" + a.id, { p, t: now, dv: String(b.dv || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 16), why: String(b.why || "").slice(0, 20) }); return J({ ok: 1 });
   }
   // ---- バトル履歴の引き継ぎ：移す元の端末が、手元の履歴（最近50試合・gzipしてbase64）を預ける。同じアカウントのほかの端末が受け取って足す。30日で消える ----
@@ -3597,7 +3618,9 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const d = String(b.d || ""); if (!d || d.length > 1250000 || !/^[A-Za-z0-9+/=]+$/.test(d)) return J({ err: "bad" }, 400);
     const t0 = (await st.get("rht:" + a.id)) || 0; if (now - t0 < 20) return J({ err: "wait" }, 429);
     const dv = String(b.dv || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 16);
-    await st.put("rh:" + a.id, { t: now, d, n: Math.max(0, Math.min(60, b.n | 0)), dv }); await st.put("rht:" + a.id, now);
+    // 12/28：中身は ss-v1-acct の外（ss-v1-rh:N、rhstore.js）に置く。ここには時刻 rht: だけ。前の置き場の分は消す（空きが戻る）
+    try { await rhStorePut(obj.env, a.id, { t: now, d, n: Math.max(0, Math.min(60, b.n | 0)), dv }); } catch (e) { return J({ err: "busy" }, 503); }
+    await st.put("rht:" + a.id, now); await st.delete("rh:" + a.id);
     return J({ ok: 1, t: now });
   }
   // 途中で抜けて負けになった試合の控えを受け取る（{} → 全部返して消す）／その試合はもう端末でランクを引いた（{m} → その1件を消す）
@@ -3608,7 +3631,9 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     return J({ ok: 1, q: q.map(x => x.m) });
   }
   if (action === "rhget") {
-    const r = await st.get("rh:" + a.id); if (!r) return J({ none: 1 });
+    let n = null; try { n = await rhStoreGet(obj.env, a.id); } catch (e) { return J({ err: "busy" }, 503); }
+    if (n.res) return new Response(n.res.body, { headers: { ...h, "Content-Type": "application/json" } });   // 中身はここで解かずに流す
+    const r = await st.get("rh:" + a.id); if (!r) return J({ none: 1 });   // 前の置き場（12/28 より前に預けた分）
     if (now - r.t > 30 * 86400) { await st.delete("rh:" + a.id); await st.delete("rht:" + a.id); return J({ none: 1 }); }
     return J({ t: r.t, d: r.d, n: r.n, dv: r.dv });
   }
