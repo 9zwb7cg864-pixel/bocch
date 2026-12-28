@@ -17,7 +17,7 @@ function fixture() {
 }
 
 
-test("mst：相手の番号に残り、同じ人の続けての送り直しは数えない・40件まで・形の違う値は捨てる", async () => {
+test("mst：相手の番号に残り、同じ人の続けての送り直しは数えない・20件まで・形の違う値は捨てる", async () => {
   const f = fixture(); const A = (await f.post("new", {})).j, B = (await f.post("new", {})).j;
   const r = await f.post("mst", { id: A.id, sec: A.sec, op: B.id, m: "abc12345", o: { n: 20, avm: 0.41, mvm: "x", "bad key": 3, pf: 0.9 }, s: { n: 18 }, x: { v: 1 } });
   assert.equal(r.j.ok, 1);
@@ -26,7 +26,7 @@ test("mst：相手の番号に残り、同じ人の続けての送り直しは�
   assert.equal((await f.post("mst", { id: A.id, sec: A.sec, op: B.id, o: { n: 1 } })).j.ok, 0);
   assert.equal((await f.post("mst", { id: A.id, sec: A.sec, op: A.id, o: { n: 1 } })).s, 400);
   for (let i = 0; i < 45; i++) { const C = (await f.post("new", {})).j; await f.post("mst", { id: C.id, sec: C.sec, op: B.id, o: { n: i } }); }
-  assert.equal(f.rows.get("ob:" + B.id).length, 40);
+  assert.equal(f.rows.get("ob:" + B.id).length, 20);
 });
 
 test("omst：合言葉なしでは見られない・あれば平均と一覧", async () => {
