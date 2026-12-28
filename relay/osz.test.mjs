@@ -92,3 +92,16 @@ test("osweep rh は rht: の時刻だけを見て、3日より前の預けた履
   for (const k of M.keys()) if (k.startsWith("rht:")) assert.ok(M.get(k) > now - 3 * 86400);
   assert.ok(M.has("a:u0001")); assert.equal(reads, 0);   // 大きい履歴は読まない
 });
+test("osweep の one・lim：1歩ずつ小さく消せる（12/28）", async () => {
+  const M = new Map(), c = v => v === undefined ? undefined : structuredClone(v);
+  const list = async (o = {}) => { const ks = [...M.keys()].sort().filter(k => (!o.prefix || k.startsWith(o.prefix)) && (!o.start || k >= o.start)).slice(0, o.limit || 1e9); return new Map(ks.map(k => [k, c(M.get(k))])); };
+  const st = { get: async k => c(M.get(k)), put: async (k, v) => M.set(k, c(v)), delete: async k => { for (const x of [].concat(k)) M.delete(x); }, list, transaction: async f => f(st) };
+  const code = "testcode", obj = { ctx: { storage: st }, env: { OWNER_HASH: await digest("ss-owner:" + code) } }, now = Date.UTC(2026, 11, 28, 14) / 1000;
+  const post = async (a, b) => { const r = await ssAcct(obj, new Request("https://x/ss-v1-acct/" + a, { method: "POST", body: JSON.stringify(b) }), {}, a, now); return { s: r.status, j: await r.json() }; };
+  for (let i = 0; i < 95; i++) { const id = "u" + String(i).padStart(3, "0"); M.set("rht:" + id, now - 5 * 86400); M.set("rh:" + id, { d: "x" }); }
+  const r1 = await post("osweep", { code, kind: "rh", before: now - 3 * 86400, one: 1, lim: 20 });
+  assert.equal(r1.j.seen, 20); assert.equal(r1.j.del, 40); assert.ok(r1.j.next);
+  let start = r1.j.next, n = 1;
+  while (start && n < 30) { const r = await post("osweep", { code, kind: "rh", before: now - 3 * 86400, one: 1, lim: 20, start }); start = r.j.next; n++; }
+  assert.equal([...M.keys()].length, 0); assert.ok(n >= 5 && n <= 7);
+});
