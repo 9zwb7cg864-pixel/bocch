@@ -219,3 +219,25 @@ test("再送でカジュアルの勝ちや技を加算しない。技の報告�
   assert.equal(users[0].read().tt.best,undefined);
   assert.equal(users[0].read().tt.jump,undefined);
 });
+
+test("レートが減らない負け（どちらが切ったか分からない時の守り）では連勝を0にしない。ふつうの負けは0にする（12/28）", async t => {
+  const f = fixture(t), a = await f.user(), b = await f.user();
+  const play = async (s, stopB) => {
+    const m = code();
+    f.rows.set("rf:" + m, { a: a.id, op: b.id, b: b.id, t: f.now() - 30, started: f.now() - 30, cs: false });
+    await a.api("rhb", { m, s, sv: 0, q: 1 }); await b.api("rhb", { m, s: [s[1], s[0]], sv: 1, q: 1 });
+    a.read().tt.run = 4; b.read().tt.run = 6;
+    if (stopB) { for (let i = 0; i < 3; i++) { f.tick(7); await a.api("rhb", { m, s, sv: 0, q: 1 }); } return a.api("rff", { m }); }
+    assert.ok((await a.api("rff", { m })).wait);
+    f.tick(17); await a.api("rhb", { m, s, sv: 0, q: 1 }); await b.api("rhb", { m, s: [s[1], s[0]], sv: 1, q: 1 });
+    return a.api("rff", { m });
+  };
+  const r1 = await play([3, 5], false);   // 両方とも合図が届いている：点数が下の a の負け。ただしレートは守る
+  assert.equal(r1.win, 0); assert.equal(r1.prot, 1);
+  assert.equal(a.read().tt.run, 4);   // 守った負けなので連勝はそのまま
+  assert.equal(b.read().tt.run, 7);
+  const r2 = await play([5, 3], true);   // b の合図が止まった：b のふつうの負け
+  assert.equal(r2.win, 1);
+  assert.equal(b.read().tt.run, 0);
+  assert.equal(a.read().tt.run, 5);
+});
