@@ -342,7 +342,7 @@ const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = awai
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
 const DELA_KEEP = 30 * 86400;
 const delaRest = a => { const { sh, shs, outh, code, p, glog, log, req, adj, gem, gp, gy, bpu, bpc, gear, cos, chars, cht, gtk, gtk10, ctk10, cgp, spent, titles, srGot, xg, ...r } = a || {}; return r; };   // 控え dela: の rest（12/22）   // 消したアカウントの持ち物の控え（dela:）を残す日数（12/22）
-const SRV_VER = "12/30-db5";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/30-db6";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -1802,6 +1802,29 @@ async function fxPut(st, fid, id, now) {
   }
   if (old !== id) await st.put("fx:" + fid, id);
 }
+// 12/29：停止の抜け道ふさぎ。停止したアカウントのフレンド番号（banf:番号）と Google／Apple の連携（banx:g:・banx:ap:）を覚え、
+// 同じ番号で保存した・同じ連携をつないだ別のアカウントにも同じ停止を付ける（停止の後にアカウントを消して、端末に残ったデータで作り直すと、停止の付かないアカウントになっていた）
+const banKeys = t => { const k = []; let fid = String(t.fidx || ""); if (!/^\d{8}$/.test(fid)) { try { fid = String((lgProf(t.p) || {}).fid || ""); } catch (e) {} }
+  if (/^\d{8}$/.test(fid)) k.push("banf:" + fid); if (t.g) k.push("banx:g:" + t.g); if (t.ap) k.push("banx:ap:" + t.ap); return k; };
+async function banMark(st, t, on, now) {
+  for (const k of banKeys(t)) { if (on) await st.put(k, { id: t.id, t: now, msg: (t.ban && t.ban.msg) || "" }); else { const v = await st.get(k); if (v && v.id === t.id) await st.delete(k); } }
+}
+async function banLb(st, id, now) {
+  { const lb = await lbGet(st, "lb:" + seaN(now)); if (lb[id]) { delete lb[id]; lbDirty(st); await lbFlush(st); } }
+  { const lk = "lbd:" + seaN(now), lb = await st.get(lk); if (lb && lb[id]) { delete lb[id]; await st.put(lk, lb); } }
+}
+async function banCarry(st, a, key, now) {   // key の印が別のアカウントの停止なら、a にも付ける。付けたら true
+  if (a.ban) return false;
+  const bf = await st.get(key); if (!bf || bf.id === a.id) return false;
+  a.ban = { t: now, why: (key + " ← " + bf.id).slice(0, 60), msg: String(bf.msg || "") };
+  a.adj = [...(a.adj || []), { t: now, ban: 1, why: key.slice(0, 60) }].slice(-30);
+  await banLb(st, a.id, now); return true;
+}
+async function fidLink(st, a, fid, now) {
+  if (!/^\d{8}$/.test(fid)) return;
+  if (a.fidx !== fid) { await fxPut(st, fid, a.id, now); a.fidx = fid; }
+  await banCarry(st, a, "banf:" + fid, now);
+}
 const HV_ACTS = new Set(["rhget", "rhput"]), HV_MAX = 2, HV_BYTES = 6000000, HV = { n: 0, shed: 0, bytes: 0 };
 const GATE_MAX = 1e9, GATE_Q = 3000, GATE = { run: 0, q: [] }, GATE_FREE = new Set(["v2res", "orl", "osz", "sus", "rate", "rate2", "dqff", "rff"]);   // 結果の送り（rate など）は相手の結果を最大4秒待つので、列で順番を取らない（待つ間に席をふさがない）
 export const gateForTest = () => GATE;
@@ -2410,6 +2433,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       const t = await st.get("a:" + String(b.id || "")); if (!t) return J({ err: "none" }, 404);
       if (b.on) { t.ban = { t: now, why: String(b.why || "").slice(0, 60), msg: String(b.msg || "").replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, 120) }; { const lb = await lbGet(st, "lb:" + seaN(now)); if (lb[t.id]) { delete lb[t.id]; lbDirty(st); await lbFlush(st); } }   /* 停止は次の試合で直らないので、すぐ書く */ { const lk = "lbd:" + seaN(now), lb = await st.get(lk); if (lb && lb[t.id]) { delete lb[t.id]; await st.put(lk, lb); } } }
       else delete t.ban;
+      await banMark(st, t, b.on, now);   // 12/29：番号・連携で作り直しても停止が付くように覚える／解いたら消す
       t.adj = [...(t.adj || []), { t: now, ban: b.on ? 1 : 0, why: String(b.why || "").slice(0, 60) }].slice(-30); await st.put("a:" + t.id, t);
       return J({ ok: 1, id: t.id, nm: t.nm || "", ban: t.ban || null });
     }
@@ -3174,7 +3198,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const result = await tournament(st, action, b, a, official, now, { ...tnDeps(env), minBv, valid: x => signedIn(x, hh) });
     return J(result, result.err ? 409 : 200);
   }
-  if (a.ban && BAN_NO.has(action)) return J({ err: "ban" }, 403);   // 停止したアカウント（持ち主の oban）：保存・ランダム対戦のレート・ごほうびの受け取り・ガチャを受け付けない（読み込み・購入・アカウント削除はできる）
+  if (a.ban && BAN_NO.has(action)) return J({ err: "ban" }, 403);   // 停止したアカウント（持ち主の oban）：保存・ランダム対戦のレート・ごほうびの受け取り・ガチャを受け付けない（読み込み・購入・アカウント削除はできる。削除の前に banMark で覚える）
   const put = async () => {
     await st.put("a:" + a.id, a);
     return J(view(a, now, CC));
@@ -3205,6 +3229,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     return J(result, result.err ? 409 : 200);
   }
   if (action === "adel" || action === "passcheck") {
+    if (action === "adel" && a.ban) { try { await banMark(st, a, 1, now); } catch (e) {} }   // 12/29：停止中でも消せる（規約・ストアの決まり）。消す前に番号・連携を覚えて、作り直しても停止が続くようにする
     const denied = () => J({ err: "pass", end: a.pass?.end | 0 }, 409);
     const pending = a.subsIndexed ? [] : await pendingSubs(env, a.id);
     if (!pending) return denied();
@@ -3473,9 +3498,9 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     if (!cur || cur === a.id || b.force) {
       if (cur && cur !== a.id) { const o = await st.get("a:" + cur); if (o && o[K] === sub) { delete o[K]; await st.put("a:" + o.id, o); } }
       if (a[K] && a[K] !== sub) await st.delete(K + ":" + a[K]);
-      await st.put(K + ":" + sub, a.id); a[K] = sub; await st.put("a:" + a.id, a); return J({ linked: 1, same: cur === a.id ? 1 : 0, ...view(a, now, CC) });
+      await st.put(K + ":" + sub, a.id); a[K] = sub; await banCarry(st, a, "banx:" + K + ":" + sub, now); await st.put("a:" + a.id, a); return J({ linked: 1, same: cur === a.id ? 1 : 0, ...view(a, now, CC) });
     }
-    const o = await st.get("a:" + cur); if (!o) { await st.put(K + ":" + sub, a.id); a[K] = sub; await st.put("a:" + a.id, a); return J({ linked: 1, ...view(a, now, CC) }); }
+    const o = await st.get("a:" + cur); if (!o) { await st.put(K + ":" + sub, a.id); a[K] = sub; await banCarry(st, a, "banx:" + K + ":" + sub, now); await st.put("a:" + a.id, a); return J({ linked: 1, ...view(a, now, CC) }); }
     o.shs = [...(o.shs || []), hash].slice(-120); await st.put("a:" + o.id, o);
     return J({ load: 1, id: o.id, sec, ...view(o, now, CC) });
   }
@@ -3484,7 +3509,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     if (!await reloadAccount()) return J({ err: "auth" }, 401);
     const cur = await st.get("g:" + sub); if (cur && cur !== a.id) return J({ err: "taken" }, 409);   // その Google アカウントは、ほかのデータにひもづいている
     if (a.g && a.g !== sub) await st.delete("g:" + a.g);
-    await st.put("g:" + sub, a.id); a.g = sub; await st.put("a:" + a.id, a); return J(view(a, now, CC));
+    await st.put("g:" + sub, a.id); a.g = sub; await banCarry(st, a, "banx:g:" + sub, now); await st.put("a:" + a.id, a); return J(view(a, now, CC));
   }
   // 試合ごとの保存済み印はアカウントと同じ取引で書く。別端末や再送で二重に加算しない。
   const rewardKey = typeof b.m === "string" && /^[a-zA-Z0-9]{8,24}$/.test(b.m) ? "matchSave:" + b.m + ":" + a.id : null;
@@ -3508,6 +3533,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
         for (const key of ["p", "pt", "pd", "fidx", "gd", "gdl", "mcl", "wcl", "rkv", "rkc", "rkf"]) {   // rkv・rkc・rkf：称号で数えるラケットの控え（12/28）
           if (key in a) current[key] = a[key];
         }
+        if (a.ban && !current.ban) { current.ban = a.ban; current.adj = a.adj; }   // 12/29：停止した人のフレンド番号で付いた停止（fidLink）
         await tx.put(accountKey, current);
         if (rewardKey) await tx.put(rewardKey, now);
       });
@@ -3544,7 +3570,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
         Xmas.reconcileCoins(a, p3, p, base);
         let cut = null; try { cut = await gdApply(st, a, p3, now); } catch (e) { await gdFail(st, a, now); return J({ err: "bad" }, 400); }   // ありえない増え方を止める（12/16）。確かめの途中で止まった時は、確かめていない中身を保存しない（12/19。前はそのまま保存していた）
         if (a.p && a.pd !== dv && !dbFull(st)) await st.put("pv:" + a.id, { p: a.p, pt: a.pt, pd: a.pd || "", t: now });   // 別の端末の保存と合わせる時は、1つ前を残す（戻せるように）
-        try { const pr = JSON.parse(p3["ss-prof"] || "{}"), fid = String(pr.fid || ""); if (/^\d{8}$/.test(fid) && a.fidx !== fid) { await fxPut(st, fid, a.id, now); a.fidx = fid; } } catch (e) {}
+        try { const pr = JSON.parse(p3["ss-prof"] || "{}"); await fidLink(st, a, String(pr.fid || ""), now); } catch (e) {}
         a.p = p3; a.pt = now; a.pd = dv; const reply = await saveAccount(); if (reply) return reply;
         if (isNew) {   // top：この端末が送った中で、いちばん進んだ中身。ただしサーバーの中身（p3）に入りきっている物だけ（持ち主が減らした後の、増えたままの端末の中身は入れない）
           let top = D && D.top && !pAhead(D.top, p3) ? D.top : null; if (!pAhead(p, p3) && (!top || pAhead(p, top))) top = p;
@@ -3563,7 +3589,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     if (!bpt && a.pt && a.pd && a.pd !== dv && !b.force) return J({ err: "stale", pt: a.pt }, 409);
     // 別の端末のデータで上書きする時は、1つ前を残す（戻せるように）
     if (a.p && a.pd !== dv && !dbFull(st)) await st.put("pv:" + a.id, { p: a.p, pt: a.pt, pd: a.pd || "", t: now });
-    try { const pr = JSON.parse(p["ss-prof"] || "{}"), fid = String(pr.fid || ""); if (/^\d{8}$/.test(fid) && a.fidx !== fid) { await fxPut(st, fid, a.id, now); a.fidx = fid; } } catch (e) {}   // フレンドIDからプロフィールを開けるように
+    try { const pr = JSON.parse(p["ss-prof"] || "{}"); await fidLink(st, a, String(pr.fid || ""), now); } catch (e) {}   // フレンドIDからプロフィールを開けるように
     if (a.p?.["ss-prof"] && !p["ss-prof"]) p["ss-prof"] = a.p["ss-prof"];
     let mg = { p, older: 0 }; try { mg = ssMerge(a.p, p); if (JSON.stringify(mg.p).length > 32000) mg = { p, older: 0 }; } catch (e) { mg = { p, older: 0 }; }   // 根絶の第1段階：古い保存でも進みは減らさない
     let cut = null; try { if (mg.p === p) mg = { p: Object.assign({}, p), older: mg.older }; try { mcFix(a, mg.p, p, null, now); } catch (e) {} Xmas.reconcileCoins(a, mg.p, p, null); cut = await gdApply(st, a, mg.p, now); } catch (e) { await gdFail(st, a, now); return J({ err: "bad" }, 400); }   // ありえない増え方を止める（12/16）。途中で止まった時は保存しない（12/19）
