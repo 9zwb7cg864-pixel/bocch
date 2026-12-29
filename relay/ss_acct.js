@@ -342,7 +342,7 @@ const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = awai
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
 const DELA_KEEP = 30 * 86400;
 const delaRest = a => { const { sh, shs, outh, code, p, glog, log, req, adj, gem, gp, gy, bpu, bpc, gear, cos, chars, cht, gtk, gtk10, ctk10, cgp, spent, titles, srGot, xg, ...r } = a || {}; return r; };   // 控え dela: の rest（12/22）   // 消したアカウントの持ち物の控え（dela:）を残す日数（12/22）
-const SRV_VER = "12/30-db8";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/30-db9";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -1299,7 +1299,7 @@ async function lunchResult(tx, id, b, now, mid, titles) {
   if (typeof m !== "string" || !/^[a-z0-9]{10,24}$/.test(m) || ![0, 1, 2, 3].includes(seat)) return { err: "match" };
   const key = "lunchMatch:" + m, x = await tx.get(key);
   if (x?.done) return !mid && x.awards?.[id] != null ? { added: x.awards[id] } : { err: "closed" };
-  if (!mid && x?.aw?.[id] != null) return { added: x.aw[id] };
+  if (!mid && x?.aw?.[id] != null && !(x.rated && !x.players?.[seat]?.end)) return { added: x.aw[id] };   // rated：レートの確定で箱だけ先に足した試合。自分の結果がまだなら受け取って称号を判定する
   const p = x?.players[seat];
   if (!p || p.id !== id || now - x.start > 3600 || !lunchScore(sc)) return { err: "match" };
   const hi = Math.max(...sc), lo = Math.min(...sc), live = hi < 15 && (hi < 11 || hi - lo <= 1);
@@ -1370,7 +1370,9 @@ async function lunchRated(st, m, id, now, wl, titles) {
       if (x?.done) return;
       if (x?.end && (x.mode === "rand" || x.mode === "dq")) { const r = await lunchAward(tx, m, x, id, now, titles); if (r && !r.err && !r.wait) return; }
       // 両方の結果がそろって決まったランダム対戦は、相手が古い版（箱の数え方を知らない）でも、ここで2人に加点する。
-      if (wl) await lunchAwardRated(tx, m, wl, now);
+      // 12/29：まだ届いていない lunchEnd があるうちは試合を閉じない（閉じると、後から届いた点数で決まる称号＝完封・1点差・大逆転・
+      // ラケットクラッシャーの判定が飛んでいた）。加点した印（aw）だけ残すので、箱は二重に足さない。
+      if (wl) await lunchAwardRated(tx, m, wl, now, 1, x && !x.done && x.players && (x.mode === "rand" || x.mode === "dq") ? x : null);
     });
   } catch {}   // 箱の記録で通常の対戦を止めない。端末の再確認でも同じ判定をする。
 }
@@ -1382,7 +1384,7 @@ async function forfeitRewards(st, m, winners, now, env) {
 }
 // wl は勝者を先に並べる（ふつうは [勝った人, 負けた人]。途中抜けは残った勝者だけ）。加点の決まりは lunchAward と同じ（勝ち2・負け1、10で1箱、1日5箱まで）。
 // もう加点した人（甘めに数えた分 aw）は二重に足さない
-async function lunchAwardRated(tx, m, wl, now, winCount = 1) {
+async function lunchAwardRated(tx, m, wl, now, winCount = 1, open = null) {   // open：閉じずに残す試合の記録（lunchRated から）
   const awards = { ...((await tx.get("lunchMatch:" + m))?.aw || {}) }, day = jstDay(now);
   for (let i = 0; i < wl.length; i++) {
     const uid = wl[i], a = uid && await tx.get("a:" + uid);
@@ -1395,6 +1397,7 @@ async function lunchAwardRated(tx, m, wl, now, winCount = 1) {
     if (l.points >= 10) { l.points -= 10; l.today++; l.earned++; }
     await tx.put(k, l);
   }
+  if (open) { await tx.put("lunchMatch:" + m, { ...open, aw: awards, rated: 1 }); return; }
   await tx.put("lunchMatch:" + m, { done: true, awards });
 }
 async function lunchAward(tx, m, x, id, now, titles) {
@@ -2614,8 +2617,10 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
         if (bpT * 150 > (cur.p | 0)) { cur.p = bpT * 150; pr.bp = cur; if (t.pd !== "srv" || t.pt !== now) await st.put("pv:" + t.id, { p: saveFields((await st.get("a:" + t.id)).p), pt: t.pt, pd: t.pd || "", t: now }); t.p = Object.assign({}, t.p || {}, { "ss-prof": JSON.stringify(pr) }); t.pt = now; t.pd = "srv"; out.bp = bpT; } }
       const rtD = Math.max(-500, Math.min(500, b.rt | 0));   // レートの足し引き（切断の判定まちがいの埋め合わせ）
       if (rtD) { season(t, now); out.rt0 = t.rt || RT0; t.rt = Math.max(0, out.rt0 + rtD); out.rt = t.rt; const lb = await lbGet(st, "lb:" + seaN(now)); lb[t.id] = [t.rt, t.nm || "", t.ch || "", t.rw | 0, t.rl | 0]; lbDirty(st); await lbFlush(st); }
-      const give = String(b.give || "").trim(), gv = [];   // 例 "rk:65 sh:18 hd:7 ch:frank cos:sausage_santa"（アイテムを渡す）
-      for (const w of give.split(/[\s,、]+/)) { const m = /^(rk|sh|gt|hd|ch|cos):([a-z0-9_]+)$/.exec(w); if (!m) continue;
+      const give = String(b.give || "").trim(), gv = [];   // 例 "rk:65 sh:18 hd:7 ch:frank cos:sausage_santa ttl:shutout"（アイテム・称号を渡す）
+      for (const w of give.split(/[\s,、]+/)) { const tm = /^ttl:([A-Za-z0-9]{2,20})$/.exec(w);   // ttl:shutout（12/29：取りこぼした称号を付け直す。新着にも出す）
+        if (tm) { if (Object.hasOwn(Titles.catalog, tm[1]) && !(t.titles || []).includes(tm[1])) { await grantTitle(st, t, tm[1]); gv.push(w); } continue; }
+        const m = /^(rk|sh|gt|hd|ch|cos):([a-z0-9_]+)$/.exec(w); if (!m) continue;
         if (m[1] === "cos") { if (!COS.includes(m[2])) continue; t.cos = t.cos || []; if (!t.cos.includes(m[2])) { t.cos.push(m[2]); gv.push(w); } continue; }
         if (m[1] === "ch") { t.chars = t.chars || []; if (!t.chars.includes(m[2])) { t.chars.push(m[2]); gv.push(w); } continue; }
         const n = +m[2]; if (!(n >= 0 && n < 500)) continue; t.gear = t.gear || {}; t.gear[m[1]] = t.gear[m[1]] || []; if (!t.gear[m[1]].includes(n)) { t.gear[m[1]].push(n); gv.push(w); } }
