@@ -1824,6 +1824,7 @@ async function fidLink(st, a, fid, now) {
   if (!/^\d{8}$/.test(fid)) return;
   if (a.fidx !== fid) { await fxPut(st, fid, a.id, now); a.fidx = fid; }
   await banCarry(st, a, "banf:" + fid, now);
+}
 // 12/29：動きの記録（ob:番号）から、怪しい数字の人を自動で一覧（obf）に入れる。処分はしない（持ち主が oobf で見て決める）。
 // 2試合以上たまった人の平均で見る。上位10人（12/29）の動き出し mvm は 0.24〜0.48 秒・PERFECT は 42〜66%、停止した Vex は 0.10 秒・99%
 const OBF = { k: 2, mvm: 0.17, mvn: 20, pf: 0.9, n: 30 };
