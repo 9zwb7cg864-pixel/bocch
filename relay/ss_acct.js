@@ -2496,7 +2496,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       return J({ n, sn, hit, next: more ? start : "" });
     }
     if (action === "ogd") return J({ list: ((await st.get("gdlog")) || []).slice().reverse() });   // 持ち主：保存の増えすぎを止めた記録（新しい順、最新200件）。見るだけ
-    if (action === "oiv") {   // 持ち主（12/29）：友だち招待の様子を1人分見る { id | fid | iv（招待コード） }。add を付けると招いた側に1人分を渡す { id, add: 招かれた人の id, why }
+    if (action === "oiv") {   // 持ち主（12/29）：友だち招待の様子を1人分見る { id | fid | iv（招待コード） }。add を付けると招いた側に1人分を渡す { id, add: 招かれた人の id, why }（記録で渡したことになっている友だちは again:1 が要る）
       let id = String(b.id || "").slice(0, 20);
       if (!id && /^\d{8}$/.test(String(b.fid || ""))) id = String((await st.get("fx:" + b.fid)) || "");
       if (!id && b.iv) id = String((await st.get("ivc:" + String(b.iv).toUpperCase().replace(/[^A-Z0-9]/g, ""))) || "");
@@ -2512,12 +2512,15 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
           const pk = "ivp:" + id, p = (await tx.get(pk)) || { ids: [] };
           if (p.ids.includes(from) || (t.ivr || []).includes(from)) return { j: { dup: 1, a: sum(t) } };
           if (await Invite.heal(tx, t)) await tx.put("a:" + id, t);   // 控えの分を先に戻してから上限を見る
+          const log = (await tx.get("ivlog")) || [], given = log.filter(x => x && x.a === from && x.by === id && x.to);
+          // 12/29 より前の受け取りは控えが無く、渡したまま残っているのか上書きで消えたのかをデータで見分けられない。記録で渡したことになっている時は、again:1（ひろとさんが戻すと決めた時）が無ければ断る
+          if (given.length && !b.again) return { s: 409, j: { err: "given", log: given, a: sum(t) } };
           if ((t.ivk | 0) >= Invite.MAX) return { s: 409, j: { err: "max", a: sum(t) } };
           const before = sum(t);
           Invite.credit(t, from); p.ids = [...p.ids, from];
           (t.adj = t.adj || []).push({ t: now, iv: from, why: String(b.why || "").slice(0, 60) }); t.adj = t.adj.slice(-30);
           await tx.put("a:" + id, t); await tx.put(pk, p);
-          const log = (await tx.get("ivlog")) || []; log.push({ t: now, a: from, by: id, to: 1, own: 1 }); await tx.put("ivlog", log.slice(-2000));
+          log.push({ t: now, a: from, by: id, to: 1, own: 1, ...(given.length ? { again: 1 } : {}) }); await tx.put("ivlog", log.slice(-2000));
           return { j: { ok: 1, before, after: sum(t) } };
         });
         return J(r.j, r.s || 200);

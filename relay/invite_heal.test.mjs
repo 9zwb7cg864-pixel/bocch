@@ -105,15 +105,17 @@ test("oiv add：受け取りずみの友だち1人分を招いた側に渡す。
   // 控えにある分は dup（招待の画面で戻る）
   assert.equal((await f.owner("oiv", { id: A.id, add: B.id })).dup, 1);
   await f.st.delete("ivp:" + A.id);   // 控えも無い形（12/29 より前の受け取り）
-  const r = await f.owner("oiv", { id: A.id, add: B.id, why: "test" });
+  const g = await f.owner("oiv", { id: A.id, add: B.id }, 409);   // 記録では渡したことになっている＝消えたかは分からないので、again が無ければ断る
+  assert.equal(g.err, "given"); assert.equal(g.log[0].to, 1);
+  const r = await f.owner("oiv", { id: A.id, add: B.id, why: "test", again: 1 });
   assert.deepEqual([r.ok, r.before.ivk, r.after.ivk, r.after.gtk10, r.after.ivu], [1, 0, 1, 1, 1]);
-  assert.equal((await f.owner("oiv", { id: A.id, add: B.id })).dup, 1);
+  assert.equal((await f.owner("oiv", { id: A.id, add: B.id, again: 1 })).dup, 1);
   assert.equal((await A.api("ivme", {})).iv.cnt, 1);   // 画面を開いても二重に渡さない
   assert.equal((await f.owner("oiv", { id: Z.id, add: B.id }, 409)).err, "notby");
   const C = await f.user(); await C.api("ivset", { code: (await A.api("ivme", {})).iv.code });
   assert.equal((await f.owner("oiv", { id: A.id, add: C.id }, 409)).err, "notgot");
   const L = await f.st.get("ivlog");
-  assert.equal(L.filter(x => x.own).length, 1);
+  assert.equal(L.filter(x => x.own && x.again).length, 1);
 });
 
 test("ivlog：招いた側に渡さなかった理由を残す（5人まで）", async () => {
@@ -148,4 +150,13 @@ test("oiv add は5人をこえて渡さない（force は無い）。何度画�
   for (let i = 0; i < 3; i++) await A.api("ivme", {});
   const a = await A.read();
   assert.deepEqual([a.ivk, a.gtk10, a.ivr.length], [5, 5, 5]);
+});
+
+test("oiv add：前の作りで渡して残っている友だち（控えなし・記録は to:1）は、again が無ければ二重に渡さない（Codex の指摘）", async () => {
+  const f = await fixture(), A = await f.user();
+  const B = await f.pair(A); await B.api("ivclaim", {});
+  const a0 = await A.read(); delete a0.ivr; await f.st.put("a:" + A.id, a0); await f.st.delete("ivp:" + A.id);   // 前の作りの形（ivk 1・券1）
+  assert.equal((await f.owner("oiv", { id: A.id, add: B.id }, 409)).err, "given");
+  const a = await A.read();
+  assert.deepEqual([a.ivk, a.gtk10], [1, 1]);
 });
