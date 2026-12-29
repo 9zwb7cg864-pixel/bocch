@@ -342,7 +342,7 @@ const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = awai
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
 const DELA_KEEP = 30 * 86400;
 const delaRest = a => { const { sh, shs, outh, code, p, glog, log, req, adj, gem, gp, gy, bpu, bpc, gear, cos, chars, cht, gtk, gtk10, ctk10, cgp, spent, titles, srGot, xg, ...r } = a || {}; return r; };   // 控え dela: の rest（12/22）   // 消したアカウントの持ち物の控え（dela:）を残す日数（12/22）
-const SRV_VER = "12/30-db7";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/30-db8";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -1824,6 +1824,20 @@ async function fidLink(st, a, fid, now) {
   if (!/^\d{8}$/.test(fid)) return;
   if (a.fidx !== fid) { await fxPut(st, fid, a.id, now); a.fidx = fid; }
   await banCarry(st, a, "banf:" + fid, now);
+// 12/29：動きの記録（ob:番号）から、怪しい数字の人を自動で一覧（obf）に入れる。処分はしない（持ち主が oobf で見て決める）。
+// 2試合以上たまった人の平均で見る。上位10人（12/29）の動き出し mvm は 0.24〜0.48 秒・PERFECT は 42〜66%、停止した Vex は 0.10 秒・99%
+const OBF = { k: 2, mvm: 0.17, mvn: 20, pf: 0.9, n: 30 };
+async function obsFlag(st, id, L, now) {
+  if (L.length < OBF.k) return;
+  const av = k => { let s = 0, c = 0; for (const e of L) { const x = e && e.o && e.o[k]; if (Number.isFinite(x)) { s += x; c++; } } return c ? s / c : null; };
+  const mvm = av("mvm"), mvn = av("mvn"), pf = av("pf"), n = av("n"), why = [];
+  if (mvm != null && mvn >= OBF.mvn && mvm < OBF.mvm) why.push("mv");
+  if (pf != null && n >= OBF.n && pf >= OBF.pf) why.push("pf");
+  const F = (await st.get("obf")) || {};
+  if (!why.length) { if (F[id]) { delete F[id]; await st.put("obf", F); } return; }
+  F[id] = { t: now, k: L.length, why, mvm: Math.round(mvm * 1000) / 1000, pf: pf == null ? null : Math.round(pf * 1000) / 1000 };
+  const ks = Object.keys(F); if (ks.length > 300) for (const k of ks.sort((x, y) => F[x].t - F[y].t).slice(0, ks.length - 300)) delete F[k];
+  await st.put("obf", F);
 }
 const HV_ACTS = new Set(["rhget", "rhput"]), HV_MAX = 2, HV_BYTES = 6000000, HV = { n: 0, shed: 0, bytes: 0 };
 const GATE_MAX = 1e9, GATE_Q = 3000, GATE = { run: 0, q: [] }, GATE_FREE = new Set(["v2res", "orl", "osz", "sus", "rate", "rate2", "dqff", "rff"]);   // 結果の送り（rate など）は相手の結果を最大4秒待つので、列で順番を取らない（待つ間に席をふさがない）
@@ -1992,11 +2006,13 @@ async function ssAcct0(obj, req, h, action, now, pre = null) {   // pre：ssAcct
     else v.prot = protectionLeft(a, protectFrom, t);
     v.st = stCan(a) && (app || (SS_LINKS.st480 && !NO_SELL.includes(cc))) ? 1 : 0;   // 初心者パックを見せてよいか
     if (app && !b?.xmUi) Xmas.notice(v);
+    v.ac = obj.acfg || {};   // 12/29：チート対策の強さ（持ち主が oac で変える。ゲームは決まった幅の中だけ使う。空なら今までどおり）
     if (a.ban) v.ban = { t: a.ban.t | 0, m: a.ban.msg || "" };   // 停止のお知らせ（規約の第7条）。why は運営の控えなので本人には出さない。出すのは msg だけ（12/27）
     return v;
   };
   const st = obj.ctx.storage, env = obj.env;
-  if (req.method !== "GET" && !action.startsWith("tn")) await Bn.load(st, now);   // 保存してある帯（60秒に1回だけ読む）。帯を返さない処理（大会・見張り）では読まない
+  if (req.method !== "GET" && !action.startsWith("tn")) await Bn.load(st, now);
+  if (req.method !== "GET" && !(now - (obj.acfgT | 0) < 60)) { obj.acfgT = now; try { obj.acfg = (await st.get("acfg")) || {}; } catch (e) {} }   // チート対策の強さ（60秒に1回だけ読む）   // 保存してある帯（60秒に1回だけ読む）。帯を返さない処理（大会・見張り）では読まない
   // オンラインの人・申請の受け取りの覚え：入れ物ごとに持つ（同じクラスの入れ物はメモリの置き場を共有することがあり、ss-v1-acct と ss-v1-fr で混ざらないように。12/18）
   // PRES：フレンドID → [最後の見張りの時刻, 状態]／FQH：申請が届いてまだ読んでいない人／FQC：この入れ物が起きてから一度読んだ人／PRS：写しを最後に送った時刻
   const { PRES, FQH, FQC, PRS } = obj.ssFr || (obj.ssFr = { PRES: new Map(), FQH: new Set(), FQC: new Set(), PRS: { t: 0 } });
@@ -2879,6 +2895,31 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       more = m.size === 500 ? 1 : 0; if (!more) break;
     }
     return J({ n, hist, kind, c: hit.length, hit, next: more ? start : "", now });
+  }
+  if (action === "oobf") {   // 持ち主（12/29）：動きの記録から自動で見つけた「人の反応より速い・PERFECT がほぼ全部」の人の一覧（見るだけ。処分はしない）。{ del: id } で一覧から外す
+    const denied = await ownerError(b.code); if (denied) return denied;
+    const F = (await st.get("obf")) || {};
+    if (b.del) { delete F[String(b.del)]; await st.put("obf", F); }
+    const L = Object.entries(F).map(([id, v]) => ({ id, ...v })).sort((x, y) => y.t - x.t);
+    for (const x of L) { const t = await st.get("a:" + x.id); x.nm = t ? t.nm || "" : "(なし)"; x.ban = t && t.ban ? 1 : 0; x.fid = t ? t.fidx || "" : ""; }
+    return J({ n: L.length, list: L, rule: OBF });
+  }
+  if (action === "oac") {   // 持ち主（12/29）：チート対策の強さを見る・変える。{ set: { v: 180, sv: 1, dry: ["svm"] } } 変える項目だけ／{ clear: 1 } 始めの値に戻す／{ off: 1 } 確かめを全部止める（非常止め）。
+    // 入れ物ごとに60秒ごとに読み直すので、全員に届くのは長くて1〜2分後（ゲームは次の me などで受け取る）。値の幅はゲームの側でも決めてある
+    const denied = await ownerError(b.code); if (denied) return denied;
+    const K = { v: [150, 250], r: [3.5, 8], ym: [4, 6], rt: [0.2, 0.6], old: [0.6, 3], s: [2.5, 6], k: [1, 2], svv: [120, 250], svlo: [0.3, 0.7], svhi: [1.05, 1.6], sva: [0, 15] };
+    let c = b.clear ? {} : Object.assign({}, (await st.get("acfg")) || {});
+    const set = b.set && typeof b.set === "object" ? b.set : {}; const bad = [];
+    for (const [k, x] of Object.entries(set)) {
+      if (K[k]) { const n = +x; if (x === null) delete c[k]; else if (Number.isFinite(n) && n >= K[k][0] && n <= K[k][1]) c[k] = n; else bad.push(k); }
+      else if (k === "sv" || k === "off") { if (x) c[k] = 1; else delete c[k]; }
+      else if (k === "dry") { if (Array.isArray(x)) { const L = x.filter(y => typeof y === "string" && /^[a-z]{2,6}$/.test(y)).slice(0, 30); if (L.length) c.dry = L; else delete c.dry; } else bad.push(k); }
+      else bad.push(k);
+    }
+    if ("off" in b) { if (b.off) c.off = 1; else delete c.off; }
+    if (bad.length) return J({ err: "bad", bad, range: K }, 400);
+    if (b.set || b.clear || "off" in b) { await st.put("acfg", c); obj.acfg = c; obj.acfgT = now; c = Object.assign({}, c); const L = (await st.get("acfgl")) || []; await st.put("acfgl", [...L, { t: now, c }].slice(-30)); }
+    return J({ ac: c, range: K, log: ((await st.get("acfgl")) || []).slice(-10) });
   }
   if (action === "omst") {   // 持ち主：動きの数字を見る（見るだけ）。{id} はその人について相手の画面が測った記録。{top:n} はランキング上位 n 人の平均（比べるため）
     const denied = await ownerError(b.code); if (denied) return denied;
@@ -4441,7 +4482,9 @@ await dropReq(a.clq, t.id);
       for (const [n, v] of Object.entries(o)) { if (k >= 40) break; if (!/^[a-z0-9]{1,6}$/.test(n)) continue; const x = +v; if (!Number.isFinite(x)) continue; r[n] = Math.round(Math.max(-1e6, Math.min(1e6, x)) * 1000) / 1000; k++; } return r; };
     L.push({ t: now, by: a.id, m: String(b.m || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 24), o: sm(b.o), s: sm(b.s), x: sm(b.x) });
     while (L.length > 20) L.shift();   // 容量に気をつける（12/28 に ss-v1-acct が上限 10GiB に達した）。1件 約1KB×20件
-    await st.put(key, L); return J({ ok: 1 });
+    await st.put(key, L);
+    try { await obsFlag(st, op, L, now); } catch (e) {}
+    return J({ ok: 1 });
   }
   if (action === "rank") {
     // 端末が言うレベルは、サーバーに保存されたレベル（増えすぎ止めを通った数）までにする（12/27）
