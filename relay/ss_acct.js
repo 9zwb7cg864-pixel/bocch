@@ -342,7 +342,7 @@ const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = awai
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
 const DELA_KEEP = 30 * 86400;
 const delaRest = a => { const { sh, shs, outh, code, p, glog, log, req, adj, gem, gp, gy, bpu, bpc, gear, cos, chars, cht, gtk, gtk10, ctk10, cgp, spent, titles, srGot, xg, ...r } = a || {}; return r; };   // 控え dela: の rest（12/22）   // 消したアカウントの持ち物の控え（dela:）を残す日数（12/22）
-const SRV_VER = "12/30-db6";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/30-db7";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -2427,7 +2427,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const d0 = jstDay(now), d1 = jstDay(now - 86400), f = m => Object.entries(m || {}).map(([k, v]) => ({ k, ...v })).sort((x, y) => y.n - x.n);
     return J({ today: f(await st.get("sus:" + d0)), yday: f(await st.get("sus:" + d1)), ff: { today: (await st.get("ffs:" + d0)) || {}, yday: (await st.get("ffs:" + d1)) || {} }, sv: SRV_VER });
   }
-  if (action === "ofind" || action === "ocode" || action === "oadj" || action === "olv" || action === "odfl" || action === "ogd" || action === "oban" || action === "ogear" || action === "obk" || action === "olg" || action === "obps" || action === "opaid" || action === "odqfix" || action === "rpl" || action === "rpimg" || action === "rpst" || action === "svyl") {   // 持ち主：アカウントを名前で探す／そのアカウントの引き継ぎコードを作る（本人確認はDMで持ち主がする）
+  if (action === "ofind" || action === "ocode" || action === "oadj" || action === "olv" || action === "odfl" || action === "ogd" || action === "oban" || action === "ogear" || action === "obk" || action === "olg" || action === "obps" || action === "opaid" || action === "odqfix" || action === "oiv" || action === "rpl" || action === "rpimg" || action === "rpst" || action === "svyl") {   // 持ち主：アカウントを名前で探す／そのアカウントの引き継ぎコードを作る（本人確認はDMで持ち主がする）
     const denied = await ownerError(b.code); if (denied) return denied;
     if (action === "oban") {   // 持ち主：アカウントを停止する { id, on: 1, why（運営の控え）, msg（本人に見せる理由。無ければ決まった文） } ／ 解く { id, on: 0 }。停止の時はランキングからも外す
       const t = await st.get("a:" + String(b.id || "")); if (!t) return J({ err: "none" }, 404);
@@ -2476,6 +2476,39 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       return J({ n, sn, hit, next: more ? start : "" });
     }
     if (action === "ogd") return J({ list: ((await st.get("gdlog")) || []).slice().reverse() });   // 持ち主：保存の増えすぎを止めた記録（新しい順、最新200件）。見るだけ
+    if (action === "oiv") {   // 持ち主（12/29）：友だち招待の様子を1人分見る { id | fid | iv（招待コード） }。add を付けると招いた側に1人分を渡す { id, add: 招かれた人の id, why }
+      let id = String(b.id || "").slice(0, 20);
+      if (!id && /^\d{8}$/.test(String(b.fid || ""))) id = String((await st.get("fx:" + b.fid)) || "");
+      if (!id && b.iv) id = String((await st.get("ivc:" + String(b.iv).toUpperCase().replace(/[^A-Z0-9]/g, ""))) || "");
+      if (!id) return J({ err: "none" }, 404);
+      const sum = x => x && { id: x.id, nm: x.nm || "", made: x.t || 0, ban: x.ban ? 1 : 0, g: x.g ? 1 : 0, ap: x.ap ? 1 : 0, ivc: x.ivc || "", ivk: x.ivk | 0, ivu: x.ivu | 0, ivr: x.ivr || [], gtk10: Invite.tenCount(x), iv: x.iv ? { by: x.iv.by, t: x.iv.t | 0, n: x.iv.n | 0, got: x.iv.got | 0, lt: x.iv.lt | 0 } : null };
+      if (b.add) {   // 渡す前に、招かれた人の受け取りと招いた人を確かめる。同じ友だちの分は2回渡さない
+        const from = String(b.add).slice(0, 20);
+        const r = await st.transaction(async tx => {
+          const t = await tx.get("a:" + id), f = await tx.get("a:" + from);
+          if (!t || !f) return { s: 404, j: { err: "none" } };
+          if (!f.iv || f.iv.by !== id) return { s: 409, j: { err: "notby", by: f.iv ? f.iv.by : "" } };
+          if (!f.iv.got) return { s: 409, j: { err: "notgot" } };
+          const pk = "ivp:" + id, p = (await tx.get(pk)) || { ids: [] };
+          if (p.ids.includes(from) || (t.ivr || []).includes(from)) return { j: { dup: 1, a: sum(t) } };
+          if ((t.ivk | 0) >= Invite.MAX && !b.force) return { s: 409, j: { err: "max", a: sum(t) } };
+          const before = sum(t);
+          Invite.credit(t, from); p.ids = [...p.ids, from];
+          (t.adj = t.adj || []).push({ t: now, iv: from, why: String(b.why || "").slice(0, 60) }); t.adj = t.adj.slice(-30);
+          await tx.put("a:" + id, t); await tx.put(pk, p);
+          const log = (await tx.get("ivlog")) || []; log.push({ t: now, a: from, by: id, to: 1, own: 1 }); await tx.put("ivlog", log.slice(-2000));
+          return { j: { ok: 1, before, after: sum(t) } };
+        });
+        return J(r.j, r.s || 200);
+      }
+      const t = await st.get("a:" + id); if (!t) return J({ err: "none" }, 404);
+      const codeId = t.ivc ? (await st.get("ivc:" + t.ivc)) || "" : "";
+      const by = t.iv && t.iv.by ? await st.get("a:" + t.iv.by) : null;
+      const L = (await st.get("ivlog")) || [], mine = L.filter(x => x && (x.a === id || x.by === id));
+      const friends = [];   // この人が招いた側の記録ごとに、招かれた人の今の様子も見る
+      for (const x of mine) if (x.by === id) { const f = await st.get("a:" + x.a); friends.push({ ...x, nm: f ? f.nm || "" : "", fby: f && f.iv ? f.iv.by : "", fgot: f && f.iv ? f.iv.got | 0 : 0 }); }
+      return J({ a: sum(t), codeOk: t.ivc ? (codeId === id ? 1 : 0) : -1, codeId, ivp: (await st.get("ivp:" + id)) || null, by: sum(by), got: mine.filter(x => x.a === id), friends, logN: L.length, logT0: L.length ? L[0].t : 0 });
+    }
     if (action === "olg") {   // 持ち主：1つのアカウントの記録（いつ何が増減したか・保存のたびの中身）と、控えの世代の一覧を見る。見るだけ
       const id = String(b.id || "").slice(0, 20), t = await st.get("a:" + id); if (!t) return J({ err: "none" }, 404);
       const L = (await st.get("lg:" + id)) || { e: [] }, gens = [];
@@ -4473,7 +4506,7 @@ await dropReq(a.clq, t.id);
       if (!signedIn(cur, hh)) return { s: 401, j: { err: "auth" } };
       if (cur.ban && action !== "ivme") return { s: 403, j: { err: "ban" } };
       let out = { ok: 1 };
-      if (action === "ivme") { await Invite.myCode(tx, cur); if (b.seen) cur.ivu = 0; }
+      if (action === "ivme") { await Invite.myCode(tx, cur); const hn = await Invite.heal(tx, cur); if (hn) { out.fix = hn; (cur.adj = cur.adj || []).push({ t: now, ivfix: hn }); cur.adj = cur.adj.slice(-30); } if (b.seen && !hn) cur.ivu = 0; }   // heal（12/29）：受け取られたのに上書きで消えた招待の券を戻す（戻した時は「入りました」を出すため seen でも ivu を消さない）
       else if (action === "ivset") out = await Invite.enter(tx, cur, b.code, now);
       else out = await Invite.claim(tx, cur, now);
       if (out.err) return { s: 409, j: { err: out.err, ...view(cur, now, CC) } };
