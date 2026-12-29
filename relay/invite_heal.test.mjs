@@ -124,3 +124,18 @@ test("ivlog：招いた側に渡さなかった理由を残す（5人まで）",
   assert.equal(L[5].why, "max");
   assert.deepEqual([(await A.read()).ivk, (await f.st.get("ivp:" + A.id)).ids.length], [5, 5]);
 });
+
+test("上書きの後、画面を開く前に別の友だちが受け取っても、5人をこえて渡さない（Codex の指摘）", async () => {
+  const f = await fixture(), A = await f.user();
+  for (let i = 0; i < 4; i++) { const B = await f.pair(A); await B.api("ivclaim", {}); }
+  const stale = await A.read();   // 4人分の状態
+  const B5 = await f.pair(A); await B5.api("ivclaim", {});
+  await f.st.put("a:" + A.id, stale);   // 5人目の分が上書きで消える
+  const B6 = await f.pair(A);
+  assert.equal((await B6.api("ivclaim", {})).to, 0);   // 6人目：控えの5人目を先に戻すので上限
+  const a = await A.read();
+  assert.deepEqual([a.ivk, a.gtk10], [5, 5]);
+  const me = await A.api("ivme", {});
+  assert.deepEqual([me.fix, me.iv.cnt, me.gtk10], [undefined, 5, 5]);
+  assert.equal((await f.st.get("ivlog")).at(-1).why, "max");
+});

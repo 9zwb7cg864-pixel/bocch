@@ -2448,6 +2448,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
           if (!f.iv.got) return { s: 409, j: { err: "notgot" } };
           const pk = "ivp:" + id, p = (await tx.get(pk)) || { ids: [] };
           if (p.ids.includes(from) || (t.ivr || []).includes(from)) return { j: { dup: 1, a: sum(t) } };
+          if (await Invite.heal(tx, t)) await tx.put("a:" + id, t);   // 控えの分を先に戻してから上限を見る
           if ((t.ivk | 0) >= Invite.MAX && !b.force) return { s: 409, j: { err: "max", a: sum(t) } };
           const before = sum(t);
           Invite.credit(t, from); p.ids = [...p.ids, from];

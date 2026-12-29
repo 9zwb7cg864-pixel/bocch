@@ -88,6 +88,7 @@ export async function claim(tx, a, now) {
   a.gtk10 = tenCount(a) + 1;
   let to = 0;
   const o = await tx.get("a:" + v.by);
+  const healed = o ? await heal(tx, o) : 0;   // 上限を見る前に、控えにあって上書きで消えた分を戻す（戻さないと古い数で5人をこえて渡す。Codex の指摘 12/29）
   if (o && !o.ban && (o.ivk | 0) < MAX) {
     credit(o, a.id);
     await tx.put("a:" + v.by, o);
@@ -95,7 +96,7 @@ export async function claim(tx, a, now) {
     const pk = "ivp:" + v.by, p = (await tx.get(pk)) || { ids: [] };
     if (!p.ids.includes(a.id)) { p.ids = [...p.ids, a.id]; await tx.put(pk, p); }
     to = 1;
-  }
+  } else if (healed) await tx.put("a:" + v.by, o);
   const log = (await tx.get("ivlog")) || [];
   log.push({ t: now, a: a.id, by: v.by, to, ...(o ? {} : { why: "none" }), ...(o && o.ban ? { why: "ban" } : {}), ...(o && !o.ban && !to ? { why: "max" } : {}) });
   await tx.put("ivlog", log.slice(-2000));
