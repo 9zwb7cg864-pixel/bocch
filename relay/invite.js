@@ -89,12 +89,32 @@ export async function claim(tx, a, now) {
   let to = 0;
   const o = await tx.get("a:" + v.by);
   if (o && !o.ban && (o.ivk | 0) < MAX) {
-    o.ivk = (o.ivk | 0) + 1; o.ivu = (o.ivu | 0) + 1; o.gtk10 = tenCount(o) + 1;
-    await tx.put("a:" + o.id, o);
+    credit(o, a.id);
+    await tx.put("a:" + v.by, o);
+    // 招いた側に渡した友だちの控え（12/29）。アカウントの外に置くので、アカウントがほかの処理の古い中身で上書きされても残り、heal で戻せる
+    const pk = "ivp:" + v.by, p = (await tx.get(pk)) || { ids: [] };
+    if (!p.ids.includes(a.id)) { p.ids = [...p.ids, a.id]; await tx.put(pk, p); }
     to = 1;
   }
   const log = (await tx.get("ivlog")) || [];
-  log.push({ t: now, a: a.id, by: v.by, to });
+  log.push({ t: now, a: a.id, by: v.by, to, ...(o ? {} : { why: "none" }), ...(o && o.ban ? { why: "ban" } : {}), ...(o && !o.ban && !to ? { why: "max" } : {}) });
   await tx.put("ivlog", log.slice(-2000));
   return { ok: 1, to };
+}
+
+// 招いた側に1人分を渡す（券1枚・数・まだ見ていない印）。ivr＝渡した友だちの番号（控え ivp: と照らす）
+export function credit(o, from) {
+  o.ivk = (o.ivk | 0) + 1; o.ivu = (o.ivu | 0) + 1; o.gtk10 = tenCount(o) + 1;
+  o.ivr = [...(Array.isArray(o.ivr) ? o.ivr : []), from].slice(-MAX * 4);
+}
+
+// 控え ivp: にあるのにアカウントの ivr に無い友だちの分を戻す（受け取りの後に、招いた側のアカウントが古い中身で上書きされた時。12/29 S.H.G さんの件）
+// 渡した数だけ返す。0 なら何も変えていない
+export async function heal(tx, a) {
+  const p = await tx.get("ivp:" + a.id);
+  if (!p || !Array.isArray(p.ids) || !p.ids.length) return 0;
+  const have = new Set(Array.isArray(a.ivr) ? a.ivr : []);
+  let n = 0;
+  for (const id of p.ids) if (!have.has(id)) { credit(a, id); have.add(id); n++; }
+  return n;
 }
