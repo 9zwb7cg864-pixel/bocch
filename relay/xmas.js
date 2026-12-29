@@ -25,7 +25,7 @@ export function info(a, now, env, directEnd) {
   const t = clock(a, now, env), x = a.xm26, day = Math.floor((t - START) / 86400);
   const next = t < START ? START : active(t) ? START + (day + 1) * 86400 : directEnd;
   return {
-    titles: a.titles || [], title: a.title || "", titleKey: a.titleKey || "", ctk10: ticketCount(a),
+    titles: a.titles || [], title: a.title || "", titleKey: a.titleKey || "", ctk10: ticketCount(a), ctk1: Math.max(0, a.ctk1 | 0),
     xmas: { active: active(t), day: active(t) ? 19 + day : 0, now: t, start: START, end: END, directEnd,
       next: t !== now ? Math.min(next, t + a.xmClock.until - now) : next,
       days: x?.days || [], flakes: x?.flakes || 0, coins: x?.coins || 0,

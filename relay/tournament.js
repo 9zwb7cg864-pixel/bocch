@@ -25,7 +25,33 @@ const OPEN_LV = 5, CUP_MIN = 8;
 // 同じ試合のやり直しは3回まで。その後は主催者が決め、決めなければ期限で組み合わせの上の人。
 const RETRY = 3;
 
-function settings(b, now, bad) {
+// ===== 賞品つきの大会（開いた人が開催料をジェムで払い、運営が衣装ガチャの1回券を配る） =====
+// 参加は無料。装備は必ず全員同じにする（課金した物で勝敗が変わらないように）。開いた人は賞品を受け取れない。
+// 券は 100ジェムごとに1.5枚（値打ちは開催料の6割まで）。1人25枚まで。分け方は、実際に打った人数で決める。
+export const FEE_MAX = 5000, PRIZE_CAP = 25, PRIZE_LV = 5, FEE_LV = 10, FEE_AGE = 3 * 86400;
+export const feeNeed = fee => fee <= 2000 ? 8 : fee <= 3500 ? 12 : 24;
+const SHARE = [[24, [40, 24, 10, 10, 4, 4, 4, 4]], [12, [50, 30, 10, 10]], [8, [65, 35]]];
+export function prizePlan(fee, n) {   // n＝打った人数。順位ごとの枚数（1位から）。人数が足りなければ空
+  const row = SHARE.find(([min]) => n >= min);
+  if (!fee || !row || n < CUP_MIN) return [];
+  const total = Math.floor(fee * 15 / 1000), out = row[1].map(p => Math.floor(total * p / 100));
+  for (let i = 0, rest = total - out.reduce((a, x) => a + x, 0); rest > 0; rest--, i ^= 1) out[i]++;
+  // 1人の上限をこえた分は、次の順位へ回す
+  for (let i = 0; i < out.length; i++) if (out[i] > PRIZE_CAP) { if (i + 1 < out.length) out[i+1] += out[i] - PRIZE_CAP; out[i] = PRIZE_CAP; }
+  return out;
+}
+// 全員が使う装備。空なら最初の装備。番号の中身はゲームが持っていて、知らない番号は最初の物として扱う。
+const KIT = ["rk", "sh", "gt", "it"];
+function kitOf(v, chars) {
+  if (v == null || v === 0) return null;
+  if (typeof v !== "object" || Array.isArray(v)) return false;
+  const k = { ch:v.ch ?? "sausage", so:v.so ?? "" };
+  if (!chars.includes(k.ch) || typeof k.so !== "string" || !/^[a-z0-9]{0,12}$/.test(k.so)) return false;
+  for (const x of KIT) { if (!between(v[x] ?? 0, 0, 999)) return false; k[x] = v[x] ?? 0; }
+  return k;
+}
+
+function settings(b, now, bad, chars = ["sausage"]) {
   const { cap, min = 2, t0, wait = 5, watch = 0, rtMin = 0, rtMax = 0, deadlines = [], bo = [] } = b;
   const n = clean(b.n), ds = clean(b.ds ?? ""), pw = b.pw ?? "";
   if (!n || [...n].length > 20 || [...ds].length > 200 || bad(n) || bad(ds)) return error("name");
@@ -44,7 +70,16 @@ function settings(b, now, bad) {
     flags[k] = Number(v);
   }
   const th = between(b.th, 0, 7) ? b.th : 0;
-  return { n, ds, th, ...flags, cap, min, t0, wait, watch, rtMin, rtMax, deadlines, bo, pw: pw ? 1 : 0 };
+  const kit = flags.fixed ? kitOf(b.kit, chars) : null;
+  if (kit === false) return error("kit");
+  const fee = b.fee ?? 0;
+  if (fee !== 0) {
+    if (!between(fee, 100, FEE_MAX) || fee % 100) return error("fee");
+    // 賞品つきは、シングルス・全員同じ装備・日時一斉だけ。公式の大会は開催料を取らない。
+    if (!flags.sg || !flags.fixed || flags.off || deadlines.length) return error("feeset");
+    if (cap < feeNeed(fee) || min < feeNeed(fee)) return error("feemin");
+  }
+  return { ...(fee && { fee }), ...(kit && { kit }), n, ds, th, ...flags, cap, min, t0, wait, watch, rtMin, rtMax, deadlines, bo, pw: pw ? 1 : 0 };
 }
 
 function enter(t, a, mate, deps, now) {
@@ -168,6 +203,7 @@ async function lateResult(tx, t, p, b, now, deps) {
   if (now - r.t > 1800 || g && t.teams[g.win].includes(p.k) !== b.win) return false;
   if ((t.on || []).includes(p.k)) return false;   // もう数えた人の送り直しは、今までどおり断る
   (t.on ||= []).push(p.k);
+  if (t.st === "done") for (const row of t.award || []) if (row.k === p.k && row.why === "away") await give(tx, t, row, now, deps);
   if (t.st !== "done" || !deps.titles) return true;
   const winners = t.teams[t.ranks[0][0]], had = t.cup;
   if (!had && t.on.length >= CUP_MIN && !t.bent && winners.some(k => t.on.includes(k))) t.cup = deps.sea(t.end);
@@ -184,6 +220,44 @@ async function lateResult(tx, t, p, b, now, deps) {
   return true;
 }
 
+// 開催料を返す。払った時に減った有償・無償の内訳のまま戻す。返すのは1回だけ。
+async function refund(tx, t, now, why) {
+  if (!t.paid || t.paid.back || t.award) return;
+  t.paid.back = now;
+  const a = await tx.get("a:" + t.owner), { gem, gp, gy } = t.paid;
+  if (a) {
+    a.gem = (a.gem | 0) + gem; a.gp = (a.gp | 0) + gp; a.gy = (+a.gy || 0) + gy;
+    await tx.put("a:" + a.id, a);
+  }
+  await log(tx, t, now, { kind:"refund", uid:t.owner, gem, why, ...(!a && { lost:1 }) });
+}
+// 1人分の券を渡す。渡せない時は理由を残し、ほかの人へは回さない。
+async function give(tx, t, row, now, deps) {
+  const p = player2(t, row.k);
+  row.why = "";
+  if (p.uid === t.owner) row.why = "host";
+  else if (!(t.on || []).includes(row.k)) row.why = "away";
+  else {
+    const a = await tx.get("a:" + p.uid);
+    if (!a || a.ban) row.why = "auth";
+    else if ((deps.profile(a.p)?.lv | 0) < PRIZE_LV) row.why = "lv";
+    else { a.ctk1 = (a.ctk1 | 0) + row.n; row.ok = 1; await tx.put("a:" + a.id, a); }
+  }
+  await log(tx, t, now, { kind:"prize", uid:p.uid, n:row.n, place:row.place, ok:row.ok || 0, why:row.why });
+}
+async function pay(tx, t, now, deps) {
+  if (!t.fee || t.award || t.paid?.back) return;
+  const plan = prizePlan(t.fee, (t.on || []).length);
+  if (!plan.length) return refund(tx, t, now, "few");   // 打った人が8人に届かなければ、賞品なしで全額返す
+  const award = [];
+  let at = 0;
+  for (const group of t.ranks) {
+    for (const i of group) { const n = plan[at] || 0; if (n) award.push({ k:t.teams[i][0], place:at + 1, n }); at++; }
+  }
+  t.award = award;
+  for (const row of award) await give(tx, t, row, now, deps);
+}
+
 async function finish(tx, t, now, st, deps) {
   if (!active(t)) return;
   t.st = st;
@@ -191,7 +265,8 @@ async function finish(tx, t, now, st, deps) {
   if (st === "done") {
     t.ranks = standings(t);
     if (deps.titles) await honor(tx, t, now, deps);
-  }
+    await pay(tx, t, now, deps);
+  } else await refund(tx, t, now, st);
   await log(tx, t, now, { kind:"end", uid:t.owner, st, by:t.by || "", cnt:count(t) });
 }
 
@@ -331,6 +406,7 @@ async function advance(tx, t, now, deps) {
 }
 
 function fix(t, b, now) {
+  if (t.fee) return error("fee");   // 賞品つきの大会では、開いた人は勝ち負けを決められない
   const m = t.matches.find(x => x.id === b.match);
   if (!m || m.b == null || !sides(m).includes(b.win) || m.win === b.win) return error("match");
   const host = player(t, t.owner)?.k;
@@ -372,6 +448,7 @@ async function act(tx, t, action, b, a, owner, now, deps) {
   if (!active(t)) return error("closed");
   if (action === "tnstop") {
     if (!owner && a.id !== t.owner) return error("host");
+    if (t.fee && !owner && t.st !== "open") return error("fee");   // 賞品つきは、始まったら開いた人は止められない
     t.by = owner ? "ops" : "host";
     await finish(tx, t, now, "stop", deps);
     return ok;
@@ -443,7 +520,7 @@ async function act(tx, t, action, b, a, owner, now, deps) {
 function summary(t) {
   const {id,n,sg,cap,st,t0,pw,rtMax,off,host} = t;
   const per = t.deadlines?.length ? Math.max(1, Math.round((t.deadlines[0] - t0) / 86400)) : 0;
-  return {id,n,th:t.th ?? 0,sg,cap,cnt:count(t),st,t0,per,pw,rtMin:t.rtMin ?? 0,rtMax,off,host};
+  return {...(t.fee && { fee:t.fee }), id,n,th:t.th ?? 0,sg,cap,cnt:count(t),st,t0,per,pw,rtMin:t.rtMin ?? 0,rtMax,off,host};
 }
 
 // 一覧の内容が変わる時だけ書く。準備の再送や片方だけの結果報告では書き直さない。
@@ -476,7 +553,7 @@ function view(t, uid, now) {
     }), here:members(t, m).filter(k => t.st === "live" && m.win == null && now - (ready[k]?.t ?? 0) <= HERE), ready:Object.keys(ready).map(Number), playing:room ? 1 : 0, ...(room && t.sg && { w:player2(t, t.teams[m.a][0]).fid || "" })
   }));
   const mine = next(t, me);
-  return { ...summary(t), ds,pair,min,seed,bo,third,fixed,deadlines,wait,watch,play,teams,ranks,changes,
+  return { ...summary(t), kit:t.kit || null, ...(t.fee && { award:t.award || null, back:t.paid?.back ? 1 : 0, plan:prizePlan(t.fee, active(t) ? count(t) : (t.on || []).length) }), ds,pair,min,seed,bo,third,fixed,deadlines,wait,watch,play,teams,ranks,changes,
     me, by:t.by || "", cup:t.cup || 0, isHost:Number(uid === t.owner), players, matches, next:matches.find(m => m.id === mine?.id) || null };
 }
 
@@ -599,6 +676,8 @@ export async function tournamentAlarm(st, now, deps) {
 
 export async function tournament(st, action, b, account, owner, now, deps) {
   const id = b.tn ?? b.id, mode = ["tnls","tnmine","tnmk","tnjoin","otnsw"].includes(action) ? (await st.get("tnMode")) ?? 0 : 0;
+  // 賞品つきの大会の開け閉め：0＝開けない（最初）／1＝日本から開ける。閉じても、始まっている大会は最後まで進む。
+  const pz = ["tnls","tnmk","otnsw"].includes(action) ? (await st.get("tnPrize")) ?? 0 : 0, feeOk = pz === 1 && deps.cc === "JP";
   if (action === "otnlog") {
     if (!owner) return error("auth");
     if (id && (typeof id !== "string" || !/^[a-z0-9]{12}$/.test(id))) return error("id");
@@ -609,7 +688,12 @@ export async function tournament(st, action, b, account, owner, now, deps) {
   if (action === "otnsw") {
     // 大会の開け閉め：0＝閉じる／1＝公式だけ開ける／2＝だれでも開ける。止めても、始まっている大会は最後まで進む。
     if (!owner) return error("auth");
-    if (b.mode === undefined) return { mode };
+    if (b.pz !== undefined) {
+      if (!between(b.pz, 0, 1)) return error("pz");
+      await st.put("tnPrize", b.pz);
+      return { mode, pz:b.pz };
+    }
+    if (b.mode === undefined) return { mode, pz };
     if (!between(b.mode, 0, 2)) return error("mode");
     await st.put("tnMode", b.mode);
     return { mode:b.mode };
@@ -619,7 +703,7 @@ export async function tournament(st, action, b, account, owner, now, deps) {
     const rows = await readList(st);
     const found = q ? rows.filter(x => x.n.toLowerCase().includes(q)) : rows;
     // 開催中と始まりが近いものから。公式はいつも上。
-    return { mode, list:[...found.filter(x => x.st === "open").slice(0, 120), ...found.filter(x => x.st === "live").slice(0, 60)] };
+    return { mode, fee:feeOk ? 1 : 0, list:[...found.filter(x => x.st === "open").slice(0, 120), ...found.filter(x => x.st === "live").slice(0, 60)] };
   }
   if (action === "tnmine") {
     // 自分が出る・開いた大会（新しい順に20件）。ホームの呼び出しにも使う。
@@ -654,9 +738,10 @@ export async function tournament(st, action, b, account, owner, now, deps) {
     if (!t) return error("id");
     if (!active(t) || now < t.due) return view(t, account.id, now);
   }
-  const opts = create && settings(b, now, deps.bad);
+  const opts = create && settings(b, now, deps.bad, deps.chars);
   if (opts?.err) return opts;
   if (opts.off && !owner) return error("auth");
+  if (opts.fee && !feeOk) return error("feeoff");
   if ((create && mode < (opts.off ? 1 : 2)) || (action === "tnjoin" && !mode)) return error("off");
   const bv = b.bv ?? 0;
   if ((opts.play || action === "tnjoin" || action === "tnready") &&
@@ -682,6 +767,10 @@ export async function tournament(st, action, b, account, owner, now, deps) {
         const old = await tx.get("tn:" + x.id);
         if (old && old.owner === a.id && !old.off && active(old)) return error("open");
       }
+      if (opts.fee) {
+        if ((deps.profile(a.p)?.lv | 0) < FEE_LV || now - (a.t || now) < FEE_AGE) return error("feelv");
+        if ((a.gem | 0) < opts.fee) return error("gem");
+      }
       if (await tx.get("tn:" + tid)) return error("id");
       const t = { ...opts, id:tid, st:"open", owner:a.id, host:clean(deps.safe(a.nm || deps.profile(a.p)?.name || "")).slice(0,12) || "NONAME",
         digest, due:opts.t0, players:[], teams:[], matches:[], changes:[], ranks:[],
@@ -692,8 +781,15 @@ export async function tournament(st, action, b, account, owner, now, deps) {
         if (joined.err) return joined;
       }
       if (!t.off) a.tnDay = day;
+      if (t.fee) {
+        deps.paidInit(a);
+        const { gp, gy } = a;
+        a.gem -= t.fee;
+        deps.paidClamp(a);
+        t.paid = { gem:t.fee, gp:gp - a.gp, gy:gy - a.gy };
+      }
       await tx.put("a:" + a.id, a);
-      await log(tx, t, now, { kind:"open", uid:a.id });
+      await log(tx, t, now, { kind:"open", uid:a.id, ...(t.fee && { fee:t.fee }) });
       await remember(tx, a.id, tid, expiry(t), now, t.off ? "" : day);
       await persist(t);
       return { id:tid };

@@ -340,7 +340,7 @@ const RMD = new Map();   // 決まった試合の結果（試合の番号 → { 
 const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = await st.get("rd:" + m); } catch (e) {} } return dn || null; };   // 結果（rate）で決まった試合か（メモリ → ストレージ。rd: は消さないので古い試合も分かる）
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
 const DELA_KEEP = 30 * 86400;
-const delaRest = a => { const { sh, shs, outh, code, p, glog, log, req, adj, gem, gp, gy, bpu, bpc, gear, cos, chars, cht, gtk, gtk10, ctk10, cgp, spent, titles, srGot, xg, ...r } = a || {}; return r; };   // 控え dela: の rest（12/22）   // 消したアカウントの持ち物の控え（dela:）を残す日数（12/22）
+const delaRest = a => { const { sh, shs, outh, code, p, glog, log, req, adj, gem, gp, gy, bpu, bpc, gear, cos, chars, cht, gtk, gtk10, ctk10, ctk1, cgp, spent, titles, srGot, xg, ...r } = a || {}; return r; };   // 控え dela: の rest（12/22）   // 消したアカウントの持ち物の控え（dela:）を残す日数（12/22）
 const SRV_VER = "12/29-hk1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
@@ -1487,7 +1487,7 @@ const lgSum = p => { const f = lgProf(p); if (!f) return null; let fr = 0; try {
 const lgSet = a => { const o = []; for (const c of (a && a.chars) || []) o.push("ch:" + c); for (const c of (a && a.cos) || []) o.push("cos:" + c); for (const k of Object.keys((a && a.gear) || {})) for (const i of a.gear[k] || []) o.push(k + ":" + i); return o; };
 function lgDiff(action, b, B, A_) {   // B＝前、A_＝後。変わった所だけを1件にまとめる（何も変わっていなければ null）
   const e = {}; let any = false;
-  for (const k of ["gem", "gtk", "gtk10", "cht", "spent"]) if ((B[k] | 0) !== (A_[k] | 0)) { e[k] = [B[k] | 0, A_[k] | 0]; any = true; }
+  for (const k of ["gem", "gtk", "gtk10", "ctk1", "cht", "spent"]) if ((B[k] | 0) !== (A_[k] | 0)) { e[k] = [B[k] | 0, A_[k] | 0]; any = true; }
   if (action[0] === "o" && (B.rt || 0) !== (A_.rt || 0)) { e.rt = [B.rt || 0, A_.rt || 0]; any = true; }
   if ((B.bpu || 0) !== (A_.bpu || 0)) { e.bpu = A_.bpu || 0; any = true; }
   { const x = B.pass || {}, y = A_.pass || {}; if ((x.st || "") !== (y.st || "") || (x.end | 0) !== (y.end | 0)) { e.pass = [y.st || "", y.end | 0]; any = true; } }
@@ -1784,7 +1784,7 @@ function costumeOf(a, now) {
 }
 const tnDeps = env => ({
   ...(titlesOn(env) && { titles: Titles.tournament }),
-  profile: lgProf, profileChar, cosOf, beats: RHB, bad: ngBad, safe: ngSafe, day: jstDay, base: RT0, season, sea: seaN,
+  chars: ["sausage", ...CHARS.filter(c => !CH_SOON.includes(c))], profile: lgProf, profileChar, cosOf, beats: RHB, bad: ngBad, safe: ngSafe, day: jstDay, base: RT0, season, sea: seaN,
   random: n => rnd(n, ID_A), hash: sha, ...ssPaid
 });
 export const ssTournamentAlarm = (st, now, env) => tournamentAlarm(st, now, tnDeps(env));
@@ -3086,9 +3086,9 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       const d = await tx.get("dela:" + from); if (!d) return J({ err: "none" }, 404);
       const t = await tx.get("a:" + to); if (!t) return J({ err: "noto" }, 404);
       if (d.used) return J({ ok: 1, same: 1, used: d.used });
-      const plan = { gem: d.gem | 0, gp: d.gp | 0, gy: d.gy | 0, ctk10: d.ctk10 | 0, bpu: d.bpu === sn && t.bpu !== sn ? 1 : 0, bpc: d.bpc && d.bpc.s === sn ? { f: d.bpc.f || [], p: d.bpc.p || [] } : null, gear: d.gear || {}, cos: d.cos || [], chars: d.chars || [], cht: d.cht | 0, gtk: d.gtk | 0, gtk10: d.gtk10 | 0, cgp: d.cgp | 0, titles: Array.isArray(d.titles) ? d.titles : [], spent: d.spent | 0, srGot: d.srGot ? 1 : 0, xg: d.xg ? 1 : 0 };
+      const plan = { gem: d.gem | 0, gp: d.gp | 0, gy: d.gy | 0, ctk10: d.ctk10 | 0, ctk1: d.ctk1 | 0, bpu: d.bpu === sn && t.bpu !== sn ? 1 : 0, bpc: d.bpc && d.bpc.s === sn ? { f: d.bpc.f || [], p: d.bpc.p || [] } : null, gear: d.gear || {}, cos: d.cos || [], chars: d.chars || [], cht: d.cht | 0, gtk: d.gtk | 0, gtk10: d.gtk10 | 0, cgp: d.cgp | 0, titles: Array.isArray(d.titles) ? d.titles : [], spent: d.spent | 0, srGot: d.srGot ? 1 : 0, xg: d.xg ? 1 : 0 };
       if (b.dry) return J({ dry: 1, from: { t: d.t, nm: d.nm, fid: d.fid, spent: d.spent | 0, rest: d.rest || null }, plan, to: look(t) });   // rest（レート・月パスなど）は移さない。要る時は見て別の道具で
-      paidInit(t); t.gem = (t.gem | 0) + plan.gem; if (plan.gp > 0) paidAdd(t, plan.gp, plan.gy); t.cht = (t.cht | 0) + plan.cht; t.gtk = (t.gtk | 0) + plan.gtk; t.gtk10 = (t.gtk10 | 0) + plan.gtk10; t.ctk10 = (t.ctk10 | 0) + plan.ctk10; t.cgp = Math.max(t.cgp | 0, plan.cgp); t.spent = (t.spent | 0) + plan.spent; if (plan.srGot) t.srGot = 1; if (plan.xg) t.xg = 1; for (const x of plan.titles) { try { await grantTitle(tx, t, x, titlesOn(env)); } catch (e) {} }   // cgp（衣装ガチャの天井）は大きい方。 有償の残りは先に今の分を数えてから足す（無償として数えられないように）
+      paidInit(t); t.gem = (t.gem | 0) + plan.gem; if (plan.gp > 0) paidAdd(t, plan.gp, plan.gy); t.cht = (t.cht | 0) + plan.cht; t.gtk = (t.gtk | 0) + plan.gtk; t.gtk10 = (t.gtk10 | 0) + plan.gtk10; t.ctk10 = (t.ctk10 | 0) + plan.ctk10; if (plan.ctk1) t.ctk1 = (t.ctk1 | 0) + plan.ctk1; t.cgp = Math.max(t.cgp | 0, plan.cgp); t.spent = (t.spent | 0) + plan.spent; if (plan.srGot) t.srGot = 1; if (plan.xg) t.xg = 1; for (const x of plan.titles) { try { await grantTitle(tx, t, x, titlesOn(env)); } catch (e) {} }   // cgp（衣装ガチャの天井）は大きい方。 有償の残りは先に今の分を数えてから足す（無償として数えられないように）
       if (plan.bpu) t.bpu = sn;
       if (plan.bpc) { if (!t.bpc || t.bpc.s !== sn) t.bpc = { s: sn, f: [], p: [] }; for (const r of ["f", "p"]) for (const x of plan.bpc[r]) if (!t.bpc[r].includes(x)) t.bpc[r].push(x); }   // 前に受け取った段は、受け取り済みにする（ジェムは gem に入っているので、二重にしない）
       t.gear = t.gear || {}; for (const [k, L] of Object.entries(plan.gear)) { if (!Array.isArray(L)) continue; const cur = Array.isArray(t.gear[k]) ? t.gear[k] : [], have = new Set(cur.map(String)); t.gear[k] = [...cur, ...L.filter(x => !have.has(String(x)))]; }
@@ -3152,7 +3152,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
   // 大会の賞金・預かりは台帳が正。ほかの処理の古い上書きで食い違っていたら、使う前にそろえる。ほかの操作の書き方は変えない。
   if (tn) {
     if (a.ban) return J({ err: "ban" }, 403);
-    const result = await tournament(st, action, b, a, official, now, { ...tnDeps(env), minBv, valid: x => signedIn(x, hh) });
+    const result = await tournament(st, action, b, a, official, now, { ...tnDeps(env), cc: CC, minBv, valid: x => signedIn(x, hh) });
     return J(result, result.err ? 409 : 200);
   }
   if (a.ban && BAN_NO.has(action)) return J({ err: "ban" }, 403);   // 停止したアカウント（持ち主の oban）：保存・ランダム対戦のレート・ごほうびの受け取り・ガチャを受け付けない（読み込み・購入・アカウント削除はできる）
@@ -3220,7 +3220,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       if (a.code) await tx.delete("c:" + a.code);
       if ((a.spent | 0) > 0 || (a.log || []).length) await tx.put("del:" + a.id, { t: now, made: a.t || 0, spent: a.spent | 0, log: a.log || [] });
       { const pr = lgProf(a.p) || {};   // 12/22：持ち物の控えを30日だけ残す（本人が消すつもりでなかった時に、作り直したアカウントへ運営が odrs で移せるように）。名前と番号のほかは、ゲームの持ち物だけ
-        await tx.put("dela:" + a.id, { t: now, nm: String(a.nm || pr.name || "").slice(0, 20), fid: String(pr.fid || ""), gem: a.gem | 0, gp: paidInit(a).gp | 0, gy: a.gy | 0, bpu: a.bpu || 0, bpc: a.bpc || null, gear: a.gear || null, cos: a.cos || [], chars: a.chars || [], cht: a.cht | 0, gtk: a.gtk | 0, gtk10: a.gtk10 | 0, ctk10: a.ctk10 | 0, cgp: a.cgp | 0, spent: a.spent | 0, titles: a.titles || [], srGot: a.srGot ? 1 : 0, xg: a.xg ? 1 : 0, rest: delaRest(a) });   // rest：上の項目以外の中身（鍵・引き継ぎコード・預けたプロフィールなどは除く）。odrs では自動で移さず、dry で見せて運営が判断する   // gp・gy：有償ジェムの残り（opaid の集計に使う）
+        await tx.put("dela:" + a.id, { t: now, nm: String(a.nm || pr.name || "").slice(0, 20), fid: String(pr.fid || ""), gem: a.gem | 0, gp: paidInit(a).gp | 0, gy: a.gy | 0, bpu: a.bpu || 0, bpc: a.bpc || null, gear: a.gear || null, cos: a.cos || [], chars: a.chars || [], cht: a.cht | 0, gtk: a.gtk | 0, gtk10: a.gtk10 | 0, ctk10: a.ctk10 | 0, ctk1: a.ctk1 | 0, cgp: a.cgp | 0, spent: a.spent | 0, titles: a.titles || [], srGot: a.srGot ? 1 : 0, xg: a.xg ? 1 : 0, rest: delaRest(a) });   // rest：上の項目以外の中身（鍵・引き継ぎコード・預けたプロフィールなどは除く）。odrs では自動で移さず、dry で見せて運営が判断する   // gp・gy：有償ジェムの残り（opaid の集計に使う）
         const cur = (await tx.get("delac")) || "", old = await tx.list({ prefix: "dela:", startAfter: cur || undefined, limit: 50 }); let last = "";   // 30日すぎた控えは、次の削除のついでに50件ずつ順に見て消す（見た位置 delac を覚えて、終わりまで来たら頭に戻る）
         for (const [k, v] of old) { last = k; if (k !== "dela:" + a.id && (!v || !(v.t > now - DELA_KEEP))) await tx.delete(k); }
         await tx.put("delac", old.size >= 50 ? last : ""); }
@@ -4433,7 +4433,7 @@ await dropReq(a.clq, t.id);
     a = r.a; return J({ ...view(a, now, CC), ...r.out });
   }
   if (action === "cosga") {   // 衣装ガチャ：抽選・天井・支払い（ジェムか10連券）・衣装の記録を1つのトランザクションでサーバーが行う（端末から送られた結果や枚数では渡さない）
-    const n = b.n === 10 ? 10 : 1, ch = String(b.ch || ""), useTk = n === 10 && !!b.tk;
+    const n = b.n === 10 ? 10 : 1, ch = String(b.ch || ""), useTk = n === 10 && !!b.tk, useTk1 = n === 1 && !!b.tk;   // 1回券（大会の賞品）は1回だけの時に使う
     const rq = String(b.rq || "").replace(/[^0-9a-zA-Z_-]/g, "").slice(0, 40);   // 端末が1回ごとに作る番号。通信が切れて送り直しても二重に引かない
     // ノーマル・レアは5キャラ全部からまぜて出る。選んだキャラが効くのはスーパーレアだけ（ひろとさん 12/17）
     const by = { N: [], R: [], SR: [] }; let known = false;
@@ -4447,6 +4447,7 @@ await dropReq(a.clq, t.id);
       if (cur.ban) return { s: 403, j: { err: "ban" } };
       if (rk) { const done = await tx.get(rk); if (done) return { a: cur, got: done.got }; }
       if (useTk) { if (!Xmas.consumeCostumeTen(cur)) return { s: 402, j: { err: "tk" } }; }
+      else if (useTk1) { if ((cur.ctk1 | 0) < 1) return { s: 402, j: { err: "tk" } }; cur.ctk1--; }
       else { const cost = COSGA.c1 * n; if ((cur.gem | 0) < cost) return { s: 402, j: { err: "gem", need: cost - (cur.gem | 0) } }; cur.gem -= cost; paidClamp(cur); }
       const rnd01 = () => crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296;
       const roll = () => { let x = rnd01() * 100; for (const [r, p] of COSGA.odds) { if (x < p) return r; x -= p; } return "N"; };
@@ -4458,7 +4459,7 @@ await dropReq(a.clq, t.id);
         got.push([k, r, had.has(k) ? 1 : 0]); had.add(k);   // 3つ目：引く前にサーバーで持っていたか、同じ回で先に出たか（かぶり）
       }
       cur.cgp = p; const have = new Set(cur.cos || []); for (const [k] of got) have.add(k); cur.cos = [...have];
-      (cur.glog = cur.glog || []).push({ t: now, kind: "cos", ch, n, tk: useTk ? 1 : 0 }); cur.glog = cur.glog.slice(-50);
+      (cur.glog = cur.glog || []).push({ t: now, kind: "cos", ch, n, tk: useTk || useTk1 ? 1 : 0 }); cur.glog = cur.glog.slice(-50);
       // かぶりのコイン：端末のコインで買った衣装はサーバーが知らないので、どれがかぶっても足りる分を保存の使える分に足す
       if (cur.gd && cur.gd.v === GD_V) cur.gd.gc = Math.min(60000, (+cur.gd.gc || 0) + got.reduce((s, g) => s + COSGA.dupe[g[1]], 0));
       await tx.put(accountKey, cur);
