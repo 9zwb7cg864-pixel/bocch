@@ -341,7 +341,7 @@ const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = awai
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
 const DELA_KEEP = 30 * 86400;
 const delaRest = a => { const { sh, shs, outh, code, p, glog, log, req, adj, gem, gp, gy, bpu, bpc, gear, cos, chars, cht, gtk, gtk10, ctk10, cgp, spent, titles, srGot, xg, ...r } = a || {}; return r; };   // 控え dela: の rest（12/22）   // 消したアカウントの持ち物の控え（dela:）を残す日数（12/22）
-const SRV_VER = "12/29-hd1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/29-hk1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -1455,7 +1455,7 @@ function accountView(a, now, cc, env) {
   const pass = !!(a.pass && a.pass.end > now && ["active", "trialing", "past_due"].includes(a.pass.st || "active"));
   const day = jstDay(now);
   return {
-    ...Xmas.info(a, now, env, GEAR_DIRECT_END), ...NewYear.info(a, now, env),
+    ...Xmas.info(a, now, env, GEAR_DIRECT_END), ...NewYear.info(a, now, env, CH_SOON),
     // gp＝持っているジェムのうち有償の個数（ゲームで有償・無償を分けて見せる）
     id: a.id, gem: a.gem | 0, gp: paidInit(a).gp | 0, spent: a.spent | 0, mon: (a.mon && a.mon[jstMon(now)]) | 0, age: a.age || "",
     pass, passRenewing: subscriptions(a).some(p => needsCheck(p, now)), passEnd: (a.pass && a.pass.end) | 0, passCancel: !!(a.pass && a.pass.cancel),
@@ -4392,7 +4392,7 @@ await dropReq(a.clq, t.id);
       if (!signedIn(cur, hh)) return { s: 401, err: "auth" };
       if (cur.ban) return { s: 403, err: "ban" };
       const done = await tx.get(rk); if (done) return { a: cur, got: done.got };
-      const d = await NewYear.draw(tx, cur, b, now, env, { clamp: paidClamp, pool: NY_POOL }); if (d.err) return d;
+      const d = await NewYear.draw(tx, cur, b, now, env, { clamp: paidClamp, pool: NY_POOL, soon: CH_SOON }); if (d.err) return d;
       (cur.glog = cur.glog || []).push({ t: now, kind: "ny", n: d.got.length, pay: String(b.pay) }); cur.glog = cur.glog.slice(-50);
       await tx.put(accountKey, cur); await tx.put(rk, { t: now, got: d.got });
       return { a: cur, got: d.got };
