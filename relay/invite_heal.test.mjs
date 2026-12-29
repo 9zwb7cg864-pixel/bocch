@@ -139,3 +139,13 @@ test("上書きの後、画面を開く前に別の友だちが受け取って�
   assert.deepEqual([me.fix, me.iv.cnt, me.gtk10], [undefined, 5, 5]);
   assert.equal((await f.st.get("ivlog")).at(-1).why, "max");
 });
+
+test("oiv add は5人をこえて渡さない（force は無い）。何度画面を開いても増えない", async () => {
+  const f = await fixture(), A = await f.user();
+  for (let i = 0; i < 5; i++) { const B = await f.pair(A); await B.api("ivclaim", {}); }
+  const B6 = await f.pair(A); await B6.api("ivclaim", {});   // 6人目は招いた側に入らない
+  assert.equal((await f.owner("oiv", { id: A.id, add: B6.id, force: 1 }, 409)).err, "max");
+  for (let i = 0; i < 3; i++) await A.api("ivme", {});
+  const a = await A.read();
+  assert.deepEqual([a.ivk, a.gtk10, a.ivr.length], [5, 5, 5]);
+});
