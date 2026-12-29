@@ -205,7 +205,7 @@ export function result(a, high, low, broken, mid) {
     if (low === 0) p.shutout = 1;
     if (high - low === 1) inc(p,"close");
   }
-  if (mid && (mid[1] === 14 || (mid[1] >= 10 && mid[1] > mid[0]))) p.comeback = 1;
+  if (mid === true || (Array.isArray(mid) && (mid[1] === 14 || (mid[1] >= 10 && mid[1] > mid[0])))) p.comeback = 1;   // true＝呼ぶ側で相手のマッチポイントを確かめた（合図・審判の点数）
   award(a);
 }
 
