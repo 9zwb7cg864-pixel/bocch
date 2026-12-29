@@ -37,6 +37,8 @@ export function point(r, id, { n, s, sv }) {
         next.some((v, i) => v < r.s[i])) break;
     r.sv = next[0] > r.s[0] ? 0 : 1;
     r.s = next;
+    // 大逆転（12/29）：全員が一致した点数で、マッチポイントでリードした側を覚える（1＝0側・2＝1側、14-14 は両方）
+    r.mp = (r.mp | 0) | (next[0] >= 10 && next[0] > next[1] ? 1 : 0) | (next[1] >= 10 && next[1] > next[0] ? 2 : 0) | (next[0] === 14 && next[1] === 14 ? 3 : 0);
     delete r.pending[++r.n];
     if (r.late) delete r.late[r.n];
     if (won(...next) || won(next[1], next[0])) r.verdict = { win: r.sv, finish: true };
@@ -224,7 +226,7 @@ export async function alarm(obj) {
   await st.put("ref", r);
   await st.setAlarm(Date.now() + 15000);
   try {
-    r.result = await account(obj.env).refSettle(r.m, r.s, r.verdict);
+    r.result = await account(obj.env).refSettle(r.m, r.s, { ...r.verdict, mp: r.mp | 0 });
     if (!r.result) throw Error("pending");
   } catch {
     await st.setAlarm(Date.now() + 3000);

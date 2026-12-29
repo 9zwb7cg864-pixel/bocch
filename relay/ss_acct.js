@@ -341,7 +341,7 @@ const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = awai
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
 const DELA_KEEP = 30 * 86400;
 const delaRest = a => { const { sh, shs, outh, code, p, glog, log, req, adj, gem, gp, gy, bpu, bpc, gear, cos, chars, cht, gtk, gtk10, ctk10, cgp, spent, titles, srGot, xg, ...r } = a || {}; return r; };   // 控え dela: の rest（12/22）   // 消したアカウントの持ち物の控え（dela:）を残す日数（12/22）
-const SRV_VER = "12/29-so1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/29-cb1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -1432,8 +1432,11 @@ async function lunchAward(tx, m, x, id, now, titles) {
     const sc = x.end.split("/").map(Number);
     for (const i of seats) {
       const player = x.players[i], a = players[player.id];
-      if (player.win && (sc[3] || sc[1-winner] === 0 || sc[winner]-sc[1-winner] === 1 || player.mid[1] >= 10)) {
-        Titles.result(a,sc[winner],sc[1-winner],sc[3],player.mid);
+      // 大逆転（12/29）：途中の点数（mid）は最初の2点の時の1回だけなので、相手のマッチポイントは合図（rhb）の点数で見る。
+      // 自分の合図で「相手のマッチポイントで負けていた」、負けた側の合図で「自分がマッチポイントで勝っていた」の両方がそろった時だけ
+      const come = !sc[3] && (x.cb?.[player.id] & 1) && seats.some(j => (j & 1) !== (i & 1) && (x.cb?.[x.players[j].id] & 2));
+      if (player.win && (sc[3] || sc[1-winner] === 0 || sc[winner]-sc[1-winner] === 1 || player.mid[1] >= 10 || come)) {
+        Titles.result(a,sc[winner],sc[1-winner],sc[3],come ? true : player.mid);
         await tx.put("a:"+a.id,a);
       } else if (peer) await tx.put("a:"+a.id,a);
     }
@@ -2312,6 +2315,12 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     h._t = now; const x = h[id] || (Object.keys(h).length <= 4 ? (h[id] = { t: now, g: 0, st: GT.S }) : null);   // ダブルスは4人
     if (x && sec) { x.au = sec; if (!tnRoom(m) && !RMD.has(m) && !SQE.has(m)) sqPlay(id, m, now); }   // 本人の鍵つきの合図＝対戦中（12/19。鍵なしは、ほかの人が送れるので使わない）
     if (x) { if (hbEl(x, now) > 11) x.g = now; x.t = now; x.st = GT.S; if (Array.isArray(b.s) && b.s.length === 2) { x.s = [Math.max(0, Math.min(99, b.s[0] | 0)), Math.max(0, Math.min(99, b.s[1] | 0))]; x.sv = b.sv ? 1 : 0; x.verified = !!sec; } const aw = +b.aw || 0; if (aw >= 8000) x.aw = { t: now, d: Math.min(600000, aw) }; if (b.q) x.q = 1; if (b.fin && sec) x.fin = now; }   // q：あとでランクを引く仕組み（lqa）を知っている版   // aw：画面を離れている／画面が止まっている時間（ミリ秒）。8秒以上なら「いなかった」と記録する
+    // 大逆転の手がかり（12/29）：本人の鍵つきの合図の点数（自分・相手の順）で、相手のマッチポイントで負けていた（1）・自分がマッチポイントで勝っていた（2）を
+    // ランチボックスの試合の記録（lunchMatch）に残す。印が増えた時だけ書く（1試合に数回）。合図とランチボックスの処理が重ならないよう取引の中で書く
+    if (x && sec && x.s) { const [me, op] = x.s, f = (op >= 10 && op > me ? 1 : 0) | (me >= 10 && me > op ? 2 : 0) | (me === 14 && op === 14 ? 3 : 0);
+      if (f & ~(x.cbf | 0)) { x.cbf = (x.cbf | 0) | f; try { await st.transaction(async tx => { const lk = "lunchMatch:" + m, lx = await tx.get(lk);
+        if (!lx || lx.done || !Object.values(lx.players || {}).some(p => p?.id === id) || ((lx.cb ||= {})[id] | 0 | f) === (lx.cb[id] | 0)) return;
+        lx.cb[id] = (lx.cb[id] | 0) | f; await tx.put(lk, lx); }); } catch (e) {} } }
     // 点数が変わった時と、離れていたと分かった時だけ、ストレージにも残す（12/13）：前はメモリだけで、サーバーの入れかえ（公開のたび）で消え、
     // 片方だけ結果が届いた試合や、両方が「勝った」と送った試合のレートが決まらなかった。途中抜けの勝敗はメモリだけで決め、減点を止める時は控えも使う
     // 12/18：前は1点ごと（両方の人の合図のたびに）書いていて、混む時間はこれがいちばん多い書き込みだった。書くのは、最初・離れていたと分かった時・どちらかが9点以上（終わり近く）、
@@ -4935,7 +4944,7 @@ export async function refSettle(st, m, s, verdict, env, now = Math.floor(Date.no
     const run0 = ttScore ? Object.fromEntries(L.map(id => [id, Titles.streak(acc[id])])) : null;   // 負けた側の連勝の控え（守った負けなら下で戻す）
     if (ttScore) {
       Titles.match(acc,W,host ? [L[0]] : L,now,{ ranked:!room.cs, profile:lgProf, gap:tr(L)-tr(W) });
-      if (finish) for (const id of W) Titles.result(acc[id],s[win],s[1-win],false);
+      if (finish) for (const id of W) Titles.result(acc[id],s[win],s[1-win],false,!!((verdict.mp | 0) & (1 << (1 - win))));   // 負けた側がマッチポイントでリードしていた（審判の一致した点数）＝大逆転
     }
     const lb = dbl ? (await tx.get("lbd:" + seaN(now))) || {} : {};
     for (const id of ids) {

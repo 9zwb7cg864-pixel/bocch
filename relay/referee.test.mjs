@@ -717,3 +717,20 @@ for (const size of [2, 4]) test("審判を止めている時は審判を通さ�
   assert.equal(f.rows.get("refRoom:" + code), undefined);
   for (const u of users.slice(0, -1)) { const { m } = await u.api(q, { v: 2, ref: 1 }); assert.equal(m?.ref ?? m?.match?.ref, undefined); }
 });
+
+// 12/29「チョリソー303」さん：8-10（相手のマッチポイント）から 12-10 で勝っても「大逆転」が付かない。
+// 審判の試合は Titles.result に途中の点数を渡しておらず、大逆転が付く道が無かった。全員が一致した点数で、負けた側がマッチポイントでリードしていたかを見る
+for (const [name, path, come] of [
+  ["8-10 から 12-10", "AAAAAAAA" + "BBBBBBBBBB" + "AAAA", true],
+  ["10-8 から 12-10（勝った側がリード）", "BBBBBBBB" + "AAAAAAAAAA" + "BBAA", false],
+  ["14-14 から 15-14", "AB".repeat(14) + "A", true],
+  ["11-0", "A".repeat(11), false]
+]) test("12/29 審判の試合の大逆転：" + name, async () => {
+  const { r, rows, storage, now } = await game();
+  play(r, path);
+  assert.equal(r.verdict?.win, 0);
+  await refSettle(storage, r.m, r.s, { ...r.verdict, mp: r.mp | 0 }, { SS_RANK: "1" }, now());
+  const w = r.teams[0][0], l = r.teams[1][0];
+  assert.equal(!!rows.get("a:" + w).tt?.comeback, come);
+  assert.ok(!rows.get("a:" + l).tt?.comeback);
+});
