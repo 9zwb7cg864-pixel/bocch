@@ -106,7 +106,7 @@ export async function claim(tx, a, now) {
 // 招いた側に1人分を渡す（券1枚・数・まだ見ていない印）。ivr＝渡した友だちの番号（控え ivp: と照らす）
 export function credit(o, from) {
   o.ivk = (o.ivk | 0) + 1; o.ivu = (o.ivu | 0) + 1; o.gtk10 = tenCount(o) + 1;
-  o.ivr = [...(Array.isArray(o.ivr) ? o.ivr : []), from].slice(-MAX * 4);
+  o.ivr = [...(Array.isArray(o.ivr) ? o.ivr : []), from];   // 切り詰めない（heal の重複の判定に使う。渡すのは5人までなので大きくならない）
 }
 
 // 控え ivp: にあるのにアカウントの ivr に無い友だちの分を戻す（受け取りの後に、招いた側のアカウントが古い中身で上書きされた時。12/29 S.H.G さんの件）
