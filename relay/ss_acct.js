@@ -4433,7 +4433,7 @@ await dropReq(a.clq, t.id);
     a = r.a; return J({ ...view(a, now, CC), ...r.out });
   }
   if (action === "cosga") {   // 衣装ガチャ：抽選・天井・支払い（ジェムか10連券）・衣装の記録を1つのトランザクションでサーバーが行う（端末から送られた結果や枚数では渡さない）
-    const n = b.n === 10 ? 10 : 1, ch = String(b.ch || ""), useTk = n === 10 && !!b.tk, useTk1 = n === 1 && !!b.tk;   // 1回券（大会の賞品）は1回だけの時に使う
+    const n = b.n === 10 ? 10 : 1, ch = String(b.ch || ""), useTk = n === 10 && !!b.tk, useTk1 = n === 1 && !!b.tk1;   // 1回券（大会の賞品）は1回だけの時に使う
     const rq = String(b.rq || "").replace(/[^0-9a-zA-Z_-]/g, "").slice(0, 40);   // 端末が1回ごとに作る番号。通信が切れて送り直しても二重に引かない
     // ノーマル・レアは5キャラ全部からまぜて出る。選んだキャラが効くのはスーパーレアだけ（ひろとさん 12/17）
     const by = { N: [], R: [], SR: [] }; let known = false;

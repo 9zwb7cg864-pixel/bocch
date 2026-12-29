@@ -30,15 +30,15 @@ function fixture() {
 // 呼ばれている試合を全部進める。lose＝必ず負ける人、gone＝来ない人
 async function playAll(f,id,us,{gone=[],win}={}) {
   const by = k => us.find(u=>u.k===k);
-  for (let i=0;i<20;i++) {
+  for (let i=0;i<30;i++) { let moved=0;
     const t = f.rows.get("tn:"+id); if (t.st!=="live") return t;
     for (const m of t.matches.filter(m=>m.round===t.round && m.win==null)) {
       const ps=[t.teams[m.a][0],t.teams[m.b][0]].map(by).filter(u=>!gone.includes(u)); if (ps.length<2) continue;
       await ps[0].call("tnready",{id,bv:1}); const r=await ps[1].call("tnready",{id,bv:1}); if (!r.m) continue;
       const w = win && ps.includes(win) ? win : ps[0];
-      for (const u of ps) await u.call("tnres",{id,gi:r.m.gi,win:u===w,pts:u===w?[11,3]:[3,11]});
+      for (const u of ps) await u.call("tnres",{id,gi:r.m.gi,win:u===w,pts:u===w?[11,3]:[3,11]}); moved=1;
     }
-    f.tick(310); await f.run();
+    f.tick(moved?20:310); await f.run();
   }
   return f.rows.get("tn:"+id);
 }
@@ -64,7 +64,7 @@ test("開けない時：閉じている・日本以外・ジェム不足・低�
   for (const [o,e,cc] of [[{},"feeoff","US"],[{fee:150},"fee"],[{fee:5100},"fee"],[{fee:-100},"fee"],[{fixed:0},"feeset"],[{sg:0},"feeset"],
     [{min:4},"feemin"],[{fee:2100,cap:8,min:8},"feemin"],[{fee:3600,cap:16,min:16},"feemin"],[{kit:{ch:"hotdog"}},"kit"],[{kit:{rk:-1}},"kit"],[{kit:[]},"kit"]])
     assert.equal((await h.mk(o,cc)).err,e,JSON.stringify(o));
-  f.rows.set("tnPrize",0); assert.equal((await h.mk()).err,"feeoff"); assert.equal((await h.call("tnls",{})).fee,0); f.rows.set("tnPrize",1);
+  assert.equal((await f.post("otnsw",{code:f.code,pz:0})).pz,0); assert.equal((await h.mk()).err,"feeoff"); assert.equal((await h.call("tnls",{})).fee,0); assert.equal((await f.post("otnsw",{code:f.code,pz:1})).pz,1);
   assert.equal((await h.call("tnls",{})).fee,1); assert.equal((await h.call("tnls",{},"US")).fee,0);
   assert.equal(h.acc().gem,6000);
   assert.equal((await (await f.user({gem:399})).mk()).err,"gem");
@@ -123,7 +123,7 @@ test("賞品つきでは、開いた人は勝ち負けを決められない",asy
 
 test("1回券で衣装ガチャを1回引ける。券がなければ引けず、ジェムも減らない",async()=>{
   const f=fixture(), u=await f.user(); const a=u.acc(); a.ctk1=1;
-  const r=await u.call("cosga",{ch:"sausage",n:1,tk:1,rq:"q1"}); assert.equal(r.got?.length,1,JSON.stringify(r).slice(0,200)); assert.equal(r.ctk1,0); assert.equal(u.acc().gem,600);
-  assert.equal((await u.call("cosga",{ch:"sausage",n:1,tk:1,rq:"q1"})).got.length,1);
-  assert.equal((await u.call("cosga",{ch:"sausage",n:1,tk:1,rq:"q2"})).err,"tk"); assert.equal(u.acc().gem,600);
+  const r=await u.call("cosga",{ch:"sausage",n:1,tk1:1,rq:"q1"}); assert.equal(r.got?.length,1,JSON.stringify(r).slice(0,200)); assert.equal(r.ctk1,0); assert.equal(u.acc().gem,600);
+  assert.equal((await u.call("cosga",{ch:"sausage",n:1,tk1:1,rq:"q1"})).got.length,1);
+  assert.equal((await u.call("cosga",{ch:"sausage",n:1,tk1:1,rq:"q2"})).err,"tk"); assert.equal(u.acc().gem,600);
 });

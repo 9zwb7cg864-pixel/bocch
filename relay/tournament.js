@@ -652,6 +652,13 @@ async function loadList(st) {
   return order(list);
 }
 
+// 開け閉めは一覧のたびに読むので、メモリに持つ
+const pzCache = new WeakMap();
+async function prizeMode(st) {
+  if (!pzCache.has(st)) pzCache.set(st, (await st.get("tnPrize")) ?? 0);
+  return pzCache.get(st);
+}
+
 // 1件ずつ取引を閉じ、同時刻に多数の大会があっても他の要求を通す。
 export async function tournamentAlarm(st, now, deps) {
   for (let i = 0; i < 32; i++) {
@@ -677,7 +684,7 @@ export async function tournamentAlarm(st, now, deps) {
 export async function tournament(st, action, b, account, owner, now, deps) {
   const id = b.tn ?? b.id, mode = ["tnls","tnmine","tnmk","tnjoin","otnsw"].includes(action) ? (await st.get("tnMode")) ?? 0 : 0;
   // 賞品つきの大会の開け閉め：0＝開けない（最初）／1＝日本から開ける。閉じても、始まっている大会は最後まで進む。
-  const pz = ["tnls","tnmk","otnsw"].includes(action) ? (await st.get("tnPrize")) ?? 0 : 0, feeOk = pz === 1 && deps.cc === "JP";
+  const pz = ["tnls","tnmk","otnsw"].includes(action) ? await prizeMode(st) : 0, feeOk = pz === 1 && deps.cc === "JP";
   if (action === "otnlog") {
     if (!owner) return error("auth");
     if (id && (typeof id !== "string" || !/^[a-z0-9]{12}$/.test(id))) return error("id");
@@ -691,6 +698,7 @@ export async function tournament(st, action, b, account, owner, now, deps) {
     if (b.pz !== undefined) {
       if (!between(b.pz, 0, 1)) return error("pz");
       await st.put("tnPrize", b.pz);
+      pzCache.set(st, b.pz);
       return { mode, pz:b.pz };
     }
     if (b.mode === undefined) return { mode, pz };
