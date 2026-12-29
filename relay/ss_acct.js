@@ -1282,6 +1282,7 @@ async function lunchStart(tx, id, b, now) {
     const old = "lunchMatch:" + last.m, ox = await tx.get(old);
     if (ox && !ox.done) {
       if (Object.values(ox.players || {}).some(p => p.end)) await lunchSelf(tx, last.m, ox, id, now, true);
+      else if (ox.aw && Object.keys(ox.aw).length) await tx.put(old, { done: true, awards: ox.aw });   // 12/29：レートの確定で箱だけ足した試合（rated）は、加点の印を残して閉じる（消すと同じ番号で登録し直して二重に足せた）
       else await tx.delete(old);
     }
   }

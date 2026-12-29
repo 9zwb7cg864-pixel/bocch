@@ -129,3 +129,27 @@ test("12/29 持ち主の olv give ttl:shutout で、取りこぼした称号を�
   assert.deepEqual(a.titles, ["firstWin", "shutout"]);
   assert.ok(a.titleNew.includes("shutout"));
 });
+
+test("12/29 Codex の指摘：レートで箱だけ足した試合は、次の試合を始めても印を残し、同じ番号で登録し直して二重に足せない", async () => {
+  const { users: [a, b], start, advance } = await fixture();
+  const m = "matchesd1234";
+  await rankedPair(a, b);
+  await a.api("rstart", { m, op: b.id });
+  await b.api("rstart", { m, op: a.id });
+  await start("rand", m);
+  const first = a.api("rate", { m, op: b.id, win: true });
+  await new Promise(r => setTimeout(r, 30));
+  await b.api("rate", { m, op: a.id, win: false });
+  await first;
+  assert.equal((await a.state()).points, 2);
+  advance(6);
+  for (const u of [a, b]) await u.api("lunchStart", { mode: "friend", mask: 3, seat: 0 });   // 次の試合へ（古い記録の整理が走る）
+  advance(6);
+  for (const [seat, u] of [a, b].entries()) await u.api("lunchStart", { mode: "rand", mask: 3, m, seat }, 409);   // 同じ番号では登録し直せない
+  advance(10);
+  const r = await a.api("lunchEnd", shut(m, 0));
+  assert.equal(r.added, 2);   // 前の答えのまま
+  advance(10);
+  await a.api("lunchEnd", shut(m, 0));
+  assert.equal((await a.state()).points, 2);
+});
