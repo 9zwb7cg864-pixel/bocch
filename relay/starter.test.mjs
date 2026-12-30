@@ -47,7 +47,7 @@ test("2回目の支払いは渡さずに保留。ウェブとアプリをまた�
 });
 
 test("払ったことがある人・キャラがそろっている人・上限の人には売らない", async () => {
-  for (const p of [{ spent: 120 }, { pass: { end: now - 9 } }, { log: [{ t: now - 9, pack: "p120" }] }, { chars: ["chorizo", "frank", "wiener"] }, { chars: ["chorizo", "frank"], cht: 1 }]) {
+  for (const p of [{ spent: 120 }, { pass: { end: now - 9 } }, { log: [{ t: now - 9, pack: "p120" }] }, { chars: ["chorizo", "frank", "wiener", "hotdog"] }, { chars: ["chorizo", "frank", "wiener"], cht: 1 }]) {
     const f = await user(); await f.update(p);
     assert.equal((await f.api("me")).st, 0, JSON.stringify(p)); assert.equal((await f.api("iapchk", { pack }, 409)).err, "already");
   }
