@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { ssAcct, SS_COS } from "./ss_acct.js";
-import { START, END, COS, BIG, ODDS, TOP, TOP2, KOB_DAY, SHOP, TITLE, RACKET, rated, draw, buy, info } from "./newyear.js";
+import { START, END, COS, cosNow, BIG, ODDS, TOP, TOP2, KOB_DAY, SHOP, TITLE, RACKET, rated, draw, buy, info } from "./newyear.js";
 
 const day = 86400, prof = a => JSON.parse(a.p["ss-prof"]);
 async function fixture() {
@@ -48,17 +48,17 @@ test("ジェムは足りる時だけ引かれる。無償から先に減る", as
 
 test("70回目までに大吉、120回目に大大吉。数え方は別々。晴れ着はかぶらず、そろうとジェム", async () => {
   const a = { id: "x", gem: 1e6, cos: [] }, m = new Map(), tx = { get: async k => structuredClone(m.get(k)), put: async (k, v) => void m.set(k, structuredClone(v)) };
-  const got = []; for (let i = 0; i < 36; i++) got.push(...(await draw(tx, a, { pay: "gem", n: 10 }, START + 5, {}, { clamp() {}, rnd: () => .999 })).got);
+  const got = []; for (let i = 0; i < 36; i++) got.push(...(await draw(tx, a, { pay: "gem", n: 10 }, START + 5, {}, { clamp() {}, soon: ["hotdog"], rnd: () => .999 })).got);
   got.forEach((g, i) => { assert.equal(g[0] === "dai", (i + 1) % TOP === 0, String(i)); assert.equal(g[0] === "dd", i + 1 === TOP2, String(i)); });
   assert.deepEqual(got[TOP2 - 1], ["dd", "cos", BIG]); assert.ok(got.slice(0, TOP2 - 1).every(g => g[2] !== BIG));
-  assert.deepEqual([...a.cos].sort(), Object.keys(COS).sort()); assert.deepEqual(got[279], ["dai", "gem", 120]); assert.equal(a.ny27.n, 360);
+  assert.deepEqual([...a.cos].sort(), cosNow(["hotdog"]).sort()); assert.deepEqual(got[279], ["dai", "gem", 120]); assert.equal(a.ny27.n, 360);
   assert.equal((await tx.get("ny27:stats")).gem, 14400);
   const z = { id: "z", gem: 0, cos: [], ny27: { p: TOP - 1, p2: TOP2 - 1, n: 0, fuda: 2, kob: 0, free: -1, d: -1, dn: 0 } }, one = async () => (await draw(tx, z, { pay: "fuda", n: 1 }, START, {}, { clamp() {}, rnd: () => .999 })).got[0][0];
   assert.deepEqual([await one(), await one()], ["dd", "dai"]);   // 同時に確定した時は、大吉が次の回に残る
 });
 
 test("大吉は持っているキャラの晴れ着を先に出す。大大吉はソーセージだけで、持っていたらジェム", async () => {
-  const tx = { get: async () => undefined, put: async () => {} }, o = r => ({ clamp() {}, rnd: () => r });
+  const tx = { get: async () => undefined, put: async () => {} }, o = r => ({ clamp() {}, soon: ["hotdog"], rnd: () => r });
   for (const r of [.006, .019]) { const a = { id: "x", gem: 1e4, cos: [], chars: ["wiener"] }, g = []; for (let i = 0; i < 4; i++) g.push((await draw(tx, a, { pay: "gem", n: 1 }, START, {}, o(r))).got[0]);
     assert.equal(g[0][2], "wiener_hitsuji"); assert.equal(new Set(g.slice(0, 3).map(x => x[2])).size, 3); assert.ok(!a.cos.includes(BIG)); assert.deepEqual(g[3], ["dai", "gem", 120]); }
   const a = { id: "y", gem: 1e4, cos: [] }; for (const w of [["dd", "cos", BIG], ["dd", "gem", 120]]) assert.deepEqual((await draw(tx, a, { pay: "gem", n: 1 }, START, {}, o(.004))).got[0], w);
@@ -112,4 +112,13 @@ test("コインとガチャ券が付く。端末の古い保存が届いても�
   let coin = 0, tk = 0; for (let i = 0; i < 5; i++) for (const g of (await u.pull("gem", { n: 10 })).got) { if (g[1] === "coin") coin += g[2]; if (g[1] === "gtk") tk += g[2]; }
   const a = await u.read(); assert.equal(prof(a).coin, 100 + coin); assert.equal(a.gtk | 0, tk);
   assert.equal(info({}, START, {}).ny.fuda, 0);
+});
+
+test("ホットドッグが近日公開の間は門松が出ず、使えるようになると大吉に加わる（大吉の割合は変わらない）", async () => {
+  const tx = { get: async () => undefined, put: async () => {} }, all = async soon => { const a = { id: "h", gem: 1e4, cos: [], chars: [] }, g = []; for (let i = 0; i < 5; i++) g.push((await draw(tx, a, { pay: "gem", n: 1 }, START, {}, { clamp() {}, soon, rnd: () => .006 })).got[0]); return [a.cos, g]; };
+  const [c0, g0] = await all(["bologna", "hotdog"]), [c1, g1] = await all(["bologna"]);
+  assert.ok(!c0.includes("hotdog_kadomatsu")); assert.equal(c0.length, 3); assert.deepEqual(g0[3], ["dai", "gem", 120]);
+  assert.ok(c1.includes("hotdog_kadomatsu")); assert.equal(c1.length, 4); assert.deepEqual(g1[4], ["dai", "gem", 120]);
+  assert.ok(!info({ id: "h" }, START + 5, {}, ["hotdog"]).ny.cos.includes("hotdog_kadomatsu")); assert.ok(info({ id: "h" }, START + 5, {}, []).ny.cos.includes("hotdog_kadomatsu"));
+  const own = { id: "o", gem: 1e4, cos: [], chars: ["hotdog"] }; assert.equal((await draw(tx, own, { pay: "gem", n: 1 }, START, {}, { clamp() {}, soon: [], rnd: () => .006 })).got[0][2], "hotdog_kadomatsu");
 });

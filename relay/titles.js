@@ -39,7 +39,7 @@ group(7, {
 group(8, { debut: ["debut",1], podium: ["podium",1], champion: ["cups",1], host32: ["host",32] });
 group(9, { holyNight: ["flakes",100], newYear: ["newYear",1], loss100: ["losses",100], serve100: ["serve",100], inventor: ["inventor",1], hatsumode: ["hatsumode",1] });   // hatsumode＝お正月のお店で買う（数えて付けることはない）
 
-const characters = ["sausage","chorizo","frank","wiener","bologna"];
+const characters = ["sausage","chorizo","frank","wiener","bologna","hotdog"];
 const number = v => Number.isSafeInteger(v) && v > 0 ? Math.min(v, 999999999) : 0;
 const inc = (p, key, n = 1) => { p[key] = number((p[key] || 0) + n); };
 const best = (p, key, n) => { p[key] = Math.max(p[key] || 0, number(n)); };
