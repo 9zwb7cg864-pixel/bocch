@@ -342,7 +342,7 @@ const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = awai
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
 const DELA_KEEP = 30 * 86400;
 const delaRest = a => { const { sh, shs, outh, code, p, glog, log, req, adj, gem, gp, gy, bpu, bpc, gear, cos, chars, cht, gtk, gtk10, ctk10, cgp, spent, titles, srGot, xg, ...r } = a || {}; return r; };   // 控え dela: の rest（12/22）   // 消したアカウントの持ち物の控え（dela:）を残す日数（12/22）
-const SRV_VER = "12/30-av13";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/30-sf1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -4182,6 +4182,9 @@ await dropReq(a.clq, t.id);
       });
       SQM.set(o.id, { code, host: 0, t: now, cs, bv: me.bv, ref });
       if (!cs) await sqstPut(st, now, cf.top && Math.min(me.rt, o.rt) >= cf.top ? "t" : "s", [now - me.t0, now - o.t0], best[0]);
+      // 12/30：国がちがう相手と組んだ数（sf＝ランク戦・cf＝カジュアル）とカジュアルの組んだ数（c）も数える。「ランク戦だけラグい」の声＝ランク戦はレート差の幅がせまく、6秒待つと国ちがいの相手と組むので、それが多いかを見る
+      if (best[3]) await sqstPut(st, now, cs ? "cf" : "sf", [now - me.t0, now - o.t0], best[0]);
+      if (cs) await sqstPut(st, now, "c", [now - me.t0, now - o.t0], best[0]);
       return J({ m: { code, host: 1, ref } });
     }
     return J({ w: waiting(SQ, cs) });

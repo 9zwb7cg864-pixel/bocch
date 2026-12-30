@@ -34,7 +34,8 @@ test("2人とも1700以上なら上限なし。片方だけ1700以上なら400�
 test("カジュアルは今までどおり12秒で誰とでも組む", async () => {
   const f = await fixture(), us = [await f.user(1000), await f.user(2500)];
   assert.equal(await f.run(us, 60, { cs: 1 }), 12); await f.clear(us);
-  const s = await f.post("sqst", {}); assert.deepEqual(s.days["2026-12-22"], {});   // カジュアルは記録しない
+  const s = await f.post("sqst", {}), dy = s.days["2026-12-22"];   // カジュアルはランク戦の記録（s・t）に入れない。12/30 から別の c（組んだ数）にだけ数える
+  assert.deepEqual(Object.keys(dy), ["c"]); assert.equal(dy.c.n, 1);
 });
 test("ダブルスはチームの平均で見る", async () => {
   const f = await fixture();

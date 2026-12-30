@@ -123,3 +123,18 @@ test("ダブルス：版がちがう2人組は待たせずに err ver を返す�
   assert.ok(j.m && j.m.code && j.m.bv === undefined);
   for (const u of us) await dq(u, { x: 1 });
 });
+
+test("12/30：国がちがう相手と組んだ数（ランク戦 sf・カジュアル cf）とカジュアルの組んだ数（c）を数える", async () => {
+  const f = await fixture();
+  const a = await f.user("JP"), b = await f.user("TH");   // ランク戦・国ちがい
+  await a.sq(); await b.sq(); f.tick(2); await a.sq(); await b.sq(); f.tick(2); await a.sq(); await b.sq(); f.tick(2);
+  const j = await a.sq(); assert.ok(j.m); assert.equal((await b.sq()).m.code, j.m.code);
+  const c = await f.user("JP"), d = await f.user("JP");   // カジュアル・同じ国
+  await c.sq({ cs: 1 }); const k = await d.sq({ cs: 1 }); assert.ok(k.m);
+  const e = await f.user("JP"), g = await f.user("ID");   // カジュアル・国ちがい
+  await e.sq({ cs: 1 }); await g.sq({ cs: 1 }); f.tick(3); await e.sq({ cs: 1 }); await g.sq({ cs: 1 }); f.tick(3);
+  const m = await e.sq({ cs: 1 }); assert.ok(m.m);
+  const s = await f.post("sqst", {}), day = Object.values(s.days).find(x => x.s);
+  assert.equal(day.s.n, 1); assert.equal(day.sf.n, 1);   // ランク戦は1組、そのうち国ちがい1組
+  assert.equal(day.c.n, 2); assert.equal(day.cf.n, 1);   // カジュアルは2組、そのうち国ちがい1組
+});
