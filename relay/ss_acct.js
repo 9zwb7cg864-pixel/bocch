@@ -342,7 +342,7 @@ const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = awai
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
 const DELA_KEEP = 30 * 86400;
 const delaRest = a => { const { sh, shs, outh, code, p, glog, log, req, adj, gem, gp, gy, bpu, bpc, gear, cos, chars, cht, gtk, gtk10, ctk10, cgp, spent, titles, srGot, xg, ...r } = a || {}; return r; };   // 控え dela: の rest（12/22）   // 消したアカウントの持ち物の控え（dela:）を残す日数（12/22）
-const SRV_VER = "12/30-sf1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "12/30-fw1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -394,12 +394,14 @@ async function matchReward(st, m, id) {
   return r.both && r.l === id ? { reward: 1, win: 0 } : { reward: 0 };
 }
 
-const SQ_FAR_WAIT = 6;   // 国がちがう人と組むまでに待つ秒数
+const SQ_FAR_WAIT = 6;   // 国がちがう人と組むまでに待つ秒数（カジュアル。ランク戦は sqCfg の fw）
 // ランク戦で組んでよいレート差（12/22）。探し始めは b0、1秒ごとに s ずつ広げ、cap より離れた相手とは組まない（前は25秒で誰とでも組んでいた）。
 // 2人とも top 以上なら上限なし（上の人は人数が少ないので、待つほど広げ続ける）。any が 1 以上なら、その秒数で誰とでも組む（前の動きに戻す時に使う）。
 // 様子を見ながら変えられるように、持ち主の道具 osqb で入れた値（sqCfg）があればそちらを使う。サーバーを入れ替えずに変わる。
 // カジュアルはレートが動かないので、今までどおり早く組む。シングルスもダブルス（チームの平均）も同じ
-const SQ_DEF = { b0: 120, s: 10, cap: 400, top: 1700, any: 0 }, SQ_OLD = { b0: 120, s: 40, cap: 0, top: 0, any: 25 }, SQ_LIM = { b0: [50, 2000], s: [1, 200], cap: [0, 3000], top: [0, 5000], any: [0, 600] };
+// fw＝ランク戦で国がちがう相手と組むまでに待つ秒数（12/30）。前はカジュアルと同じ6秒。ランク戦はレートの近い相手を探すので、6秒たつと国ちがいと組むことが多く、
+// 遅れの大きい試合（100ms以上）がカジュアルの約2倍だった（12/30 15時〜：ランク戦12%・カジュアル5%、回線だけでも10%対4%）。近い相手を長めに待つ
+const SQ_DEF = { b0: 120, s: 10, cap: 400, top: 1700, any: 0, fw: 15 }, SQ_OLD = { b0: 120, s: 40, cap: 0, top: 0, any: 25, fw: SQ_FAR_WAIT }, SQ_LIM = { b0: [50, 2000], s: [1, 200], cap: [0, 3000], top: [0, 5000], any: [0, 600], fw: [0, 600] };
 const SQCF = new WeakMap();   // 入れ物ごとに1回だけ読む
 const sqCfg = async st => { let c = SQCF.get(st); if (!c) { c = { ...SQ_DEF, ...((await st.get("sqCfg")) || {}) }; SQCF.set(st, c); } return c; };
 const rtBand = (w, cs, lo, c) => { if (cs) return w < 12 ? 120 + 80 * w : Infinity; if (c.any && w >= c.any) return Infinity; const x = c.b0 + c.s * w; return !c.cap || (c.top && lo >= c.top) ? x : Math.min(c.cap, x); };   // lo＝2人（2チーム）の低い方のレート
@@ -3164,7 +3166,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
     const o = {}; for (let i = 0; i < 2; i++) { const d = jstDay(now - i * 86400); o[d] = sqstAdd((await st.get("sqst:" + d)) || {}, SQSTM.get(st)?.day === d ? SQSTM.get(st).o : {}); }
     return J({ cfg: await sqCfg(st), wb: SQ_WB.slice(0, -1), db: SQ_DB.slice(0, -1), days: o });
   }
-  if (action === "osqb") {   // 持ち主：ランク戦で組んでよいレート差を変える。{ set: { b0, s, cap, top, any } } 変える項目だけ／{ old: 1 } 12/22 の前の動き／{ def: 1 } 始めの値。何もなければ見るだけ
+  if (action === "osqb") {   // 持ち主：ランク戦で組んでよいレート差を変える。{ set: { b0, s, cap, top, any, fw } } 変える項目だけ／{ old: 1 } 12/22 の前の動き／{ def: 1 } 始めの値。何もなければ見るだけ
     const denied = await ownerError(b.code); if (denied) return denied;
     let c = { ...await sqCfg(st) };
     if (b.old || b.def) c = { ...(b.old ? SQ_OLD : SQ_DEF) };
@@ -4166,7 +4168,7 @@ await dropReq(a.clq, t.id);
     const cand = [];
     for (const v of SQ.values()) { if (v.id === a.id || v.cs !== cs || sqBusy(v.id, now)) continue; if (now - v.t > 5) continue; if ((v.bv | 0) !== me.bv) continue;   // 5秒より前から問い合わせの無い人（1.8秒おきに来るはず）は、もういない見込み：組ませない（12/13。前は8秒残っていて、いない人と組まれると20秒待たされた）
       const w = Math.max(now - me.t0, now - v.t0), d = Math.abs(v.rt - me.rt); if (d > rtBand(w, cs, Math.min(v.rt, me.rt), cf)) continue;
-      const far = me.cc && v.cc && me.cc !== v.cc ? 1 : 0; if (far && w < SQ_FAR_WAIT) continue; cand.push([d, v, w, far]); }
+      const far = me.cc && v.cc && me.cc !== v.cc ? 1 : 0; if (far && w < (cs ? SQ_FAR_WAIT : cf.fw)) continue; cand.push([d, v, w, far]); }
     cand.sort((x, y) => x[3] - y[3] || x[0] - y[0]);
     const best = cand[0] || null;
     if (best) {

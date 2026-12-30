@@ -1,7 +1,8 @@
-// node --test sq.test.mjs。シングルスの相手探し（sq）：同じ国の人を先に組み、国がちがう人とは6秒待ってから組む。実際の受け口を通す。
+// node --test sq.test.mjs。シングルスの相手探し（sq）：同じ国の人を先に組み、国がちがう人とはカジュアルは6秒・ランク戦は15秒（12/30〜）待ってから組む。実際の受け口を通す。
 import test from "node:test";
 import assert from "node:assert/strict";
 import { ssAcct } from "./ss_acct.js";
+const sha = async s => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)))].map(x => x.toString(16).padStart(2, "0")).join("");
 
 async function fixture(env = {}) {
   const rows = new Map();
@@ -42,15 +43,36 @@ test("同じ国の人どうしは、すぐ組まれる", async () => {
   assert.equal((await a.sq()).m.code, j.m.code);
 });
 
-test("国がちがう人とは、6秒待つまで組まれない。6秒たてば組まれる", async () => {
-  const f = await fixture(), a = await f.user("JP"), b = await f.user("TH");
-  assert.ok("w" in await a.sq());
-  assert.ok("w" in await b.sq());
-  f.tick(2); assert.ok("w" in await a.sq()); assert.ok("w" in await b.sq());
-  f.tick(2); assert.ok("w" in await a.sq()); assert.ok("w" in await b.sq());
-  f.tick(2); const j = await a.sq();
+test("カジュアル：国がちがう人とは、6秒待つまで組まれない。6秒たてば組まれる", async () => {
+  const f = await fixture(), a = await f.user("JP"), b = await f.user("TH"), o = { cs: 1 };
+  assert.ok("w" in await a.sq(o));
+  assert.ok("w" in await b.sq(o));
+  f.tick(2); assert.ok("w" in await a.sq(o)); assert.ok("w" in await b.sq(o));
+  f.tick(2); assert.ok("w" in await a.sq(o)); assert.ok("w" in await b.sq(o));
+  f.tick(2); const j = await a.sq(o);
   assert.ok(j.m, "6秒で組まれる");
+  assert.equal((await b.sq(o)).m.code, j.m.code);
+});
+
+test("12/30：ランク戦は、国がちがう人とは15秒待つまで組まれない（6秒では組まない）。15秒たてば組まれる", async () => {
+  const f = await fixture(), a = await f.user("JP"), b = await f.user("TH");
+  assert.ok("w" in await a.sq()); assert.ok("w" in await b.sq());
+  for (let t = 2; t < 15; t += 2) { f.tick(2); assert.ok("w" in await a.sq(), t + "秒"); assert.ok("w" in await b.sq(), t + "秒"); }
+  f.tick(1); const j = await a.sq();   // 15秒
+  assert.ok(j.m, "15秒で組まれる");
   assert.equal((await b.sq()).m.code, j.m.code);
+});
+
+test("12/30：ランク戦の国ちがいの待ち（fw）は持ち主の道具 osqb で変えられ、前の動き（old）では6秒に戻る", async () => {
+  const code = "testcode", f = await fixture({ OWNER_HASH: await sha("ss-owner:" + code) });
+  assert.equal((await f.post("osqb", { code })).cfg.fw, 15);
+  for (const set of [{ fw: -1 }, { fw: 601 }, { fw: "9" }]) assert.equal((await f.post("osqb", { code, set })).err, "bad");
+  assert.equal((await f.post("osqb", { code, set: { fw: 8 } })).cfg.fw, 8);
+  assert.equal((await f.post("osqb", { code, old: 1 })).cfg.fw, 6);
+  const a = await f.user("JP"), b = await f.user("TH");
+  assert.ok("w" in await a.sq()); assert.ok("w" in await b.sq());
+  f.tick(2); await a.sq(); await b.sq(); f.tick(2); await a.sq(); await b.sq(); f.tick(2);
+  assert.ok((await a.sq()).m, "old なら6秒で組まれる");
 });
 
 test("国がちがう人が先に待っていても、同じ国の人が来たらそちらと組む", async () => {
@@ -64,16 +86,16 @@ test("国がちがう人が先に待っていても、同じ国の人が来た�
   await f.leave(th);
 });
 
-test("国がちがう人が6秒待っていても、同じ国の人が並んでいればそちらを先に選ぶ", async () => {
-  const f = await fixture(), th = await f.user("TH"), jp = await f.user("JP");
-  await th.sq(); f.tick(2); await th.sq(); f.tick(2);
-  assert.ok("w" in await th.sq());   // th は4秒待った
-  assert.ok("w" in await jp.sq());   // jp が並ぶ。th とは国がちがい、まだ6秒たっていない
+test("国がちがう人が6秒待っていても、同じ国の人が並んでいればそちらを先に選ぶ（カジュアル）", async () => {
+  const f = await fixture(), th = await f.user("TH"), jp = await f.user("JP"), o = { cs: 1 };
+  await th.sq(o); f.tick(2); await th.sq(o); f.tick(2);
+  assert.ok("w" in await th.sq(o));   // th は4秒待った
+  assert.ok("w" in await jp.sq(o));   // jp が並ぶ。th とは国がちがい、まだ6秒たっていない
   f.tick(2);                         // th が6秒待った所で、JP の人が来る（th とも組める時刻）
-  const me = await f.user("JP"), j = await me.sq();
+  const me = await f.user("JP"), j = await me.sq(o);
   assert.ok(j.m);
-  assert.equal((await jp.sq()).m.code, j.m.code);
-  assert.ok("w" in await th.sq());
+  assert.equal((await jp.sq(o)).m.code, j.m.code);
+  assert.ok("w" in await th.sq(o));
   await f.leave(th);
 });
 
@@ -127,7 +149,7 @@ test("ダブルス：版がちがう2人組は待たせずに err ver を返す�
 test("12/30：国がちがう相手と組んだ数（ランク戦 sf・カジュアル cf）とカジュアルの組んだ数（c）を数える", async () => {
   const f = await fixture();
   const a = await f.user("JP"), b = await f.user("TH");   // ランク戦・国ちがい
-  await a.sq(); await b.sq(); f.tick(2); await a.sq(); await b.sq(); f.tick(2); await a.sq(); await b.sq(); f.tick(2);
+  await a.sq(); await b.sq(); for (let t = 0; t < 7; t++) { f.tick(2); await a.sq(); await b.sq(); } f.tick(1);   // ランク戦の国ちがいは15秒（12/30〜）
   const j = await a.sq(); assert.ok(j.m); assert.equal((await b.sq()).m.code, j.m.code);
   const c = await f.user("JP"), d = await f.user("JP");   // カジュアル・同じ国
   await c.sq({ cs: 1 }); const k = await d.sq({ cs: 1 }); assert.ok(k.m);

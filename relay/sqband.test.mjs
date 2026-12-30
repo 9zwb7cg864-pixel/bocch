@@ -48,7 +48,7 @@ test("持ち主はサーバーを入れ替えずに幅を変えられ、前の�
   for (const set of [{ cap: -1 }, { cap: "9" }, { x: 1 }, { s: 0 }, { constructor: 1 }]) assert.equal((await f.post("osqb", { code, set })).err, "bad");
   assert.equal(f.rows.has("sqCfg"), false);
   assert.equal(await f.run(us, 60), -1); await f.clear(us);
-  assert.deepEqual((await f.post("osqb", { code, old: 1 })).cfg, { b0: 120, s: 40, cap: 0, top: 0, any: 25 });
+  assert.deepEqual((await f.post("osqb", { code, old: 1 })).cfg, { b0: 120, s: 40, cap: 0, top: 0, any: 25, fw: 6 });
   assert.equal(await f.run(us, 60), 20); await f.clear(us);
   assert.equal((await f.post("osqb", { code, def: 1 })).cfg.cap, 400);
   assert.equal((await f.post("osqb", { code, set: { cap: 900 } })).cfg.cap, 900);
