@@ -342,7 +342,7 @@ const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = awai
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
 const DELA_KEEP = 30 * 86400;
 const delaRest = a => { const { sh, shs, outh, code, p, glog, log, req, adj, gem, gp, gy, bpu, bpc, gear, cos, chars, cht, gtk, gtk10, ctk10, cgp, spent, titles, srGot, xg, ...r } = a || {}; return r; };   // 控え dela: の rest（12/22）   // 消したアカウントの持ち物の控え（dela:）を残す日数（12/22）
-const SRV_VER = "1/1-af1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "1/1-af2";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -2493,6 +2493,7 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       if (b.on) { t.ban = { t: now, why: String(b.why || "").slice(0, 60), msg: String(b.msg || "").replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, 120) }; { const lb = await lbGet(st, "lb:" + seaN(now)); if (lb[t.id]) { delete lb[t.id]; lbDirty(st); await lbFlush(st); } }   /* 停止は次の試合で直らないので、すぐ書く */ { const lk = "lbd:" + seaN(now), lb = await st.get(lk); if (lb && lb[t.id]) { delete lb[t.id]; await st.put(lk, lb); } } }
       else delete t.ban;
       await banMark(st, t, b.on, now);   // 12/29：番号・連携で作り直しても停止が付くように覚える／解いたら消す
+      if (b.on) { SQ.delete(t.id); SQM.delete(t.id); SQT.delete(t.id); DQ.delete(t.id); DQM.delete(t.id); }   // 1/1：列に並んでいる途中で止めた人も、すぐ列から外す
       t.adj = [...(t.adj || []), { t: now, ban: b.on ? 1 : 0, why: String(b.why || "").slice(0, 60) }].slice(-30); await st.put("a:" + t.id, t);
       return J({ ok: 1, id: t.id, nm: t.nm || "", ban: t.ban || null });
     }
@@ -4186,6 +4187,7 @@ await dropReq(a.clq, t.id);
     // 組まれた相手が、まだ知らせを受け取りに来ていないか（12/13）。部屋を作って待つ側が聞く。6秒たっても受け取りに来ない相手は、もういない（探すのをやめた・閉じた）ので、
     // 待つ側は20秒待たずに並び直せる。q＝組まれた時の番号
     if (b.q) { const qc = String(b.q).replace(/[^a-z0-9]/g, "").slice(0, 12); for (const [k, v] of SQM) if (v.code === qc) { if (now - v.t >= 6) { SQM.delete(k); return J({ gone: 1 }); } return J({ wait: 1 }); } return J({ ok: 1 }); }
+    if (a.ban) { SQ.delete(a.id); SQM.delete(a.id); return J({ err: "ban" }, 403); }   // 1/1：停止中の人は列に並べない・組まない（前は BAN_NO に sq が無く、停止の後もランダム対戦に出られた。並ぶのをやめる b.x と、組まれた相手を聞く b.q は通す）
     if ((b.v | 0) < 2) return J({ err: "old" }, 426);   // 対戦中の合図と点数を送らない古い版は、新しい版と当てない（古い版どうしは今までの方法で当たる）
     if ((b.bv | 0) < minBv) return J({ err: "old" });   // 調整前の古い版はランダム対戦に入れない（SQ_MIN_BV）
     const cs = b.cs === 1;
@@ -4232,6 +4234,7 @@ await dropReq(a.clq, t.id);
     if (b.x) { DQ.delete(a.id); DQM.delete(a.id); return J({ ok: 1 }); }
     // 組まれた4人のうち、まだ知らせを受け取りに来ていない人がいるか（12/13）。6秒たっても来ない人がいれば、そろわないので、待たずに並び直せる
     if (b.q) { const qc = String(b.q).replace(/[^a-z0-9]/g, "").slice(0, 12); let n = 0, old = 0; for (const v of DQM.values()) if (v.code === qc) { n++; if (now - v.t >= 6) old++; } return J(old ? { gone: old } : n ? { wait: 1 } : { ok: 1 }); }
+    if (a.ban) { DQ.delete(a.id); DQM.delete(a.id); return J({ err: "ban" }, 403); }   // 1/1：停止中の人はダブルスの列にも並べない・組まない
     if ((b.bv | 0) < minBv) return J({ err: "old" });   // 調整前の古い版はランダム対戦に入れない（SQ_MIN_BV）
     const cs = b.cs === 1;
     if (!cs && (b.bv | 0) > 0 && (lgProf(a.p)?.lv | 0) < 5) return J({ err: "lv" });   // 12/20：カジュアルを知らない古い版（bv を送らない）は、今までどおりレベルで断らない
