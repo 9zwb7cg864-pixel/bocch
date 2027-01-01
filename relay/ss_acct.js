@@ -342,7 +342,7 @@ const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = awai
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
 const DELA_KEEP = 30 * 86400;
 const delaRest = a => { const { sh, shs, outh, code, p, glog, log, req, adj, gem, gp, gy, bpu, bpc, gear, cos, chars, cht, gtk, gtk10, ctk10, cgp, spent, titles, srGot, xg, ...r } = a || {}; return r; };   // 控え dela: の rest（12/22）   // 消したアカウントの持ち物の控え（dela:）を残す日数（12/22）
-const SRV_VER = "12/30-fw1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "1/1-af1";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -1849,6 +1849,33 @@ async function obsFlag(st, id, L, now) {
   const ks = Object.keys(F); if (ks.length > 300) for (const k of ks.sort((x, y) => F[x].t - F[y].t).slice(0, ks.length - 300)) delete F[k];
   await st.put("obf", F);
 }
+// 1/1：はっきりした改造の印（rjs＝スマッシュでない打球に付いたジャンプスマッシュの印。直した版の相手の画面だけが数える）が何試合も続いた人を、自動の候補に記録する（今は記録だけ。だれも外さない）。
+// 印は相手の端末の申告なので、うその申告で無実の人が入らないよう：①その試合が本当にこの2人の試合としてサーバーに残っている（rd:／rf:）②申告した人が停止中でない ③ちがう相手 ACF.by 人以上から ④ACF.days 日以内に ACF.min 試合以上。rzn・rpath はふつうの人にも出るので使わない
+export const ACF = { k: "rjs", x: 3, min: 3, by: 3, days: 7, mode: "log" };
+async function acfMatch(st, m, a, b) {
+  if (!m) return false; let r = null;
+  try { r = await st.get("rd:" + m); } catch (e) {}
+  if (r && ((r.w === a && r.l === b) || (r.w === b && r.l === a))) return true;
+  try { r = await st.get("rf:" + m); } catch (e) { r = null; }
+  return !!(r && ((r.a === a && r.op === b) || (r.a === b && r.op === a)));
+}
+async function acfFlag(st, id, L, now) {
+  const hits = [], bys = new Set(), badBy = new Map();
+  for (const e of L) {
+    if (!e || now - e.t > ACF.days * 86400) continue;
+    const v = e.x && e.x[ACF.k]; if (!(v >= ACF.x) || !e.by || e.by === id) continue;
+    if (!badBy.has(e.by)) { const r = await st.get("a:" + e.by).catch(() => null); badBy.set(e.by, !r || !!r.ban); }
+    if (badBy.get(e.by)) continue;
+    if (!(await acfMatch(st, e.m, id, e.by))) continue;
+    hits.push({ t: e.t, by: e.by, m: e.m, v }); bys.add(e.by);
+  }
+  const F = (await st.get("acf")) || {}, on = hits.length >= ACF.min && bys.size >= ACF.by;
+  if (!on) { if (F[id] && !F[id].keep) { delete F[id]; await st.put("acf", F); } return; }
+  const o = F[id] || { t0: now };
+  F[id] = { ...o, t: now, n: hits.length, by: bys.size, sum: hits.reduce((s, h) => s + h.v, 0), hit: hits.slice(-10) };
+  const ks = Object.keys(F); if (ks.length > 300) for (const k of ks.sort((x, y) => F[x].t - F[y].t).slice(0, ks.length - 300)) delete F[k];
+  await st.put("acf", F);
+}
 const HV_ACTS = new Set(["rhget", "rhput"]), HV_MAX = 2, HV_BYTES = 6000000, HV = { n: 0, shed: 0, bytes: 0 };
 const GATE_MAX = 1e9, GATE_Q = 3000, GATE = { run: 0, q: [] }, GATE_FREE = new Set(["v2res", "orl", "osz", "sus", "rate", "rate2", "dqff", "rff"]);   // 結果の送り（rate など）は相手の結果を最大4秒待つので、列で順番を取らない（待つ間に席をふさがない）
 export const gateForTest = () => GATE;
@@ -2916,6 +2943,14 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       more = m.size === 500 ? 1 : 0; if (!more) break;
     }
     return J({ n, hist, kind, c: hit.length, hit, next: more ? start : "", now });
+  }
+  if (action === "oacf") {   // 持ち主（1/1）：はっきりした改造の印が続いた人の自動の候補（今は記録だけ。だれも外さない）。{ del: id } で外す
+    const denied = await ownerError(b.code); if (denied) return denied;
+    const F = (await st.get("acf")) || {};
+    if (b.del) { delete F[String(b.del)]; await st.put("acf", F); }
+    const L = Object.entries(F).map(([id, v]) => ({ id, ...v })).sort((x, y) => y.t - x.t);
+    for (const x of L) { const t = await st.get("a:" + x.id); x.nm = t ? t.nm || "" : "(なし)"; x.ban = t && t.ban ? 1 : 0; x.fid = t ? t.fidx || "" : ""; }
+    return J({ n: L.length, list: L, rule: ACF });
   }
   if (action === "oobf") {   // 持ち主（12/29）：動きの記録から自動で見つけた「人の反応より速い・PERFECT がほぼ全部」の人の一覧（見るだけ。処分はしない）。{ del: id } で一覧から外す
     const denied = await ownerError(b.code); if (denied) return denied;
@@ -4508,6 +4543,7 @@ await dropReq(a.clq, t.id);
     while (L.length > 20) L.shift();   // 容量に気をつける（12/28 に ss-v1-acct が上限 10GiB に達した）。1件 約1KB×20件
     await st.put(key, L);
     try { await obsFlag(st, op, L, now); } catch (e) {}
+    try { if (L.some(e => e && e.x && e.x[ACF.k] >= ACF.x)) await acfFlag(st, op, L, now); } catch (e) {}
     return J({ ok: 1 });
   }
   if (action === "rank") {
