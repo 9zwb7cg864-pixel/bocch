@@ -342,7 +342,7 @@ const rdGet = async (st, m) => { let dn = RMD.get(m); if (!dn) { try { dn = awai
 const GO_1219 = 1797606000;   // 12/19 0:00（日本時間）
 const DELA_KEEP = 30 * 86400;
 const delaRest = a => { const { sh, shs, outh, code, p, glog, log, req, adj, gem, gp, gy, bpu, bpc, gear, cos, chars, cht, gtk, gtk10, ctk10, cgp, spent, titles, srGot, xg, ...r } = a || {}; return r; };   // 控え dela: の rest（12/22）   // 消したアカウントの持ち物の控え（dela:）を残す日数（12/22）
-const SRV_VER = "1/1-af2";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
+const SRV_VER = "1/2-ch2";   // サーバーの版（持ち主の見張りの一覧 sus に出す。本番に出たかを確かめるため。サーバーを直すたびに進める）
 // 途中で切れた試合が、どの道で決まったか（rf の y）を、負けた側の画面に出す理由にまとめる（12/15）。
 // 前は理由を返していなくて、自分の通信がとぎれて負けた人にも「その時の点数で負けになりました」と出ていた（点数で勝っていた人には不具合に見える）
 // gap＝負けた側の合図が止まっていた／away＝負けた側が画面を離れていた／done＝相手の結果で試合が終わっていた／score＝どちらが切ったか分からず点数で決めた
@@ -3030,11 +3030,12 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
 
   if (action === "idea" || action === "ileft" || action === "ifid" || action === "ideas" || action === "ipick" || action === "idel") {
     const clean = (v, n) => String(v || "").replace(/[\u0000-\u0008\u000b-\u001f<>]/g, "").trim().slice(0, n);
-    const IDEA_END = Date.parse("2026-12-14T23:59:59+09:00") / 1000;   // 新キャラ案の締切。ゲームの帯（NC_END）と同じ時刻
+    const IDEA_END = Date.parse("2027-01-10T23:59:59+09:00") / 1000;   // 新キャラ案の締切。募集ページ（chara/）の END と同じ時刻
+    const IDEA_R = 2, sentN = x => x.idr === IDEA_R ? x.idn | 0 : 0, roundOf = v => v.r | 0 || 1;   // 何回目の募集か。送れる数・件数・選んだ案は回ごとに分ける（1回目の案には r が無い）
     if (action === "ileft") {
       const hh = await sha(String(b.sec || "")), ac = await st.get("a:" + String(b.id || "").slice(0, 20));
       if (!signedIn(ac, hh)) return J({ err: "auth" }, 401);
-      return J({ left: now > IDEA_END ? 0 : Math.max(0, 2 - (ac.idn | 0)), fid: ac.ifid || "", closed: now > IDEA_END ? 1 : 0 });
+      return J({ left: now > IDEA_END ? 0 : Math.max(0, 2 - sentN(ac)), fid: ac.ifid || "", closed: now > IDEA_END ? 1 : 0 });
     }
     if (action === "ifid") {   // 案を送った人のフレンドID（採用のプレゼントを届ける先）。あとからでも登録・変更できる
       const hh = await sha(String(b.sec || "")), ac = await st.get("a:" + String(b.id || "").slice(0, 20));
@@ -3050,22 +3051,23 @@ for(const ln of $('jb').value.split('\\n')){const t=ln.replace(/#.*/,'').trim();
       if (!nm || !look || !ab) return J({ err: "empty" }, 400);
       const hh = await sha(String(b.sec || "")), ac = await st.get("a:" + String(b.id || "").slice(0, 20));
       if (!signedIn(ac, hh)) return J({ err: "auth" }, 401);
-      if (ac.il && ac.il.nm === nm && now - ac.il.t < 300000) return J({ ok: 1, left: Math.max(0, 2 - (ac.idn | 0)) });   // 同じ案の送り直し（返事が遅れて再送された）は1回分として扱う
-      if ((ac.idn | 0) >= 2) return J({ err: "max" }, 409);
+      if (ac.il && ac.il.nm === nm && now - ac.il.t < 300000) return J({ ok: 1, left: Math.max(0, 2 - sentN(ac)) });   // 同じ案の送り直し（返事が遅れて再送された）は1回分として扱う
+      if (sentN(ac) >= 2) return J({ err: "max" }, 409);
       const ip = req.headers.get("CF-Connecting-IP") || "x", hk = "ir:" + ip + ":" + Math.floor(now / 3600), hn = (await st.get(hk)) | 0;
       if (hn >= 5) return J({ err: "limit" }, 429);
-      const n = (await st.get("ideaN")) | 0; if (n >= 5000) return J({ err: "full" }, 503);
+      const nk = "ideaN" + IDEA_R, n = (await st.get(nk)) | 0; if (n >= 5000) return J({ err: "full" }, 503);
       const id = (now.toString(36) + Math.random().toString(36).slice(2, 6));
       const fid = String(b.fid || "").replace(/\D/g, "").slice(0, 8); if (fid.length === 8) ac.ifid = fid;
-      await st.put("idea:" + id, { id, t: now, nm, look, ab, by: ac.id, fid: ac.ifid || "" }); await st.put("ideaN", n + 1); await st.put(hk, hn + 1);
-      ac.idn = (ac.idn | 0) + 1; ac.il = { nm, t: now }; await st.put("a:" + ac.id, ac);
+      await st.put("idea:" + id, { id, r: IDEA_R, t: now, nm, look, ab, by: ac.id, fid: ac.ifid || "" }); await st.put(nk, n + 1); await st.put(hk, hn + 1);
+      ac.idn = sentN(ac) + 1; ac.idr = IDEA_R; ac.il = { nm, t: now }; await st.put("a:" + ac.id, ac);
       return J({ ok: 1, left: 2 - ac.idn });
     }
     const denied = await ownerError(b.own, true); if (denied) return denied;
-    if (action === "ipick") { const ids = (Array.isArray(b.ids) ? b.ids : []).map(x => String(x).slice(0, 20)).slice(0, 10); await st.put("ipicks", ids); }
-    if (action === "idel") { const id = String(b.id || "").slice(0, 20); if (await st.get("idea:" + id)) { await st.delete("idea:" + id); await st.put("ideaN", Math.max(0, ((await st.get("ideaN")) | 0) - 1)); } }
-    const m = await slowList(st, { prefix: "idea:" }), list = [...m.values()].sort((x, y) => y.t - x.t);
-    return J({ list, picks: (await st.get("ipicks")) || [] });
+    const R = (b.r | 0) === 1 ? 1 : IDEA_R, pk = R === 1 ? "ipicks" : "ipicks" + R;   // r:1 … 1回目の案を見る（見るだけ。選び直しはできない）
+    if (action === "ipick") { if (R !== IDEA_R) return J({ err: "old" }, 409); const ids = (Array.isArray(b.ids) ? b.ids : []).map(x => String(x).slice(0, 20)).slice(0, 10); await st.put(pk, ids); }
+    if (action === "idel") { const id = String(b.id || "").slice(0, 20), x = await st.get("idea:" + id); if (x) { const nk = roundOf(x) === 1 ? "ideaN" : "ideaN" + roundOf(x); await st.delete("idea:" + id); await st.put(nk, Math.max(0, ((await st.get(nk)) | 0) - 1)); } }
+    const m = await slowList(st, { prefix: "idea:" }), list = [...m.values()].filter(x => roundOf(x) === R).sort((x, y) => y.t - x.t);
+    return J({ list, r: R, picks: (await st.get(pk)) || [] });
   }
 
   if (action === "nm_find") {   // 名前の前方一致で人をさがす。クランに入っているかも返す
